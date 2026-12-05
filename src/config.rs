@@ -72,11 +72,15 @@ pub struct Config {
     pub mini_pos: Option<[i32; 2]>,
     /// Горячие клавиши, которые поменял пользователь: действие → клавиши по ячейкам, "" — пусто.
     pub hotkeys: std::collections::BTreeMap<String, Vec<String>>,
-    /// Токен VK в памяти. На диске лежит только зашифрованным (`vk_token_sealed`).
+    /// Токен VK в памяти. На Windows/Linux он зашифрован, на Android хранится в app-private config.
     #[serde(skip)]
     pub vk_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vk_token_sealed: Option<String>,
+    /// На Android токен хранится в закрытой папке приложения, как и токен Яндекса.
+    #[cfg(any(target_os = "android", test))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vk_token_plain: Option<String>,
     /// Клиент VK, которым получен токен ("android" | "web"), чтобы совпадал User-Agent.
     pub vk_client: String,
     pub vk_user_id: Option<String>,
@@ -134,6 +138,8 @@ impl Default for Config {
             hotkeys: Default::default(),
             vk_token: None,
             vk_token_sealed: None,
+            #[cfg(any(target_os = "android", test))]
+            vk_token_plain: None,
             vk_client: "android".into(),
             vk_user_id: None,
             vk_name: None,
@@ -192,6 +198,10 @@ impl Config {
         c.token = c.token_sealed.as_deref().and_then(crate::secret::open);
         c.refresh_token = c.refresh_sealed.as_deref().and_then(crate::secret::open);
         c.vk_token = c.vk_token_sealed.as_deref().and_then(crate::secret::open);
+        #[cfg(target_os = "android")]
+        if c.vk_token.is_none() {
+            c.vk_token = c.vk_token_plain.clone().filter(|t| !t.trim().is_empty());
+        }
         if c.token.is_none() && c.token_sealed.is_some() {
             log("сохранённый токен не прочитался (другая учётная запись, связка ключей заперта или в ней нет записи?) — нужно войти заново");
         }
@@ -243,6 +253,10 @@ impl Config {
         if let Some(t) = &self.vk_token {
             disk.vk_token_sealed = crate::secret::seal("vk_token", t);
         }
+        #[cfg(target_os = "android")]
+        {
+            disk.vk_token_plain = if disk.vk_token_sealed.is_none() { self.vk_token.clone() } else { None };
+        }
         // Спрятать некуда (Linux без связки ключей) — открытым текстом, в файле только для владельца.
         disk.token_plain = if disk.token_sealed.is_none() { self.token.clone() } else { None };
         if let Ok(s) = serde_json::to_string_pretty(&disk) {
@@ -270,6 +284,8 @@ impl Config {
     pub fn forget_vk_token(&mut self) {
         self.vk_token = None;
         self.vk_token_sealed = None;
+        #[cfg(any(target_os = "android", test))]
+        { self.vk_token_plain = None; }
         self.vk_user_id = None;
         self.vk_name = None;
         crate::secret::forget("vk_token");
