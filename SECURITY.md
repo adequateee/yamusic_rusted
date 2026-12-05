@@ -6,7 +6,7 @@
 ## Как сообщить
 
 Не открывайте публичный issue. Напишите через
-[Security → Report a vulnerability](https://github.com/SpolzerMod/yamusic-rs/security/advisories/new):
+[Security → Report a vulnerability](https://github.com/SpolzerMod/yamusic_rusted/security/advisories/new):
 такой отчёт видят только владельцы репозитория, и в нём же идёт обсуждение.
 
 Опишите, что происходит, как это повторить и в какой версии. Если для проверки понадобился ваш
@@ -18,15 +18,15 @@
   в лог.
 - Токен может прочитать другая учётная запись Windows или программа, которой не нужен доступ
   к DPAPI текущего пользователя.
-- Обновлялка ставит файл, который не совпадает с `yamusic-rs.exe` из релиза, или скачивает его
+- Обновлялка ставит файл, который не совпадает с `yamusic_rusted.exe` из релиза, или скачивает его
   не с GitHub.
 - Ответ сервера или файл из кэша может заставить приложение выполнить чужой код.
 
 Ошибки в API Яндекса, падения и расхождения с официальным приложением — это обычные баги, о них
-пишите в [issues](https://github.com/SpolzerMod/yamusic-rs/issues).
+пишите в [issues](https://github.com/SpolzerMod/yamusic_rusted/issues).
 
 ## In English
 
 Please report security issues privately via
-[Report a vulnerability](https://github.com/SpolzerMod/yamusic-rs/security/advisories/new), not in
+[Report a vulnerability](https://github.com/SpolzerMod/yamusic_rusted/security/advisories/new), not in
 public issues. Only the latest release gets fixes.

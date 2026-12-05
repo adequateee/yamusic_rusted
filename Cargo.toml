@@ -1,16 +1,21 @@
 [package]
-name = "yamusic-rs"
-version = "1.1.7"
+name = "yamusic_rusted"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.92"
 license = "GPL-3.0-only"
-description = "Яндекс Музыка RS — неофициальный клиент Яндекс Музыки на Rust"
-repository = "https://github.com/SpolzerMod/yamusic-rs"
+description = "Неофициальный клиент Яндекс Музыки и VK Музыки на Rust (Suzuki Edition)"
+repository = "https://github.com/adequateee/yamusic_rusted"
+
+[[bin]]
+name = "yamusic_rusted"
+path = "src/main.rs"
 
 [dependencies]
 skia-safe = { version = "0.153.3", default-features = false }
 slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "unstable-fontique-011", "unstable-winit-030"] }
-rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3", "symphonia-aac", "symphonia-isomp4"] }
+rodio = { version = "0.20", default-features = false }
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "flac"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "gzip", "socks"] }
 tungstenite = { version = "0.26", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 serde = { version = "1", features = ["derive"] }
@@ -22,6 +27,9 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 miniz_oxide = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+qrcodegen = "1.8.0"
+aes = "0.8"
+cbc = "0.1"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.59"
@@ -36,6 +44,7 @@ features = [
   "Win32_System_Threading",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
+  "Win32_System_DataExchange",
   "Win32_UI_Shell",
   "Win32_System_Registry",
   "Win32_Security_Cryptography",
@@ -58,6 +67,10 @@ features = [
   "Win32_System_WinRT",
   "Win32_UI_Shell",
   "Win32_UI_Shell_PropertiesSystem",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
 ]
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -90,14 +103,14 @@ extended-description = "Неофициальный клиент Яндекс М�
 depends = "$auto, libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxcb1, libxcb-shm0, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0"
 recommends = "xdg-utils, zenity | kdialog"
 assets = [
-    ["target/release/yamusic-rs", "usr/bin/", "755"],
-    ["packaging/yamusic-rs.desktop", "usr/share/applications/", "644"],
-    ["packaging/icons/16.png", "usr/share/icons/hicolor/16x16/apps/yamusic-rs.png", "644"],
-    ["packaging/icons/32.png", "usr/share/icons/hicolor/32x32/apps/yamusic-rs.png", "644"],
-    ["packaging/icons/48.png", "usr/share/icons/hicolor/48x48/apps/yamusic-rs.png", "644"],
-    ["packaging/icons/64.png", "usr/share/icons/hicolor/64x64/apps/yamusic-rs.png", "644"],
-    ["packaging/icons/128.png", "usr/share/icons/hicolor/128x128/apps/yamusic-rs.png", "644"],
-    ["packaging/icons/256.png", "usr/share/icons/hicolor/256x256/apps/yamusic-rs.png", "644"],
+    ["target/release/yamusic_rusted", "usr/bin/", "755"],
+    ["packaging/yamusic_rusted.desktop", "usr/share/applications/", "644"],
+    ["packaging/icons/16.png", "usr/share/icons/hicolor/16x16/apps/yamusic_rusted.png", "644"],
+    ["packaging/icons/32.png", "usr/share/icons/hicolor/32x32/apps/yamusic_rusted.png", "644"],
+    ["packaging/icons/48.png", "usr/share/icons/hicolor/48x48/apps/yamusic_rusted.png", "644"],
+    ["packaging/icons/64.png", "usr/share/icons/hicolor/64x64/apps/yamusic_rusted.png", "644"],
+    ["packaging/icons/128.png", "usr/share/icons/hicolor/128x128/apps/yamusic_rusted.png", "644"],
+    ["packaging/icons/256.png", "usr/share/icons/hicolor/256x256/apps/yamusic_rusted.png", "644"],
 ]
 
 # cargo generate-rpm: пакет для Fedora и openSUSE. Библиотеки окна winit открывает сам,
@@ -106,14 +119,14 @@ assets = [
 summary = "Неофициальный клиент Яндекс Музыки"
 require-sh = false
 assets = [
-    { source = "target/release/yamusic-rs", dest = "/usr/bin/yamusic-rs", mode = "755" },
-    { source = "packaging/yamusic-rs.desktop", dest = "/usr/share/applications/yamusic-rs.desktop", mode = "644" },
-    { source = "packaging/icons/16.png", dest = "/usr/share/icons/hicolor/16x16/apps/yamusic-rs.png", mode = "644" },
-    { source = "packaging/icons/32.png", dest = "/usr/share/icons/hicolor/32x32/apps/yamusic-rs.png", mode = "644" },
-    { source = "packaging/icons/48.png", dest = "/usr/share/icons/hicolor/48x48/apps/yamusic-rs.png", mode = "644" },
-    { source = "packaging/icons/64.png", dest = "/usr/share/icons/hicolor/64x64/apps/yamusic-rs.png", mode = "644" },
-    { source = "packaging/icons/128.png", dest = "/usr/share/icons/hicolor/128x128/apps/yamusic-rs.png", mode = "644" },
-    { source = "packaging/icons/256.png", dest = "/usr/share/icons/hicolor/256x256/apps/yamusic-rs.png", mode = "644" },
+    { source = "target/release/yamusic_rusted", dest = "/usr/bin/yamusic_rusted", mode = "755" },
+    { source = "packaging/yamusic_rusted.desktop", dest = "/usr/share/applications/yamusic_rusted.desktop", mode = "644" },
+    { source = "packaging/icons/16.png", dest = "/usr/share/icons/hicolor/16x16/apps/yamusic_rusted.png", mode = "644" },
+    { source = "packaging/icons/32.png", dest = "/usr/share/icons/hicolor/32x32/apps/yamusic_rusted.png", mode = "644" },
+    { source = "packaging/icons/48.png", dest = "/usr/share/icons/hicolor/48x48/apps/yamusic_rusted.png", mode = "644" },
+    { source = "packaging/icons/64.png", dest = "/usr/share/icons/hicolor/64x64/apps/yamusic_rusted.png", mode = "644" },
+    { source = "packaging/icons/128.png", dest = "/usr/share/icons/hicolor/128x128/apps/yamusic_rusted.png", mode = "644" },
+    { source = "packaging/icons/256.png", dest = "/usr/share/icons/hicolor/256x256/apps/yamusic_rusted.png", mode = "644" },
 ]
 
 [package.metadata.generate-rpm.requires]

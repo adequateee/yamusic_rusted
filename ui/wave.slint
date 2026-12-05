@@ -9,6 +9,7 @@ component GlassButton inherits Rectangle {
     in property <image> icon;
     in property <length> icon-size: 24px;
     in property <bool> enabled: true;
+    in property <bool> wheel-volume;
     out property <bool> hovered: ta.has-hover;
     in property <bool> highlight-icon: hovered;
     callback clicked;
@@ -50,6 +51,13 @@ component GlassButton inherits Rectangle {
             root.ripple-y = self.mouse-y;
             root.ripple = true;
             root.clicked();
+        }
+        scroll-event(e) => {
+            if root.wheel-volume && root.enabled {
+                App.set-volume(max(0, min(1, App.volume + (e.delta-y > 0 ? 0.05 : -0.05))));
+                return accept;
+            }
+            reject
         }
     }
 }
@@ -359,7 +367,7 @@ component WaveTune inherits Rectangle {
 
 export component WavePage inherits Rectangle {
     // Раскладка оригинала: колесо — левые 40%, справа мета с отступами 24 и 48.
-    property <length> wheel-w: root.width * 0.4;
+    property <length> wheel-w: App.vk-mode ? 0px : root.width * 0.4;
     property <length> text-x: wheel-w + 24px;
     property <length> text-w: root.width - text-x - 48px;
     property <length> cx: text-x + text-w / 2;
@@ -378,7 +386,7 @@ export component WavePage inherits Rectangle {
 
     // Пятно: картинка оригинала, перекрашенная под трек. С движением медленно вращается,
     // дышит и плывёт; периоды взаимно простые, чтобы рисунок не повторялся.
-    Image {
+    if !App.glass || App.glass-gradient: Image {
         property <duration> tick: App.wave-motion ? animation-tick() : 0ms;
         x: cx - blob / 2 + blob * 0.02 * sin(tick / 11s * 360deg);
         y: 284px + db - blob / 2 + blob * 0.02 * cos(tick / 13s * 360deg);
@@ -392,7 +400,7 @@ export component WavePage inherits Rectangle {
     }
 
     // Колесо вайбов: бесконечная лента, крутится колёсиком мыши.
-    wheel := Rectangle {
+    if !App.vk-mode: wheel := Rectangle {
         x: 0;
         y: 0;
         width: wheel-w;
@@ -460,17 +468,29 @@ export component WavePage inherits Rectangle {
         reset => { App.reset-wave(); }
     }
 
-    // «Моя волна» без трека и на паузе — замер оригинала: 103 px в одну строку.
-    if !App.has-track || paused: Text {
+    // Сохраняем размер оригинала, пока заголовок помещается в одну строку.
+    if !App.has-track || paused: Rectangle {
         x: text-x;
         y: 171px + dt;
         width: text-w;
-        text: T.t("Моя волна");
-        horizontal-alignment: center;
-        font-family: "YS Music Headline";
-        font-size: 103px / App.ui-scale;
-        font-weight: 700;
-        color: #ffffff;
+        height: title.preferred-height;
+
+        title-metrics := Text {
+            visible: false;
+            text: App.vk-mode ? "VK Микс" : T.t("Моя волна");
+            font-family: "YS Music Headline";
+            font-size: 103px / App.ui-scale;
+            font-weight: 700;
+        }
+        title := Text {
+            width: parent.width;
+            text: title-metrics.text;
+            horizontal-alignment: center;
+            font-family: title-metrics.font-family;
+            font-size: title-metrics.font-size * min(1, self.width / max(1px, title-metrics.preferred-width));
+            font-weight: title-metrics.font-weight;
+            color: #ffffff;
+        }
     }
 
     // Исполнитель крупно: клик открывает его страницу.
@@ -510,6 +530,7 @@ export component WavePage inherits Rectangle {
             vol := GlassButton {
                 highlight-icon: self.hovered || vol-pop.hovered;
                 icon: App.volume <= 0 ? Icons.volume-off : Icons.volume;
+                wheel-volume: true;
                 clicked => { App.toggle-mute(); }
             }
             bridge := TouchArea {
@@ -628,7 +649,7 @@ export component WavePage inherits Rectangle {
     tune := TunePill {
         x: cx - self.width / 2;
         y: 664px + dp;
-        visible: !App.wave-context && (!App.has-track || paused);
+        visible: !App.vk-mode && !App.wave-context && (!App.has-track || paused);
         clicked => { App.open-wave-settings(); }
     }
     if App.wave-settings-open: TouchArea {
@@ -638,21 +659,5 @@ export component WavePage inherits Rectangle {
     if App.wave-settings-open: WaveTune {
         x: min(tune.x + tune.width + 12px, parent.width - self.width - 16px);
         y: clamp(tune.y + tune.height - self.height, 16px, parent.height - self.height - 16px);
-    }
-
-    // Версия в правом нижнем углу, как у официального приложения.
-    Rectangle {
-        x: parent.width - self.width;
-        y: parent.height - 38px;
-        width: ver.preferred-width + 16px;
-        height: 26px;
-        border-radius: 16px;
-        background: #ffffff14;
-        ver := Text {
-            text: App.version;
-            font-size: Theme.font-size-label-s;
-            font-weight: 500;
-            color: #ffffff80;
-        }
     }
 }

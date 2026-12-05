@@ -58,6 +58,10 @@ pub struct Config {
     pub add_to_end: bool,
     /// Пятно «Моей волны» движется. Выключено: анимация всё время тратит процессор.
     pub wave_motion: bool,
+    /// Прозрачный стеклянный фон (Acrylic на Windows 11).
+    pub glass: bool,
+    /// Цветной градиент обложки и волны поверх стеклянного фона.
+    pub glass_gradient: bool,
     /// Сколько секунд треки перетекают друг в друга; ноль — без кроссфейда.
     pub crossfade_secs: u32,
     /// Обычное окно при выходе, в пикселях экрана. На Wayland места окна не узнать.
@@ -68,6 +72,19 @@ pub struct Config {
     pub mini_pos: Option<[i32; 2]>,
     /// Горячие клавиши, которые поменял пользователь: действие → клавиши по ячейкам, "" — пусто.
     pub hotkeys: std::collections::BTreeMap<String, Vec<String>>,
+    /// Токен VK в памяти. На диске лежит только зашифрованным (`vk_token_sealed`).
+    #[serde(skip)]
+    pub vk_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vk_token_sealed: Option<String>,
+    /// Клиент VK, которым получен токен ("android" | "web"), чтобы совпадал User-Agent.
+    pub vk_client: String,
+    pub vk_user_id: Option<String>,
+    pub vk_name: Option<String>,
+    /// Выбранные пользователем плейлисты VK в левом меню.
+    pub vk_pins: Vec<crate::api::Pin>,
+    /// Добирать отсутствующие обложки треков VK через Яндекс Музыку / Deezer / iTunes.
+    pub vk_cover_lookup: bool,
 }
 
 /// Блок запоминается по id из скелета: он постоянный («recommended_playlists»), а заголовок
@@ -106,25 +123,34 @@ impl Default for Config {
             check_updates: true,
             allow_explicit: true,
             add_to_end: false,
-            wave_motion: false,
+            wave_motion: true,
+            glass: true,
+            glass_gradient: true,
             crossfade_secs: 0,
             window_pos: None,
             window_size: None,
             window_maximized: false,
             mini_pos: None,
             hotkeys: Default::default(),
+            vk_token: None,
+            vk_token_sealed: None,
+            vk_client: "android".into(),
+            vk_user_id: None,
+            vk_name: None,
+            vk_pins: Vec::new(),
+            vk_cover_lookup: true,
         }
     }
 }
 
-/// %APPDATA%\yamusic-rs или ~/.config/yamusic-rs. Папка прежнего названия (yamusic-lite, ещё раньше yawave) переносится
+/// %APPDATA%\yamusic_rusted или ~/.config/yamusic_rusted. Папка прежнего названия (yamusic-lite, ещё раньше yawave) переносится
 /// молча, вместе с токеном и настройками. Если её держит запущенная старая версия, этот запуск
 /// работает со старой папкой, а перенос повторится в следующий раз.
 pub fn dir() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let base = crate::sys::config_base();
-        let dir = base.join("yamusic-rs");
+        let dir = base.join("yamusic_rusted");
         if !dir.exists() {
             if let Some(old) = ["yamusic-lite", "yawave"].iter().map(|n| base.join(n)).find(|p| p.exists()) {
                 if std::fs::rename(&old, &dir).is_err() {
@@ -142,7 +168,7 @@ pub fn cache_dir() -> PathBuf {
     #[cfg(windows)]
     return dir();
     #[cfg(not(windows))]
-    return crate::sys::cache_base().join("yamusic-rs");
+    return crate::sys::cache_base().join("yamusic_rusted");
 }
 
 impl Config {
@@ -165,6 +191,7 @@ impl Config {
         };
         c.token = c.token_sealed.as_deref().and_then(crate::secret::open);
         c.refresh_token = c.refresh_sealed.as_deref().and_then(crate::secret::open);
+        c.vk_token = c.vk_token_sealed.as_deref().and_then(crate::secret::open);
         if c.token.is_none() && c.token_sealed.is_some() {
             log("сохранённый токен не прочитался (другая учётная запись, связка ключей заперта или в ней нет записи?) — нужно войти заново");
         }
@@ -213,6 +240,9 @@ impl Config {
         if let Some(t) = &self.refresh_token {
             disk.refresh_sealed = crate::secret::seal("refresh", t);
         }
+        if let Some(t) = &self.vk_token {
+            disk.vk_token_sealed = crate::secret::seal("vk_token", t);
+        }
         // Спрятать некуда (Linux без связки ключей) — открытым текстом, в файле только для владельца.
         disk.token_plain = if disk.token_sealed.is_none() { self.token.clone() } else { None };
         if let Ok(s) = serde_json::to_string_pretty(&disk) {
@@ -235,6 +265,14 @@ impl Config {
         self.refresh_token = None;
         self.refresh_sealed = None;
         crate::secret::forget("refresh");
+    }
+
+    pub fn forget_vk_token(&mut self) {
+        self.vk_token = None;
+        self.vk_token_sealed = None;
+        self.vk_user_id = None;
+        self.vk_name = None;
+        crate::secret::forget("vk_token");
     }
 }
 

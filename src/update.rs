@@ -1,6 +1,6 @@
 //! Обновления через релизы GitHub, как у оригинала: проверка раз в полчаса, тост
 //! «Доступна версия …» с кнопкой «Обновить». Приложение — один exe, поэтому кнопка
-//! скачивает `yamusic-rs.exe` нового релиза, сверяет SHA-256 с тем, что показывает GitHub,
+//! скачивает `yamusic_rusted.exe` нового релиза, сверяет SHA-256 с тем, что показывает GitHub,
 //! и подменяет собой запущенный файл: Windows не даёт перезаписать работающий exe, но даёт
 //! его переименовать. Старый файл (`*.old.exe`) удаляется при следующем запуске.
 //! Если папка недоступна для записи, кнопка открывает страницу релиза. На Linux — всегда её.
@@ -13,9 +13,9 @@ use std::time::Duration;
 pub const POLL: Duration = Duration::from_secs(30 * 60);
 
 /// Имя exe в релизе.
-const ASSET: &str = concat!(env!("CARGO_PKG_NAME"), ".exe");
+const ASSET: &str = "yamusic_rusted.exe";
 /// APK в релизе. На Android «Обновить» ведёт прямо на него: браузер скачает и предложит установить.
-const APK: &str = "yamusic-rs-arm64-v8a.apk";
+const APK: &str = "yamusic_rusted-arm64-v8a.apk";
 
 /// Проверка включена в настройках («Проверять обновления»).
 pub static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -40,7 +40,7 @@ pub struct Release {
 fn client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         // GitHub API без User-Agent отвечает 403.
-        .user_agent(concat!("yamusic-rs/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("yamusic_rusted/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
         .build()
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn paths() {
-        assert_eq!(old_path(Path::new(r"C:\a\yamusic-rs.exe")), Path::new(r"C:\a\yamusic-rs.old.exe"));
-        assert_eq!(ASSET, "yamusic-rs.exe");
+        assert_eq!(old_path(Path::new(r"C:\a\yamusic_rusted.exe")), Path::new(r"C:\a\yamusic_rusted.old.exe"));
+        assert_eq!(ASSET, "yamusic_rusted.exe");
     }
 }

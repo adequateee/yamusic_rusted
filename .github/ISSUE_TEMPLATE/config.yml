@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Уязвимость
-    url: https://github.com/SpolzerMod/yamusic-rs/security/advisories/new
+    url: https://github.com/adequateee/yamusic_rusted/security/advisories/new
     about: Проблемы с безопасностью токена или обновлений — сюда, не в публичный issue.

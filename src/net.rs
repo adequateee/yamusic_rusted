@@ -1,8 +1,9 @@
 //! Данные страниц: грузятся в фоне по ключу, пока грузятся свежие — показываются старые.
 
-use crate::api::{Album, Api, Artist, ArtistFull, Collection, Lyrics, Playlist, Res, Search, SearchLanding, Track};
+use crate::api::{Album, Api, Artist, ArtistFull, ChartTrack, Collection, Lyrics, Playlist, Res, Search, SearchLanding, Track};
 use crate::config::log;
 use crate::player::{After, Cmd, ListKind, Player, Source};
+use crate::vk_api::VkApi;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -63,6 +64,7 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone)]
 pub struct Net {
     pub api: Api,
+    pub vk: Arc<Mutex<Option<VkApi>>>,
     pub uid: String,
     store: Store,
     notify: Notify,
@@ -103,7 +105,10 @@ pub fn listeners_word(n: u64) -> String {
     format!("{} в месяц", plural(n, "слушатель", "слушателя", "слушателей"))
 }
 
-fn fetch(api: &Api, uid: &str, key: &str) -> Res<Data> {
+fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &str) -> Res<Data> {
+    if let Some(vk_key) = key.strip_prefix("vk:") {
+        return fetch_vk(api, vk, vk_key);
+    }
     let (kind, arg) = key.split_once(':').unwrap_or((key, ""));
     match kind {
         "search" => {
@@ -183,9 +188,157 @@ fn fetch(api: &Api, uid: &str, key: &str) -> Res<Data> {
     }
 }
 
+fn fetch_vk(api: &Api, vk: Option<&VkApi>, key: &str) -> Res<Data> {
+    let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
+    let (kind, arg) = key.split_once(':').unwrap_or((key, ""));
+    match kind {
+        "collection" => {
+            let (total, preview) = vk.my_audios_preview(8)?;
+            let playlists = vk.playlists_all().unwrap_or_default();
+            let tabs = if playlists.is_empty() {
+                Vec::new()
+            } else {
+                vec![("Плейлисты VK".into(), playlists)]
+            };
+            Ok(Data::Collection(Collection {
+                likes_count: total,
+                likes_cover: preview.first().and_then(|t| t.cover.clone()),
+                likes_preview: preview,
+                playlist_tabs: Arc::from(tabs),
+                ..Default::default()
+            }))
+        }
+        "likes" => {
+            let tracks = vk.my_audios_all()?;
+            let covers = tracks.first().and_then(|t| t.cover.clone()).into_iter().collect();
+            Ok(Data::List(ListData {
+                kind: ListKind::Likes,
+                title: "Мои аудиозаписи VK".into(),
+                covers,
+                tracks,
+                playlist: None,
+                album: None,
+                artist: None,
+            }))
+        }
+        "playlist" => {
+            let mut parts = arg.splitn(3, ':');
+            let owner = parts.next().ok_or("плохой ключ VK-плейлиста")?;
+            let id = parts.next().ok_or("плохой ключ VK-плейлиста")?;
+            let ak = parts.next();
+            let owner_clean = owner.strip_prefix("vk_").unwrap_or(owner);
+            let tracks = vk.playlist_tracks(owner_clean, id, ak)?;
+            let fallback_cover = tracks.first().and_then(|t| t.cover.clone());
+            let pl = vk.playlist_info(owner_clean, id, ak).unwrap_or_else(|_| Playlist {
+                uid: format!("vk_{owner_clean}"),
+                kind: match ak {
+                    Some(k) if !k.is_empty() => format!("{id}:{k}"),
+                    _ => id.to_string(),
+                },
+                title: "Плейлист VK".into(),
+                owner: String::new(),
+                covers: fallback_cover.into_iter().collect(),
+                description: String::new(),
+                modified: String::new(),
+                color: None,
+                likes: 0,
+                login: String::new(),
+                track_count: tracks.len() as u64,
+            });
+            let covers = if !pl.covers.is_empty() {
+                pl.covers.clone()
+            } else {
+                tracks.first().and_then(|t| t.cover.clone()).into_iter().collect()
+            };
+            Ok(Data::List(ListData {
+                kind: ListKind::Playlist,
+                title: pl.title.clone(),
+                covers,
+                tracks,
+                playlist: Some(pl),
+                album: None,
+                artist: None,
+            }))
+        }
+        "search" => {
+            let (_, text) = arg.split_once(':').unwrap_or(("all", arg));
+            let tracks = vk.search_audios(text, 80)?;
+            let playlists = vk.search_playlists(text, 20).unwrap_or_default();
+            Ok(Data::Search(Search { tracks, playlists, ..Default::default() }))
+        }
+        "search-landing" => {
+            let recs = vk.recommendations(8).unwrap_or_default();
+            let chart = recs
+                .into_iter()
+                .enumerate()
+                .map(|(i, track)| ChartTrack { track, position: (i + 1) as u32, progress: "same".into() })
+                .collect();
+            Ok(Data::SearchLanding(SearchLanding { chart, ..Default::default() }))
+        }
+        "lyrics" => {
+            if let Ok(l) = vk.lyrics(arg) {
+                if !l.synced.is_empty() || !l.text.is_empty() {
+                    return Ok(Data::Lyrics(l));
+                }
+            }
+            if let Ok(tr) = vk.track_by_id(arg) {
+                if let Some(ym_l) = lookup_yandex_lyrics(api, &tr.artists, &tr.title) {
+                    return Ok(Data::Lyrics(ym_l));
+                }
+            }
+            Ok(Data::Lyrics(Lyrics::default()))
+        }
+        _ => Err(format!("неизвестный VK-ключ {key}")),
+    }
+}
+
+fn norm_text(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .flat_map(|c| c.to_lowercase())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn lookup_yandex_lyrics(api: &Api, artist: &str, title: &str) -> Option<Lyrics> {
+    let q = format!("{} {}", artist.trim(), title.trim());
+    let q = q.trim();
+    if q.is_empty() {
+        return None;
+    }
+    let res = api.search(q, "track").ok()?;
+    let target_title = norm_text(title);
+    let target_artist = norm_text(artist);
+    let found = res.tracks.iter().find(|t| {
+        if !t.lyrics {
+            return false;
+        }
+        let tt = norm_text(&t.title);
+        let ta = norm_text(&t.artists);
+        let title_ok = !target_title.is_empty() && (tt == target_title || tt.contains(&target_title) || target_title.contains(&tt));
+        let artist_ok = target_artist.is_empty()
+            || ta == target_artist
+            || target_artist.split(' ').any(|w| w.chars().count() >= 3 && ta.contains(w));
+        title_ok && artist_ok
+    })?;
+    api.lyrics(&found.id).ok().filter(|l| !l.synced.is_empty() || !l.text.is_empty())
+}
+
 impl Net {
     pub fn new(api: Api, uid: String, notify: Notify) -> Self {
-        Net { api, uid, store: Default::default(), notify, toast: Default::default() }
+        Net { api, vk: Arc::default(), uid, store: Default::default(), notify, toast: Default::default() }
+    }
+
+    pub fn set_vk(&self, vk: Option<VkApi>) {
+        *self.vk.lock().unwrap() = vk;
+        self.store.lock().unwrap().retain(|k, _| !k.starts_with("vk:"));
+        (self.notify)();
+    }
+
+    pub fn vk(&self) -> Option<VkApi> {
+        self.vk.lock().unwrap().clone()
     }
 
     /// None — ещё грузится.
@@ -212,6 +365,11 @@ impl Net {
         self.store.lock().unwrap().contains_key(key).then_some(())
     }
 
+    pub fn remove_lyrics_except(&self, keep: Option<&str>) {
+        let mut st = self.store.lock().unwrap();
+        st.retain(|k, _| (!k.starts_with("lyrics:") && !k.starts_with("vk:lyrics:")) || keep == Some(k.as_str()));
+    }
+
     pub fn refresh(&self, key: &str) {
         let mut st = self.store.lock().unwrap();
         match st.get_mut(key) {
@@ -225,13 +383,16 @@ impl Net {
 
     /// Обновляем «Мне нравится» и коллекцию в том порядке, в каком сервер подтвердил лайки.
     pub fn like_saved(&self, track: &Track, liked: bool) {
+        let is_vk = crate::vk_api::is_vk_track(&track.id);
+        let likes_key = if is_vk { "vk:likes" } else { "likes" };
+        let coll_key = if is_vk { "vk:collection" } else { "collection" };
         let mut store = self.store.lock().unwrap();
-        for key in ["likes", "collection"] {
+        for key in [likes_key, coll_key] {
             if store.get(key).is_some_and(|s| !s.loading && matches!(s.data, Some(Err(_)))) {
                 store.remove(key);
             }
         }
-        let full = match store.get_mut("likes").and_then(Slot::edit) {
+        let full = match store.get_mut(likes_key).and_then(Slot::edit) {
             Some(Data::List(list)) => {
                 let changed = set_track_liked(&mut list.tracks, track, liked);
                 Some((changed, list.tracks.iter().take(8).cloned().collect::<Vec<_>>()))
@@ -239,7 +400,7 @@ impl Net {
             _ => None,
         };
         let mut refill = false;
-        if let Some(Data::Collection(c)) = store.get_mut("collection").and_then(Slot::edit) {
+        if let Some(Data::Collection(c)) = store.get_mut(coll_key).and_then(Slot::edit) {
             let was_visible = c.likes_preview.iter().any(|t| t.id == track.id);
             let changed = full.as_ref().is_none_or(|(changed, _)| *changed);
             if liked && !was_visible && changed {
@@ -252,7 +413,7 @@ impl Net {
             } else {
                 set_track_liked(&mut c.likes_preview, track, liked);
                 c.likes_preview.truncate(8);
-                refill = !liked && (!was_visible || c.likes_preview.len() < c.likes_count.min(8) as usize);
+                refill = !is_vk && !liked && (!was_visible || c.likes_preview.len() < c.likes_count.min(8) as usize);
             }
         }
         drop(store);
@@ -271,9 +432,16 @@ impl Net {
     }
 
     fn load(&self, key: &str) {
-        let (api, uid, store, notify, key) = (self.api.clone(), self.uid.clone(), self.store.clone(), self.notify.clone(), key.to_string());
+        let (api, vk, uid, store, notify, key) = (
+            self.api.clone(),
+            self.vk.lock().unwrap().clone(),
+            self.uid.clone(),
+            self.store.clone(),
+            self.notify.clone(),
+            key.to_string(),
+        );
         std::thread::spawn(move || loop {
-            let res = fetch(&api, &uid, &key).map(Arc::new);
+            let res = fetch(&api, vk.as_ref(), &uid, &key).map(Arc::new);
             if let Err(e) = &res {
                 log(format!("{key}: {e}"));
             }

@@ -11,6 +11,7 @@ export component CardTile inherits Rectangle {
     in property <length> size: 191px;
     in property <bool> mix;
     callback clicked;
+    callback right-clicked(length, length);
     width: size;
     height: mix ? size + 32px : size + 8px + 18px + (item.subtitle != "" ? 18px : 0) + (item.year != "" || item.likes != "" ? 18px : 0);
 
@@ -132,6 +133,11 @@ export component CardTile inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 

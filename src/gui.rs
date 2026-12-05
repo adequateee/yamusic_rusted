@@ -25,6 +25,23 @@ use std::time::{Duration, Instant};
 
 const SEARCH_TRACK_KIND: &str = "track";
 
+struct ListDownload {
+    uid: String,
+    list_key: String,
+    stop: Arc<AtomicBool>,
+}
+
+impl ListDownload {
+    fn stop_for(&self, uid: &str, list_key: Option<&str>) -> Option<&AtomicBool> {
+        let key = list_key?;
+        (self.uid == uid && self.list_key == Self::key(uid, key)).then_some(&self.stop)
+    }
+
+    fn key(uid: &str, key: &str) -> String {
+        if key == "likes" { format!("playlist:{uid}:3") } else { key.to_string() }
+    }
+}
+
 struct State {
     cfg: Config,
     dark: bool,
@@ -40,6 +57,7 @@ struct State {
     grid: Vec<(String, Vec<Card>)>,
     grid_tab: usize,
     net: Option<Net>,
+    ym_pins: Vec<Pin>,
     pins: Vec<Pin>,
     playlists: Vec<Playlist>,
     albums: Vec<Album>,
@@ -84,8 +102,19 @@ struct State {
     trailer: Option<Trailer>,
     /// Настройки «Моей волны» с сервера, выбранный вариант в каждой группе и картинки вариантов.
     wave_tune: Vec<(crate::api::WaveSettingGroup, usize, Vec<Image>)>,
-    /// Идущее скачивание списка: папка (она же название списка) и флаг отмены.
-    download: Option<(String, Arc<AtomicBool>)>,
+    /// Аккаунт и ключ списка, для которого можно отменить загрузку.
+    download: Option<ListDownload>,
+    /// Текущая QR-сессия VK для ввода 6-значного кода, если включится `status == 5` (`NEED_OTP`).
+    vk_qr_session: Option<crate::vk_auth::QrSession>,
+    /// Кэш уже отправленного в UI анализа трека и формата, чтобы не обновлять модель каждые 200 мс.
+    analysis_shown: Option<(Option<crate::analyze::TrackAnalysis>, String)>,
+}
+
+impl State {
+    fn download_stop(&self) -> Option<&AtomicBool> {
+        self.list_shown.as_ref()?;
+        self.download.as_ref()?.stop_for(&self.uid, self.list_key.as_deref())
+    }
 }
 
 /// Трейлер: треки звучат по 12,5 с с середины, потом следующий.
@@ -219,7 +248,7 @@ impl Ctx {
 
         if let Status::Failed(e) = &s.status {
             // Токен отозван или истёк — обратно на экран входа.
-            if self.st.borrow().net.is_none() && e.contains("токен") && !app.get_logged_out() {
+            if self.st.borrow().uid.is_empty() && e.contains("токен") && !app.get_logged_out() {
                 self.st.borrow_mut().cfg.forget_token();
                 self.st.borrow().cfg.save();
                 self.login_start();
@@ -230,7 +259,7 @@ impl Ctx {
         if app.get_page() == Page::Settings {
             app.set_discord_status(self.discord.status().into());
         }
-        if s.status == Status::Ready && self.st.borrow().net.is_none() {
+        if s.status == Status::Ready && self.st.borrow().uid.is_empty() {
             self.on_ready(&s.uid);
         }
 
@@ -244,6 +273,7 @@ impl Ctx {
         app.set_loading(s.loading);
         app.set_position(s.position);
         app.set_track_format(s.format.as_str().into());
+        self.sync_audio_analysis(&app, &s, started);
         app.set_duration(s.duration);
         app.set_volume(s.volume);
         app.set_shuffle(s.shuffle);
@@ -252,10 +282,11 @@ impl Ctx {
             Repeat::All => 1,
             Repeat::One => 2,
         });
-        app.set_is_wave(s.source.station().is_some());
-        // Обычная «Моя волна» подписана просто; всё остальное — «челка» со сбросом.
+        app.set_is_wave(s.source.station().is_some() || s.source == Source::VkMix);
+        // Обычная «Моя волна» / «VK Микс» подписаны просто; всё остальное — «челка» со сбросом.
         let (source_title, context) = match &s.source {
             Source::Wave => ("Моя волна".to_string(), false),
+            Source::VkMix => ("VK Микс".to_string(), false),
             Source::Seed { header, title, .. } if title.is_empty() => (header.clone(), true),
             Source::Seed { header, title, .. } if header == "Моя волна" => (title.clone(), true),
             Source::Seed { header, title, .. } => (format!("{header} «{title}»"), true),
@@ -280,6 +311,7 @@ impl Ctx {
             self.sync_lyrics();
         }
         let Some(t) = s.track.filter(|_| started) else {
+            app.set_audio_info_open(false);
             app.set_title(SharedString::new());
             app.set_artists(SharedString::new());
             return;
@@ -297,6 +329,11 @@ impl Ctx {
             app.set_track_version(t.version.clone().into());
             app.set_track_explicit(t.explicit);
             app.set_has_lyrics(t.lyrics);
+            if crate::vk_api::is_vk_track(&t.id) && !t.lyrics {
+                if let Some(net) = self.st.borrow().net.clone() {
+                    let _ = net.get(&format!("vk:lyrics:{}", t.id));
+                }
+            }
             if let Some(c) = t.color {
                 app.set_tint(player_tint(c));
                 app.set_accent(rgb(c));
@@ -306,7 +343,7 @@ impl Ctx {
             }
             self.update_artist_current();
             app.set_cover(Image::default());
-            if let Some(url) = t.cover_url(self.size_for(96.0)) {
+            if let Some(url) = crate::covers::track_url(&t, self.size_for(96.0)) {
                 let weak = self.ui.clone();
                 let id = t.id.clone();
                 self.images.get(&url, self.size_for(96.0), move |img| {
@@ -323,10 +360,37 @@ impl Ctx {
         }
     }
 
+    fn sync_audio_analysis(self: &Rc<Self>, app: &App<'_>, s: &crate::player::Shared, started: bool) {
+        let cur = if started && s.track.is_some() {
+            (s.analysis.clone(), s.format.clone())
+        } else {
+            (None, String::new())
+        };
+        if self.st.borrow().analysis_shown.as_ref() == Some(&cur) {
+            return;
+        }
+        let (a, fmt) = &cur;
+        app.set_audio_analyzing(a.as_ref().is_some_and(|x| x.analyzing));
+        app.set_audio_format_detail(
+            a.as_ref()
+                .map(|x| x.format_detail(fmt))
+                .unwrap_or_else(|| fmt.clone())
+                .into(),
+        );
+        app.set_audio_bpm(a.as_ref().and_then(|x| x.bpm).map(i32::from).unwrap_or(0));
+        app.set_audio_key(a.as_ref().map(|x| x.key_label()).unwrap_or_default().into());
+        app.set_audio_tonic(a.as_ref().and_then(|x| x.key_index).map(|i| i as i32).unwrap_or(-1));
+        let chroma: Vec<f32> = a.as_ref().map(|x| x.chroma.to_vec()).unwrap_or_else(|| vec![0.0; 12]);
+        app.set_audio_chroma(ModelRc::from(Rc::new(VecModel::from(chroma))));
+        self.st.borrow_mut().analysis_shown = Some(cur);
+    }
+
     fn on_ready(self: &Rc<Self>, uid: &str) {
         let token = self.st.borrow().cfg.token.clone().unwrap_or_default();
         let notify = notifier();
         let net = Net::new(Api::new(&token), uid.to_string(), notify);
+        crate::covers::set_yandex_api(Some(net.api.clone()));
+        self.attach_vk_from_cfg(&net);
         self.st.borrow_mut().net = Some(net.clone());
         self.st.borrow_mut().uid = uid.to_string();
         net.get("collection");
@@ -360,7 +424,10 @@ impl Ctx {
                         Err(e) => log(format!("профиль: {e}")),
                     }
                     match pins {
-                        Ok(p) => c.set_pins(p),
+                        Ok(p) => {
+                            c.st.borrow_mut().ym_pins = p;
+                            c.sync_pins();
+                        }
                         Err(e) => log(format!("pins: {e}")),
                     }
                     match liked_albums {
@@ -389,6 +456,15 @@ impl Ctx {
         if app.get_login().is_empty() {
             app.set_login(s.login.into());
         }
+    }
+
+    fn sync_pins(self: &Rc<Self>) {
+        let vk_mode = self.ui().global::<App>().get_vk_mode();
+        let pins = {
+            let st = self.st.borrow();
+            if vk_mode { st.cfg.vk_pins.clone() } else { st.ym_pins.clone() }
+        };
+        self.set_pins(pins);
     }
 
     fn set_pins(self: &Rc<Self>, pins: Vec<Pin>) {
@@ -437,6 +513,7 @@ impl Ctx {
         if page != Page::List {
             self.images.cancel_pending();
         }
+        app.set_menu_open(false);
         app.set_page(page);
         app.set_hint_open(false);
         app.set_cover_open(false);
@@ -532,11 +609,19 @@ impl Ctx {
             st.grid_tab = 0;
         }
         let Some(net) = self.st.borrow().net.clone() else { return };
+        let vk_mode = app.get_vk_mode();
         let cached = self.st.borrow().cards.get(key.split(':').next().unwrap_or("")).cloned().unwrap_or_default();
         std::thread::spawn(move || {
             let (block, arg) = key.split_once(':').unwrap_or((key.as_str(), ""));
             let one = |r: Result<Vec<Card>, String>| r.map(|c| vec![(String::new(), c)]);
             let res = match block {
+                "playlists" if vk_mode => match net.vk() {
+                    Some(vk) => vk.playlists_all().map(|pls| {
+                        let cards: Vec<Card> = pls.iter().map(card_from_playlist).collect();
+                        vec![("Плейлисты VK".into(), cards)]
+                    }),
+                    None => Err("Войдите в VK Музыку".into()),
+                },
                 "playlists" => net.api.collection_tabs("playlists-liked-and-playlists-created"),
                 "albums" => net.api.collection_tabs("albums-liked-and-albums-presaved"),
                 // Как у оригинала: «Студийные альбомы» ведут на discography-albums, а не на все альбомы.
@@ -582,7 +667,7 @@ impl Ctx {
         };
         app.set_grid_tabs(ModelRc::from(Rc::new(VecModel::from(names))));
         app.set_grid_tab(tab as i32);
-        app.set_grid_create(playlists && tab == 0);
+        app.set_grid_create(!app.get_vk_mode() && playlists && tab == 0);
         let model = self.card_model("grid", &cards, 204.0);
         app.set_grid_cards(model);
     }
@@ -650,13 +735,30 @@ impl Ctx {
         if self.ui().global::<App>().get_menu_open() {
             self.load_menu_playlists();
         }
+        if let Some(tid) = self.st.borrow().track_id.clone() {
+            if crate::vk_api::is_vk_track(&tid) && !self.ui().global::<App>().get_has_lyrics() {
+                if let Some(net) = self.st.borrow().net.clone() {
+                    let key = format!("vk:lyrics:{tid}");
+                    if net.peek(&key).is_some() {
+                        if let Some(Ok(data)) = net.get(&key) {
+                            if let Data::Lyrics(l) = &*data {
+                                if !l.synced.is_empty() || !l.text.is_empty() {
+                                    self.ui().global::<App>().set_has_lyrics(true);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn refresh_collection(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
         let Some(net) = self.st.borrow().net.clone() else { return };
-        match net.get("collection") {
+        let key = if app.get_vk_mode() { "vk:collection" } else { "collection" };
+        match net.get(key) {
             None => app.set_coll_loading(true),
             Some(Err(e)) => {
                 app.set_coll_loading(false);
@@ -687,14 +789,20 @@ impl Ctx {
             return Some(d);
         }
         let net = self.st.borrow().net.clone()?;
-        net.get("collection")?.ok()
+        let key = if self.ui().global::<App>().get_vk_mode() { "vk:collection" } else { "collection" };
+        net.get(key)?.ok()
     }
 
     fn load_cover<T: Clone + 'static>(&self, model: &Rc<VecModel<T>>, i: usize, uri: Option<&str>, css: f32, set: fn(&mut T, Image)) {
         let Some(uri) = uri else { return };
         let size = self.size_for(css);
+        let url = if uri.starts_with(crate::covers::LOOKUP_PREFIX) {
+            uri.to_string()
+        } else {
+            crate::covers::expand_template(uri, size)
+        };
         let m = model.clone();
-        self.images.get(&crate::api::pic(uri, size), size, move |img| {
+        self.images.get(&url, size, move |img| {
             if let Some(mut row) = m.row_data(i) {
                 set(&mut row, img.clone());
                 m.set_row_data(i, row);
@@ -709,7 +817,8 @@ impl Ctx {
         let preview = Rc::new(VecModel::from(c.likes_preview.iter().map(|t| self.track_item(t)).collect::<Vec<_>>()));
         app.set_likes_preview(ModelRc::from(preview.clone()));
         for (i, t) in c.likes_preview.iter().enumerate() {
-            self.load_cover(&preview, i, t.cover.as_deref(), 40.0, |r, img| r.cover = img);
+            let uri = crate::covers::track_uri(t);
+            self.load_cover(&preview, i, uri.as_deref(), 40.0, |r, img| r.cover = img);
         }
     }
 
@@ -871,7 +980,7 @@ impl Ctx {
             ListKind::Likes => {
                 app.set_list_kind("likes".into());
                 app.set_list_kind_label(crate::i18n::tr("Плейлист").into());
-                app.set_list_meta(app.get_login());
+                app.set_list_meta(if app.get_vk_mode() { app.get_vk_login() } else { app.get_login() });
                 app.set_list_tint(Color::from_rgb_u8(217, 217, 217));
             }
             ListKind::Artist => {
@@ -941,6 +1050,7 @@ impl Ctx {
             }
         }
         app.set_list_title(l.title.clone().into());
+        app.set_list_vk(self.st.borrow().list_key.as_deref().is_some_and(|k| k.starts_with("vk:")));
         if l.playlist.is_some() && self.st.borrow().rename_key.is_some() && self.st.borrow().rename_key == self.st.borrow().list_key {
             self.st.borrow_mut().rename_key = None;
             app.set_list_edit_request(1);
@@ -1054,7 +1164,7 @@ impl Ctx {
         }
         let Some(t) = self.view_track(i) else { return };
         let size = self.size_for(40.0);
-        let Some(url) = t.cover_url(size) else { return };
+        let Some(url) = crate::covers::track_url(&t, size) else { return };
         let model = self.tracks.clone();
         self.images.get_cancellable(&url, size, move |img| {
             with_ctx(|c| {
@@ -1208,6 +1318,10 @@ impl Ctx {
 
     fn open_pin(self: &Rc<Self>, i: usize) {
         let Some(pin) = self.st.borrow().pins.get(i).cloned() else { return };
+        if pin.target.starts_with("vk:") {
+            self.navigate(Page::List, Some(pin.target.clone()), true);
+            return;
+        }
         let (kind, arg) = pin.target.split_once(':').unwrap_or(("", ""));
         match kind {
             "album" | "playlist" => self.navigate(Page::List, Some(pin.target.clone()), true),
@@ -1219,6 +1333,63 @@ impl Ctx {
             "artist" => self.navigate(Page::Artist, Some(pin.target.clone()), true),
             _ => {}
         }
+    }
+
+    fn open_artist(self: &Rc<Self>, a: &crate::api::Named) {
+        if !a.id.is_empty() && !a.id.starts_with("vk:") {
+            self.ui().global::<App>().set_fullscreen(false);
+            self.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
+            return;
+        }
+        self.open_yandex_artist_by_name(&a.name);
+    }
+
+    fn open_yandex_artist_by_name(self: &Rc<Self>, name: &str) {
+        let raw = name.trim();
+        if raw.is_empty() {
+            return;
+        }
+        let Some(net) = self.st.borrow().net.clone() else {
+            self.toast("Войдите в Яндекс Музыку для открытия профиля исполнителя");
+            return;
+        };
+        let query = raw.to_string();
+        std::thread::spawn(move || {
+            let mut candidates = vec![query.clone()];
+            if let Some((first, _)) = query.split_once(',').or_else(|| query.split_once(" feat.")).or_else(|| query.split_once(" & ")) {
+                let f = first.trim();
+                if !f.is_empty() && !f.eq_ignore_ascii_case(&query) {
+                    candidates.push(f.to_string());
+                }
+            }
+            let mut found_id: Option<String> = None;
+            for q in &candidates {
+                match net.api.search(q, "artist") {
+                    Ok(res) if !res.artists.is_empty() => {
+                        let q_low = q.to_lowercase();
+                        let picked = res
+                            .artists
+                            .iter()
+                            .find(|a| a.name.to_lowercase() == q_low)
+                            .unwrap_or(&res.artists[0]);
+                        found_id = Some(picked.id.clone());
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            match found_id {
+                Some(id) => {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctx(|c| {
+                            c.ui().global::<App>().set_fullscreen(false);
+                            c.navigate(Page::Artist, Some(format!("artist:{id}")), true);
+                        });
+                    });
+                }
+                None => net.say(format!("Исполнитель «{query}» не найден в Яндекс Музыке")),
+            }
+        });
     }
 }
 
@@ -1449,9 +1620,11 @@ fn finish_reveal(weak: slint::Weak<AppWindow>, first: bool, tries: u32) {
     if first {
         apply_ui_scale(&ui);
         sys::prepare(ui.window());
+        sys::set_glass(ui.window(), ui.global::<App>().get_glass(), ui.global::<Theme>().get_dark());
         keep_on_screen(ui.window());
     }
     sys::raise(ui.window());
+    Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
 }
 
 fn notifier() -> Arc<dyn Fn() + Send + Sync> {
@@ -1596,6 +1769,36 @@ fn load_id_icons(ui: &AppWindow) {
     });
 }
 
+const VK_LOGO_MARK_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="vk-bg" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0077ff"/>
+      <stop offset="100%" stop-color="#2756ff"/>
+    </linearGradient>
+    <linearGradient id="vk-wave" x1="0" y1="14" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7c3aed"/>
+      <stop offset="50%" stop-color="#e040fb"/>
+      <stop offset="100%" stop-color="#ff3d9a"/>
+    </linearGradient>
+    <clipPath id="vk-sq">
+      <rect x="0" y="0" width="48" height="48" rx="12"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#vk-sq)">
+    <rect x="0" y="0" width="48" height="48" fill="url(#vk-bg)"/>
+    <path d="M0 24 C10 26 16 12 28 11 C38 10 42 15 48 13 L48 48 L0 48 Z" fill="url(#vk-wave)"/>
+    <rect x="9.2" y="24.3" width="3.6" height="4.4" rx="1.8" fill="#ffffff"/>
+    <rect x="15.7" y="20.0" width="3.6" height="13.0" rx="1.8" fill="#ffffff"/>
+    <rect x="22.2" y="16.0" width="3.6" height="21.0" rx="1.8" fill="#ffffff"/>
+    <rect x="28.7" y="12.0" width="3.6" height="29.0" rx="1.8" fill="#ffffff"/>
+    <rect x="35.2" y="18.0" width="3.6" height="17.0" rx="1.8" fill="#ffffff"/>
+  </g>
+</svg>"##;
+
+const NAV_VK_MIX_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path fill="#ffffff" fill-rule="evenodd" d="M7.5 2.5 H16.5 A5 5 0 0 1 21.5 7.5 V16.5 A5 5 0 0 1 16.5 21.5 H7.5 A5 5 0 0 1 2.5 16.5 V7.5 A5 5 0 0 1 7.5 2.5 Z M5.3 10.8 A0.9 0.9 0 0 1 7.1 10.8 V13.2 A0.9 0.9 0 0 1 5.3 13.2 Z M8.2 8.9 A0.9 0.9 0 0 1 10.0 8.9 V15.1 A0.9 0.9 0 0 1 8.2 15.1 Z M11.1 7.0 A0.9 0.9 0 0 1 12.9 7.0 V17.0 A0.9 0.9 0 0 1 11.1 17.0 Z M14.0 5.5 A0.9 0.9 0 0 1 15.8 5.5 V18.5 A0.9 0.9 0 0 1 14.0 18.5 Z M16.9 8.3 A0.9 0.9 0 0 1 18.7 8.3 V15.7 A0.9 0.9 0 0 1 16.9 15.7 Z"/>
+</svg>"##;
+
 fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     let icons = ui.global::<Icons>();
     let none = HashMap::new();
@@ -1738,6 +1941,12 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         None => retry_assets(&ui),
     }
     load_id_icons(&ui);
+    if let Ok(vk_mark) = slint::Image::load_from_svg_data(VK_LOGO_MARK_SVG.as_bytes()) {
+        ui.global::<Icons>().set_vk_logo_mark(vk_mark);
+    }
+    if let Ok(vk_mix) = slint::Image::load_from_svg_data(NAV_VK_MIX_SVG.as_bytes()) {
+        ui.global::<Icons>().set_nav_vk_mix(vk_mix);
+    }
     crate::update::ENABLED.store(cfg.check_updates, Ordering::Relaxed);
     start_updates(&ui);
 
@@ -1755,7 +1964,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let tracks = Rc::new(VecModel::<TrackItem>::default());
     let app = ui.global::<App>();
     app.set_tracks(ModelRc::from(tracks.clone()));
-    app.set_version(env!("CARGO_PKG_VERSION").into());
+    app.set_version("v1.0.0 (Suzuki)".into());
     app.set_app_name(env!("APP_NAME").into());
     app.set_theme_mode(cfg.theme.clone().into());
     app.set_lang(cfg.lang.clone().into());
@@ -1775,9 +1984,13 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_translations(crate::i18n::available());
     app.set_download_dir(music_dir(&cfg).display().to_string().into());
     app.set_download_flac(cfg.download_flac);
+    crate::covers::set_enabled(cfg.vk_cover_lookup);
+    app.set_vk_cover_lookup(cfg.vk_cover_lookup);
     keys::init(&app, &cfg.hotkeys);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);
+    app.set_glass(cfg.glass);
+    app.set_glass_gradient(cfg.glass_gradient);
     app.set_crossfade(cfg.crossfade_secs > 0);
     app.set_hidden_blocks(landing_ui::hidden_titles(&cfg).into());
     let places = Rc::new(Places::default());
@@ -1814,6 +2027,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             grid: Vec::new(),
             grid_tab: 0,
             net: None,
+            ym_pins: Vec::new(),
             pins: Vec::new(),
             playlists: Vec::new(),
             albums: Vec::new(),
@@ -1855,19 +2069,42 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             trailer: None,
             wave_tune: Vec::new(),
             download: None,
+            vk_qr_session: None,
+            analysis_shown: None,
         }),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
+    app.set_vk_logged_out(ctx.st.borrow().cfg.vk_token.is_none());
+    if let Some(name) = ctx.st.borrow().cfg.vk_name.clone() {
+        app.set_vk_login(name.into());
+    }
     if ctx.st.borrow().cfg.token.is_none() {
         ctx.login_start();
     } else {
         ctx.refresh_token_if_needed();
     }
+    if let Some(vk) = ctx.st.borrow().cfg.vk_token.as_ref().map(|t| {
+        let cfg = &ctx.st.borrow().cfg;
+        crate::vk_api::VkApi::new(t, &cfg.vk_client, cfg.vk_user_id.as_deref().unwrap_or(""))
+    }) {
+        ctx.player.send(Cmd::Vk(Some(vk)));
+    }
 
     let p = player.clone();
     app.on_play_pause(move || {
-        let started = CTX.with(|c| c.borrow().as_ref().map(|c| c.st.borrow().started)).unwrap_or(true);
-        if started {
+        let (started, on_vk_wave) = CTX
+            .with(|c| {
+                c.borrow().as_ref().map(|c| {
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    (c.st.borrow().started, app.get_vk_mode() && app.get_page() == Page::Wave)
+                })
+            })
+            .unwrap_or((true, false));
+        let st = p.state();
+        if on_vk_wave && (!started || (!st.playing && st.source != Source::VkMix)) {
+            with_ctx(|c| c.vk_play_mix());
+        } else if started {
             p.send(Cmd::PlayPause);
         } else {
             with_ctx(|c| c.start());
@@ -1926,12 +2163,22 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             c.show_menu(vec![item], x, y, true);
         }
     }));
-    app.on_open_likes(|| with_ctx(|c| c.navigate(Page::List, Some("likes".into()), true)));
+    app.on_open_likes(|| {
+        with_ctx(|c| {
+            let key = if c.ui().global::<App>().get_vk_mode() { "vk:likes" } else { "likes" };
+            c.navigate(Page::List, Some(key.into()), true);
+        })
+    });
     app.on_open_playlist(|i| {
         with_ctx(|c| {
             let p = c.st.borrow().playlists.get(i as usize).cloned();
             if let Some(p) = p {
-                c.navigate(Page::List, Some(format!("playlist:{}:{}", p.uid, p.kind)), true);
+                let key = if p.uid.starts_with("vk_") {
+                    format!("vk:playlist:{}:{}", p.uid, p.kind)
+                } else {
+                    format!("playlist:{}:{}", p.uid, p.kind)
+                };
+                c.navigate(Page::List, Some(key), true);
             }
         })
     });
@@ -1988,17 +2235,23 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             let Some(data) = c.collection() else { return };
             let Data::Collection(col) = &*data else { return };
             let Some(t) = col.likes_preview.get(i as usize).cloned() else { return };
-            let full = c.st.borrow().net.as_ref().and_then(|n| n.get("likes")).and_then(|r| r.ok());
+            let vk_mode = c.ui().global::<App>().get_vk_mode();
+            let likes_key = if vk_mode { "vk:likes" } else { "likes" };
+            let full = c.st.borrow().net.as_ref().and_then(|n| n.get(likes_key)).and_then(|r| r.ok());
             let tracks = match full.as_deref() {
                 Some(Data::List(l)) => l.tracks.clone(),
                 _ => col.likes_preview.clone(),
             };
             let start = tracks.iter().position(|x| x.id == t.id).unwrap_or(0);
             c.player.send(Cmd::PlayList {
-                source: Source::List { kind: ListKind::Likes, id: "likes".into(), title: "Мне нравится".into() },
+                source: Source::List {
+                    kind: ListKind::Likes,
+                    id: likes_key.into(),
+                    title: if vk_mode { "Мои аудиозаписи VK" } else { "Мне нравится" }.into(),
+                },
                 tracks,
                 start,
-                after: After::Wave(Source::Wave),
+                after: if vk_mode { After::Loop } else { After::Wave(Source::Wave) },
             });
             c.start();
         })
@@ -2055,6 +2308,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             let was_max = window_maximized(w);
             pl.normal.set(Some((window_pos(w), w.size(), was_max)));
             app.set_mini(true);
+            app.set_audio_info_open(false);
             app.set_maximized(false);
             // KWin в ответ на set_maximized(false) присылает текущий размер и перебивает размер плашки.
             w.set_maximized(false);
@@ -2088,7 +2342,11 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         } else {
             pl.mini.set(window_pos(w).or(pl.mini.get()));
             app.set_mini(false);
-            w.set_maximized(false);
+            // Только если плашку всё же развернули: лишний set_maximized(false) на мониторе
+            // со 125% возвращал обычное окно в 1,25 раза больше прежнего.
+            if window_maximized(w) {
+                w.set_maximized(false);
+            }
             #[cfg(windows)]
             sys::set_mini_mode(w, false);
             w.with_winit_window(|ww| ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0))));
@@ -2235,10 +2493,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 after_move();
                 EventResult::Propagate
             }
-            // В i3 кадры, нарисованные до того, как окно показано и растянуто, теряются, а Slint
-            // дорисовывает только изменившееся: окно оставалось пустым кусками (#87).
-            // Ждём, пока окно сменит размер или станет видно.
-            #[cfg(target_os = "linux")]
+            // Кадры, нарисованные до того, как окно показано и растянуто, теряются (i3 — #87,
+            // Windows под нагрузкой при открытии из трея — #194), а Slint дорисовывает только
+            // изменившееся: окно оставалось пустым кусками. Ждём, пока окно сменит размер или станет видно.
             WindowEvent::Occluded(false) | WindowEvent::Focused(true) | WindowEvent::Resized(_) => {
                 Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
                 EventResult::Propagate
@@ -2304,6 +2561,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         reveal(&ui);
     }
     slint::run_event_loop_until_quit()?;
+    crate::covers::flush();
     player.leave();
     save_places(&ui, &places);
     sys::cleanup();
@@ -2654,6 +2912,7 @@ impl Ctx {
     }
 
     fn logout(self: &Rc<Self>) {
+        crate::covers::set_yandex_api(None);
         self.player.send(Cmd::Logout);
         {
             let mut st = self.st.borrow_mut();
@@ -2682,6 +2941,366 @@ impl Ctx {
         app.set_fullscreen(false);
         self.navigate(Page::Wave, None, false);
         self.login_start();
+    }
+
+    fn ensure_net(&self) -> Net {
+        if let Some(net) = self.st.borrow().net.clone() {
+            return net;
+        }
+        let token = self.st.borrow().cfg.token.clone().unwrap_or_default();
+        let uid = self.st.borrow().uid.clone();
+        let net = Net::new(Api::new(&token), uid, notifier());
+        self.attach_vk_from_cfg(&net);
+        self.st.borrow_mut().net = Some(net.clone());
+        net
+    }
+
+    fn attach_vk_from_cfg(&self, net: &Net) {
+        let (tok, client, uid, cached_name) = {
+            let st = self.st.borrow();
+            (
+                st.cfg.vk_token.clone(),
+                st.cfg.vk_client.clone(),
+                st.cfg.vk_user_id.clone().unwrap_or_default(),
+                st.cfg.vk_name.clone(),
+            )
+        };
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let Some(tok) = tok else {
+            app.set_vk_logged_out(true);
+            net.set_vk(None);
+            return;
+        };
+        app.set_vk_logged_out(false);
+        if let Some(name) = cached_name {
+            app.set_vk_login(name.into());
+        }
+        let vk = crate::vk_api::VkApi::new(&tok, &client, &uid);
+        net.set_vk(Some(vk.clone()));
+        self.player.send(Cmd::Vk(Some(vk.clone())));
+        let weak = self.ui.clone();
+        std::thread::spawn(move || {
+            let Ok(u) = vk.user_info() else { return };
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    {
+                        let mut st = c.st.borrow_mut();
+                        let need_save = st.cfg.vk_user_id.as_deref() != Some(u.uid.as_str())
+                            || st.cfg.vk_name.as_deref() != Some(u.name.as_str());
+                        if need_save {
+                            st.cfg.vk_user_id = Some(u.uid.clone());
+                            st.cfg.vk_name = Some(u.name.clone());
+                            st.cfg.save();
+                        }
+                        if let Some(net) = &st.net {
+                            if net.vk().is_some_and(|v| v.uid != u.uid) {
+                                let updated = crate::vk_api::VkApi::new(
+                                    st.cfg.vk_token.as_deref().unwrap_or(""),
+                                    &st.cfg.vk_client,
+                                    &u.uid,
+                                );
+                                net.set_vk(Some(updated.clone()));
+                                c.player.send(Cmd::Vk(Some(updated)));
+                            }
+                        }
+                    }
+                    if let Some(ui) = weak.upgrade() {
+                        ui.global::<App>().set_vk_login(u.name.into());
+                    }
+                    if let Some(url) = u.avatar {
+                        let w = weak.clone();
+                        c.images.get(&url, 100, move |img| {
+                            if let Some(ui) = w.upgrade() {
+                                ui.global::<App>().set_vk_avatar(img.clone());
+                            }
+                        });
+                    }
+                });
+            });
+        });
+    }
+
+    fn switch_source(self: &Rc<Self>, vk_mode: bool) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_vk_mode() == vk_mode {
+            return;
+        }
+        app.set_vk_mode(vk_mode);
+        app.set_account_open(false);
+        {
+            let mut st = self.st.borrow_mut();
+            st.coll_shown = None;
+            st.search_shown = None;
+            st.results_key = None;
+            st.results_shown = None;
+            st.results.clear();
+            st.list_key = None;
+            st.list_shown = None;
+            st.grid_key = None;
+            st.grid.clear();
+            st.grid_tab = 0;
+            st.cards.clear();
+        }
+        app.set_sr_tracks(ModelRc::default());
+        app.set_sr_artists(ModelRc::default());
+        app.set_sr_albums(ModelRc::default());
+        app.set_sr_playlists(ModelRc::default());
+        app.set_playlists(ModelRc::default());
+        app.set_playlist_tabs(ModelRc::default());
+        app.set_albums(ModelRc::default());
+        app.set_album_tabs(ModelRc::default());
+        app.set_top_artists(ModelRc::default());
+        app.set_likes_preview(ModelRc::default());
+        app.set_likes_subtitle(SharedString::new());
+        app.set_likes_cover(Image::default());
+        app.set_grid_tabs(ModelRc::default());
+        app.set_grid_cards(ModelRc::default());
+
+        let logged_out = self.st.borrow().cfg.vk_token.is_none();
+        app.set_vk_logged_out(logged_out);
+        self.sync_pins();
+        if vk_mode {
+            let _ = self.ensure_net();
+            if logged_out {
+                self.vk_qr_start();
+            } else {
+                let page = match app.get_page() {
+                    Page::Search => Page::Search,
+                    Page::Wave => Page::Wave,
+                    _ => Page::Collection,
+                };
+                self.navigate(page, None, false);
+            }
+        } else {
+            let page = app.get_page();
+            if matches!(page, Page::Collection | Page::Search | Page::Wave) {
+                self.navigate(page, None, false);
+            } else {
+                self.navigate(Page::Wave, None, false);
+            }
+        }
+    }
+
+    fn vk_qr_gen() -> &'static std::sync::atomic::AtomicU64 {
+        static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        &GEN
+    }
+
+    fn vk_qr_start(self: &Rc<Self>) {
+        let gen = Self::vk_qr_gen().fetch_add(1, Ordering::SeqCst) + 1;
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_vk_logged_out(true);
+        app.set_vk_qr_loading(true);
+        app.set_vk_qr_need_otp(false);
+        app.set_vk_qr_otp_busy(false);
+        app.set_vk_qr_image(Image::default());
+        app.set_vk_qr_error(SharedString::new());
+        app.set_vk_qr_status("Создаём QR-код...".into());
+        self.st.borrow_mut().vk_qr_session = None;
+        let weak = self.ui.clone();
+        std::thread::spawn(move || {
+            let alive = || Self::vk_qr_gen().load(Ordering::SeqCst) == gen;
+            let weak_otp = weak.clone();
+            let set_ui = move |loading: bool, svg: Option<Vec<u8>>, status: String, err: String| {
+                let w = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = w.upgrade() {
+                        let app = ui.global::<App>();
+                        app.set_vk_qr_loading(loading);
+                        if let Some(bytes) = svg {
+                            if let Ok(img) = Image::load_from_svg_data(&bytes) {
+                                app.set_vk_qr_image(img);
+                            }
+                        } else if !err.is_empty() {
+                            app.set_vk_qr_image(Image::default());
+                        }
+                        app.set_vk_qr_status(status.into());
+                        app.set_vk_qr_error(err.into());
+                    }
+                });
+            };
+            let sess = match crate::vk_auth::qr_start() {
+                Ok(s) => s,
+                Err(e) => {
+                    if alive() {
+                        set_ui(false, None, String::new(), format!("Не удалось получить QR: {e}"));
+                    }
+                    return;
+                }
+            };
+            if !alive() {
+                return;
+            }
+            let sess_store = sess.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    if Self::vk_qr_gen().load(Ordering::SeqCst) == gen {
+                        c.st.borrow_mut().vk_qr_session = Some(sess_store);
+                    }
+                });
+            });
+            let svg = match crate::vk_auth::qr_svg(&sess.auth_url) {
+                Ok(v) => v,
+                Err(e) => {
+                    set_ui(false, None, String::new(), e);
+                    return;
+                }
+            };
+            set_ui(
+                false,
+                Some(svg),
+                "Отсканируйте QR-код камерой или приложением ВКонтакте".into(),
+                String::new(),
+            );
+            let deadline = Instant::now() + Duration::from_secs(sess.expires_in);
+            while alive() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(2500));
+                if !alive() {
+                    return;
+                }
+                match crate::vk_auth::qr_poll(&sess) {
+                    crate::vk_auth::QrPoll::Pending => continue,
+                    crate::vk_auth::QrPoll::Scanned => {
+                        set_ui(false, None, "QR-код отсканирован — подтвердите вход на телефоне".into(), String::new());
+                    }
+                    crate::vk_auth::QrPoll::NeedOtp => {
+                        let w2 = weak_otp.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = w2.upgrade() {
+                                let app = ui.global::<App>();
+                                app.set_vk_qr_need_otp(true);
+                                app.set_vk_qr_status("Введите 6-значный код с экрана телефона".into());
+                                app.set_vk_qr_error(SharedString::new());
+                            }
+                        });
+                    }
+                    crate::vk_auth::QrPoll::Done(tok) => {
+                        let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.vk_login_done(tok)));
+                        return;
+                    }
+                    crate::vk_auth::QrPoll::Expired => {
+                        if alive() {
+                            set_ui(false, None, String::new(), "QR-код устарел — нажмите «Обновить QR»".into());
+                        }
+                        return;
+                    }
+                    crate::vk_auth::QrPoll::Failed(e) => {
+                        if alive() {
+                            set_ui(false, None, String::new(), e);
+                        }
+                        return;
+                    }
+                }
+            }
+            if alive() {
+                set_ui(false, None, String::new(), "QR-код устарел — нажмите «Обновить QR»".into());
+            }
+        });
+    }
+
+    fn vk_qr_submit_otp(self: &Rc<Self>, code: String) {
+        let Some(sess) = self.st.borrow().vk_qr_session.clone() else {
+            self.ui().global::<App>().set_vk_qr_error("QR-сессия не найдена — обновите QR".into());
+            return;
+        };
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_vk_qr_otp_busy(true);
+        app.set_vk_qr_error(SharedString::new());
+        std::thread::spawn(move || {
+            let res = crate::vk_auth::qr_validate_otp(&sess, &code);
+            let immediate_tok = if res.is_ok() {
+                match crate::vk_auth::qr_poll(&sess) {
+                    crate::vk_auth::QrPoll::Done(t) => Some(t),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    app.set_vk_qr_otp_busy(false);
+                    match res {
+                        Ok(()) => {
+                            if let Some(tok) = immediate_tok {
+                                c.vk_login_done(tok);
+                            } else {
+                                app.set_vk_qr_status("Код принят — завершаем вход...".into());
+                            }
+                        }
+                        Err(e) => app.set_vk_qr_error(e.into()),
+                    }
+                });
+            });
+        });
+    }
+
+    fn vk_login_done(self: &Rc<Self>, tok: crate::vk_auth::VkToken) {
+        Self::vk_qr_gen().fetch_add(1, Ordering::SeqCst);
+        {
+            let mut st = self.st.borrow_mut();
+            st.cfg.vk_token = Some(tok.access);
+            st.cfg.vk_client = tok.client;
+            if tok.user_id.is_some() {
+                st.cfg.vk_user_id = tok.user_id;
+            }
+            st.cfg.save();
+            st.coll_shown = None;
+            st.search_shown = None;
+            st.vk_qr_session = None;
+        }
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_vk_logged_out(false);
+        app.set_vk_qr_need_otp(false);
+        app.set_vk_qr_otp_busy(false);
+        app.set_vk_qr_image(Image::default());
+        app.set_vk_qr_status(SharedString::new());
+        app.set_vk_qr_error(SharedString::new());
+        let net = self.ensure_net();
+        self.attach_vk_from_cfg(&net);
+        if app.get_vk_mode() {
+            self.navigate(Page::Collection, None, false);
+        }
+    }
+
+    fn vk_logout(self: &Rc<Self>) {
+        Self::vk_qr_gen().fetch_add(1, Ordering::SeqCst);
+        {
+            let mut st = self.st.borrow_mut();
+            st.cfg.forget_vk_token();
+            st.cfg.save();
+            st.coll_shown = None;
+            st.search_shown = None;
+            if let Some(net) = &st.net {
+                net.set_vk(None);
+            }
+        }
+        self.player.send(Cmd::Vk(None));
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_vk_login(SharedString::new());
+        app.set_vk_avatar(Image::default());
+        app.set_vk_logged_out(true);
+        if app.get_vk_mode() {
+            self.vk_qr_start();
+        }
+    }
+
+    fn vk_play_mix(self: &Rc<Self>) {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        if net.vk().is_none() {
+            self.vk_qr_start();
+            return;
+        }
+        self.st.borrow_mut().started = true;
+        self.player.send(Cmd::VkMix);
+        self.sync_player();
     }
 
     fn menu_entry(&self, id: &str, text: &str, icon: Image, submenu: bool) -> MenuEntry {
@@ -2716,7 +3335,8 @@ impl Ctx {
     fn track_model(self: &Rc<Self>, tracks: &[Track]) -> ModelRc<TrackItem> {
         let model = Rc::new(VecModel::from(tracks.iter().map(|t| self.track_item(t)).collect::<Vec<_>>()));
         for (i, t) in tracks.iter().enumerate() {
-            self.load_cover(&model, i, t.cover.as_deref(), 40.0, |r, img| r.cover = img);
+            let uri = crate::covers::track_uri(t);
+            self.load_cover(&model, i, uri.as_deref(), 40.0, |r, img| r.cover = img);
         }
         ModelRc::from(model)
     }
@@ -2724,7 +3344,14 @@ impl Ctx {
     fn open_target(self: &Rc<Self>, target: &str, title: &str) {
         let (kind, _) = target.split_once(':').unwrap_or(("", ""));
         match kind {
-            "album" | "playlist" => self.navigate(Page::List, Some(target.to_string()), true),
+            "album" | "playlist" => {
+                let key = if target.starts_with("playlist:vk_") {
+                    format!("vk:{target}")
+                } else {
+                    target.to_string()
+                };
+                self.navigate(Page::List, Some(key), true);
+            }
             "artist" => self.navigate(Page::Artist, Some(target.to_string()), true),
             "tag" => {
                 let ui = self.ui();
@@ -2764,7 +3391,8 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         let Some(net) = self.st.borrow().net.clone() else { return };
-        match net.get("search-landing") {
+        let key = if app.get_vk_mode() { "vk:search-landing" } else { "search-landing" };
+        match net.get(key) {
             None => app.set_search_loading(true),
             Some(Err(e)) => {
                 app.set_search_loading(false);
@@ -2824,7 +3452,8 @@ impl Ctx {
             app.set_search_tracks_only(false);
         }
         let kind = if app.get_search_tracks_only() { SEARCH_TRACK_KIND } else { "all" };
-        let key = (!text.is_empty()).then(|| format!("search:{kind}:{text}"));
+        let prefix = if app.get_vk_mode() { "vk:search" } else { "search" };
+        let key = (!text.is_empty()).then(|| format!("{prefix}:{kind}:{text}"));
         {
             let mut st = self.st.borrow_mut();
             if st.results_key == key {
@@ -3126,11 +3755,37 @@ impl Ctx {
                 st.cfg.wave_motion = on;
                 st.cfg.save();
             }
+            "glass" => {
+                let on = !app.get_glass();
+                app.set_glass(on);
+                sys::set_glass(ui.window(), on, ui.global::<Theme>().get_dark());
+                let mut st = self.st.borrow_mut();
+                st.cfg.glass = on;
+                st.cfg.save();
+            }
+            "glass-gradient" => {
+                let on = !app.get_glass_gradient();
+                app.set_glass_gradient(on);
+                let mut st = self.st.borrow_mut();
+                st.cfg.glass_gradient = on;
+                st.cfg.save();
+            }
             "download-flac" => {
                 let on = !app.get_download_flac();
                 app.set_download_flac(on);
                 let mut st = self.st.borrow_mut();
                 st.cfg.download_flac = on;
+                st.cfg.save();
+            }
+            "vk-cover-lookup" => {
+                let on = !app.get_vk_cover_lookup();
+                app.set_vk_cover_lookup(on);
+                crate::covers::set_enabled(on);
+                if on {
+                    self.images.clear();
+                }
+                let mut st = self.st.borrow_mut();
+                st.cfg.vk_cover_lookup = on;
                 st.cfg.save();
             }
             "hidden-blocks" => {
@@ -3173,6 +3828,7 @@ impl Ctx {
                 st.cfg.save();
             }
             "logout" => self.logout(),
+            "vk-logout" => self.vk_logout(),
             _ => {}
         }
     }
@@ -3184,6 +3840,7 @@ impl Ctx {
         let ui = self.ui();
         let icons = ui.global::<Icons>();
         let app = ui.global::<App>();
+        let is_vk = self.st.borrow().list_key.as_deref().is_some_and(|k| k.starts_with("vk:"));
         let pinned = self.list_target().is_some_and(|t| self.is_pinned(&t));
         let liked = app.get_list_liked();
         let likes = l.kind == ListKind::Likes;
@@ -3193,7 +3850,7 @@ impl Ctx {
             if pinned { icons.get_m_unpin() } else { icons.get_m_pin() },
             false,
         )];
-        if !likes && !app.get_list_own() {
+        if !is_vk && !likes && !app.get_list_own() {
             items.push(self.menu_entry(
                 "list-like",
                 if liked { "Удалить из коллекции" } else { "Нравится" },
@@ -3201,22 +3858,23 @@ impl Ctx {
                 false,
             ));
         }
-        if !likes {
+        if !is_vk && !likes {
             items.push(self.menu_entry("list-trailer", "Трейлер", icons.get_m_trailer(), false));
             let vibe = if l.album.is_some() { "Моя волна по альбому" } else { "Моя волна по плейлисту" };
             items.push(self.menu_entry("list-vibe", vibe, icons.get_m_vibe(), false));
         }
-        if !l.tracks.is_empty() {
+        if !is_vk && !l.tracks.is_empty() {
             items.push(self.menu_entry("list-playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true));
-            let downloading = self.st.borrow().download.as_ref().is_some_and(|(folder, _)| *folder == l.title);
-            if downloading {
-                items.push(self.menu_entry("list-download-stop", "Отменить скачивание", icons.get_m_download(), false));
-            } else if !likes {
-                // У «Мне нравится» скачивание вынесено кнопкой в шапку.
-                items.push(self.menu_entry("list-download", "Скачать", icons.get_m_download(), false));
-            }
         }
-        items.push(self.menu_entry("list-share", "Поделиться", icons.get_m_share(), true));
+        if !is_vk && self.st.borrow().download_stop().is_some() {
+            items.push(self.menu_entry("list-download-stop", "Отменить скачивание", icons.get_m_download(), false));
+        } else if !is_vk && !l.tracks.is_empty() && !likes {
+            // У «Мне нравится» скачивание вынесено кнопкой в шапку.
+            items.push(self.menu_entry("list-download", "Скачать", icons.get_m_download(), false));
+        }
+        if !is_vk {
+            items.push(self.menu_entry("list-share", "Поделиться", icons.get_m_share(), true));
+        }
         if app.get_list_own() {
             items.push(self.menu_entry("list-rename", "Изменить название", icons.get_pencil(), false));
             let desc = if app.get_list_desc_raw().is_empty() { "Добавить описание" } else { "Изменить описание" };
@@ -3236,6 +3894,8 @@ impl Ctx {
         let st = self.st.borrow();
         match st.list_key.as_deref()? {
             "likes" => Some(format!("playlist:{}:3", st.uid)),
+            "vk:likes" => Some("vk:likes".into()),
+            k if k.starts_with("vk:") => Some(k.to_string()),
             k => Some(
                 k.strip_prefix("artist-tracks:")
                     .or_else(|| k.strip_prefix("familiar:"))
@@ -3245,10 +3905,52 @@ impl Ctx {
     }
 
     fn is_pinned(&self, target: &str) -> bool {
-        self.st.borrow().pins.iter().any(|p| p.target == target)
+        let st = self.st.borrow();
+        if target.starts_with("vk:") {
+            st.cfg.vk_pins.iter().any(|p| p.target == target)
+        } else {
+            st.ym_pins.iter().any(|p| p.target == target)
+        }
     }
 
     fn toggle_pin(self: &Rc<Self>, target: String) {
+        if target.starts_with("vk:") {
+            let pin = !self.is_pinned(&target);
+            {
+                let mut st = self.st.borrow_mut();
+                if pin {
+                    let meta = st.list_shown.as_deref().and_then(|d| match d {
+                        Data::List(l) if st.list_key.as_deref() == Some(target.as_str()) => Some(Pin {
+                            title: l.title.clone(),
+                            subtitle: if target == "vk:likes" { "Мои аудиозаписи".into() } else { "Плейлист VK".into() },
+                            cover: l.covers.first().cloned(),
+                            round: false,
+                            target: target.clone(),
+                        }),
+                        _ => None,
+                    });
+                    if let Some(item) = meta {
+                        st.cfg.vk_pins.push(item);
+                    } else {
+                        st.cfg.vk_pins.push(Pin {
+                            title: "Плейлист VK".into(),
+                            subtitle: "Плейлист VK".into(),
+                            cover: None,
+                            round: false,
+                            target: target.clone(),
+                        });
+                    }
+                } else {
+                    st.cfg.vk_pins.retain(|p| p.target != target);
+                }
+                st.cfg.save();
+            }
+            if self.list_target().as_deref() == Some(target.as_str()) {
+                self.ui().global::<App>().set_pinned(pin);
+            }
+            self.sync_pins();
+            return;
+        }
         let Some(net) = self.st.borrow().net.clone() else { return };
         let pin = !self.is_pinned(&target);
         let ui = self.ui();
@@ -3265,6 +3967,69 @@ impl Ctx {
             }
             Self::reload_pins(&net);
         });
+    }
+
+    fn toggle_vk_card_pin(self: &Rc<Self>, block: &str, i: usize) {
+        let maybe: Option<Pin> = if block == "collection-playlists" {
+            self.st.borrow().playlists.get(i).and_then(|p| {
+                p.uid.starts_with("vk_").then(|| Pin {
+                    title: p.title.clone(),
+                    subtitle: "Плейлист VK".into(),
+                    cover: p.covers.first().cloned(),
+                    round: false,
+                    target: format!("vk:playlist:{}:{}", p.uid, p.kind),
+                })
+            })
+        } else {
+            self.st.borrow().cards.get(block).and_then(|cs| cs.get(i)).and_then(|c| {
+                c.target.starts_with("playlist:vk_").then(|| Pin {
+                    title: c.title.clone(),
+                    subtitle: "Плейлист VK".into(),
+                    cover: c.covers.first().cloned(),
+                    round: false,
+                    target: format!("vk:{}", c.target),
+                })
+            })
+        };
+        let Some(item) = maybe else { return };
+        let target = item.target.clone();
+        let pin = !self.is_pinned(&target);
+        {
+            let mut st = self.st.borrow_mut();
+            if pin {
+                st.cfg.vk_pins.push(item);
+            } else {
+                st.cfg.vk_pins.retain(|p| p.target != target);
+            }
+            st.cfg.save();
+        }
+        if self.list_target().as_deref() == Some(target.as_str()) {
+            self.ui().global::<App>().set_pinned(pin);
+        }
+        self.sync_pins();
+    }
+
+    fn open_card_menu(self: &Rc<Self>, block: &str, i: usize, x: f32, y: f32) {
+        let target = if block == "collection-playlists" {
+            self.st.borrow().playlists.get(i).and_then(|p| {
+                p.uid.starts_with("vk_").then(|| format!("vk:playlist:{}:{}", p.uid, p.kind))
+            })
+        } else {
+            self.st.borrow().cards.get(block).and_then(|cs| cs.get(i)).and_then(|c| {
+                c.target.starts_with("playlist:vk_").then(|| format!("vk:{}", c.target))
+            })
+        };
+        let Some(target) = target else { return };
+        let ui = self.ui();
+        let icons = ui.global::<Icons>();
+        let pinned = self.is_pinned(&target);
+        let item = self.menu_entry(
+            &format!("vkpin:{block}:{i}"),
+            if pinned { "Открепить" } else { "Закрепить" },
+            if pinned { icons.get_m_unpin() } else { icons.get_m_pin() },
+            false,
+        );
+        self.show_menu(vec![item], x, y, true);
     }
 
     /// Свой открытый плейлист: (uid, kind, название).
@@ -3323,7 +4088,12 @@ impl Ctx {
 
     fn reload_pins(net: &Net) {
         if let Ok(p) = net.api.pins() {
-            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_pins(p)));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    c.st.borrow_mut().ym_pins = p;
+                    c.sync_pins();
+                })
+            });
         }
     }
 
@@ -3413,7 +4183,11 @@ impl Ctx {
         }
         let title = l.title.clone();
         std::thread::spawn(move || {
-            net.say(match net.api.like_entity(&uid, kind, &id, !liked) {
+            let saved = net.api.like_entity(&uid, kind, &id, !liked);
+            if saved.is_ok() && kind == "albums" {
+                net.refresh("collection");
+            }
+            net.say(match saved {
                 Ok(()) if liked => format!("«{title}» в коллекции"),
                 Ok(()) => format!("«{title}» удалён из коллекции"),
                 Err(e) => format!("Не удалось сохранить: {e}"),
@@ -3501,6 +4275,14 @@ impl Ctx {
     }
 
     fn menu_action(self: &Rc<Self>, id: &str) {
+        if let Some(rest) = id.strip_prefix("vkpin:") {
+            if let Some((block, idx)) = rest.rsplit_once(':') {
+                if let Ok(i) = idx.parse::<usize>() {
+                    self.toggle_vk_card_pin(block, i);
+                }
+            }
+            return;
+        }
         if let Some(target) = id.strip_prefix("unpin:") {
             if self.is_pinned(target) { self.toggle_pin(target.to_owned()); }
             return;
@@ -3531,7 +4313,7 @@ impl Ctx {
                 "trailer" => self.ui().global::<App>().invoke_list_trailer(),
                 "download" => self.ui().global::<App>().invoke_list_download(),
                 "download-stop" => {
-                    if let Some((_, stop)) = &self.st.borrow().download {
+                    if let Some(stop) = self.st.borrow().download_stop() {
                         stop.store(true, Ordering::Relaxed);
                     }
                 }
@@ -3670,6 +4452,8 @@ impl Ctx {
         app.set_fs_mode(mode);
         app.set_fullscreen(true);
         app.set_menu_open(false);
+        app.set_eq_open(false);
+        app.set_audio_info_open(false);
         self.load_cover_big();
         self.sync_lyrics();
     }
@@ -3677,7 +4461,7 @@ impl Ctx {
     fn load_cover_big(self: &Rc<Self>) {
         let Some(t) = self.player.state().track else { return };
         let size = self.size_for(400.0);
-        let Some(url) = t.cover_url(size) else { return };
+        let Some(url) = crate::covers::track_url(&t, size) else { return };
         let w = self.ui.clone();
         let id = t.id.clone();
         self.images.get(&url, size, move |img| {
@@ -3700,7 +4484,7 @@ impl Ctx {
         }
         let Some(t) = self.player.state().track else { return };
         let Some(net) = self.st.borrow().net.clone() else { return };
-        let key = format!("lyrics:{}", t.id);
+        let key = if crate::vk_api::is_vk_track(&t.id) { format!("vk:lyrics:{}", t.id) } else { format!("lyrics:{}", t.id) };
         match net.get(&key) {
             None => app.set_lyrics_loading(true),
             Some(res) => {
@@ -3738,13 +4522,17 @@ impl Ctx {
     }
 
     fn reset_lyrics(&self) {
-        {
+        let net = {
             let mut st = self.st.borrow_mut();
             st.lyrics_for = None;
             st.lyrics.clear();
             st.lyrics_static = false;
             st.lyric_target = -1;
             st.lyrics_wheel_timer = None;
+            st.net.clone()
+        };
+        if let Some(net) = net {
+            net.remove_lyrics_except(None);
         }
         let ui = self.ui();
         let app = ui.global::<App>();
@@ -3788,10 +4576,20 @@ impl Ctx {
         if state != 2 {
             st.lyric_target = -1;
         }
-        app.set_lyric_state(state);
-        app.set_lyric_counter(if state == 1 { (start - pos).ceil() as i32 } else { 0 });
-        app.set_lyric_current(active.map(|i| i as i32).unwrap_or(-1));
-        app.set_lyric_target(st.lyric_target);
+        let counter = if state == 1 { (start - pos).ceil() as i32 } else { 0 };
+        let cur = active.map(|i| i as i32).unwrap_or(-1);
+        if app.get_lyric_state() != state {
+            app.set_lyric_state(state);
+        }
+        if app.get_lyric_counter() != counter {
+            app.set_lyric_counter(counter);
+        }
+        if app.get_lyric_current() != cur {
+            app.set_lyric_current(cur);
+        }
+        if app.get_lyric_target() != st.lyric_target {
+            app.set_lyric_target(st.lyric_target);
+        }
     }
 
     /// Колесо над текстом: все строки видны и кликабельны, через 3 с без прокрутки — обратно.
@@ -3846,6 +4644,7 @@ impl Ctx {
         app.set_queue(self.track_model(&s.upcoming));
         let (header, title) = match &s.source {
             Source::Wave => (String::new(), "Моя волна".to_string()),
+            Source::VkMix => (String::new(), "VK Микс".to_string()),
             Source::Seed { header, title, .. } => (header.clone(), title.clone()),
             Source::List { kind, title, .. } => (
                 match kind {
@@ -3915,7 +4714,16 @@ impl Ctx {
         app.set_eq_on(c.eq_on);
         app.set_eq_preamp(c.eq_preamp);
         app.set_eq_preset(c.eq_preset.min(crate::eq::PRESETS.len() - 1) as i32);
-        app.set_eq_gains(ModelRc::from(Rc::new(VecModel::from(c.eq_gains.to_vec()))));
+        let existing = app.get_eq_gains();
+        if existing.row_count() == c.eq_gains.len() {
+            for (i, &val) in c.eq_gains.iter().enumerate() {
+                if existing.row_data(i) != Some(val) {
+                    existing.set_row_data(i, val);
+                }
+            }
+        } else {
+            app.set_eq_gains(ModelRc::from(Rc::new(VecModel::from(c.eq_gains.to_vec()))));
+        }
         app.set_quality(c.quality as i32);
         crate::api::QUALITY.store(c.quality, std::sync::atomic::Ordering::Relaxed);
         c.save();
@@ -4046,7 +4854,7 @@ impl Ctx {
         app.set_toast_cover(Image::default());
         app.set_toast_has_cover(true);
         let size = self.size_for(40.0);
-        if let Some(url) = t.cover_url(size) {
+        if let Some(url) = crate::covers::track_url(t, size) {
             let w = self.ui.clone();
             self.images.get(&url, size, move |img| {
                 if let Some(ui) = w.upgrade() {
@@ -4172,7 +4980,8 @@ impl Ctx {
         }
         let Some(net) = self.st.borrow().net.clone() else { return };
         let stop = Arc::new(AtomicBool::new(false));
-        self.st.borrow_mut().download = Some((folder.clone(), stop.clone()));
+        let Some(list_key) = self.st.borrow().list_key.clone() else { return };
+        self.st.borrow_mut().download = Some(ListDownload { list_key: ListDownload::key(&net.uid, &list_key), uid: net.uid.clone(), stop: stop.clone() });
         self.toast(format!("Скачиваем {}", tracks_word(tracks.len() as u64)));
         let api = net.api.clone();
         let dir = music_dir(&self.st.borrow().cfg).join(file_name(&folder));
@@ -4301,13 +5110,17 @@ fn register_extra(app: &App) {
     });
     app.on_menu_action(|id| with_ctx(|c| c.menu_action(&id)));
     app.on_login_start(|| with_ctx(|c| c.login_start()));
+    app.on_switch_source(|vk| with_ctx(|c| c.switch_source(vk)));
+    app.on_vk_qr_start(|| with_ctx(|c| c.vk_qr_start()));
+    app.on_vk_qr_submit_otp(|code| with_ctx(|c| c.vk_qr_submit_otp(code.to_string())));
+    app.on_open_card_menu(|block, i, x, y| with_ctx(|c| c.open_card_menu(&block, i.max(0) as usize, x, y)));
     app.on_list_open_artist(|i| {
         with_ctx(|c| {
             let Some(data) = c.list() else { return };
             let Data::List(l) = &*data else { return };
-            let id = l.album.as_ref().and_then(|a| a.artist_list.get(i.max(0) as usize)).map(|a| a.id.clone());
-            if let Some(id) = id {
-                c.navigate(Page::Artist, Some(format!("artist:{id}")), true);
+            let artist = l.album.as_ref().and_then(|a| a.artist_list.get(i.max(0) as usize)).cloned();
+            if let Some(a) = artist {
+                c.open_artist(&a);
             }
         })
     });
@@ -4331,8 +5144,7 @@ fn register_extra(app: &App) {
     app.on_open_current_artist(|i| {
         with_ctx(|c| {
             if let Some(a) = c.player.state().track.and_then(|t| t.artist_list.get(i.max(0) as usize).cloned()) {
-                c.ui().global::<App>().set_fullscreen(false);
-                c.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
+                c.open_artist(&a);
             }
         })
     });
@@ -4478,11 +5290,14 @@ fn register_extra(app: &App) {
     });
     app.on_eq_set_band(|i, v| {
         with_ctx(|c| {
+            let gain = (v * 2.0).round() / 2.0;
             {
                 let mut st = c.st.borrow_mut();
-                if let Some(g) = st.cfg.eq_gains.get_mut(i.max(0) as usize) {
-                    *g = (v * 2.0).round() / 2.0;
+                let Some(g) = st.cfg.eq_gains.get_mut(i.max(0) as usize) else { return };
+                if *g == gain {
+                    return;
                 }
+                *g = gain;
                 st.cfg.eq_preset = 0;
             }
             c.apply_eq();
@@ -4490,7 +5305,11 @@ fn register_extra(app: &App) {
     });
     app.on_eq_set_preamp(|v| {
         with_ctx(|c| {
-            c.st.borrow_mut().cfg.eq_preamp = (v * 20.0).round() / 20.0;
+            let gain = (v * 20.0).round() / 20.0;
+            if c.st.borrow().cfg.eq_preamp == gain {
+                return;
+            }
+            c.st.borrow_mut().cfg.eq_preamp = gain;
             c.apply_eq();
         })
     });
@@ -4531,8 +5350,12 @@ fn register_extra(app: &App) {
     app.on_reset_wave(|| {
         with_ctx(|c| {
             c.st.borrow_mut().trailer = None;
-            c.player.send(Cmd::Wave(Source::Wave));
-            c.start();
+            if c.ui().global::<App>().get_vk_mode() {
+                c.vk_play_mix();
+            } else {
+                c.player.send(Cmd::Wave(Source::Wave));
+                c.start();
+            }
         })
     });
     app.on_row_open_album(|block, i| {
@@ -4547,7 +5370,7 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(t) = c.row_track(&block, i.max(0) as usize) else { return };
             if let Some(a) = t.artist_list.get(j.max(0) as usize) {
-                c.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
+                c.open_artist(a);
             }
         })
     });
@@ -4581,4 +5404,31 @@ fn register_extra(app: &App) {
         crate::eq::PRESETS.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>(),
     ))));
     with_ctx(|c| c.apply_eq());
+}
+
+#[cfg(test)]
+#[test]
+fn download_cancellation_belongs_to_the_selected_list() {
+    let job = ListDownload { uid: "10".into(), list_key: "playlist:10:7".into(), stop: Arc::default() };
+    // У плейлистов разных владельцев могут совпадать и название, и номер.
+    assert!(job.stop_for("10", Some("playlist:20:7")).is_none());
+    assert!(job.stop_for("10", Some("album:7")).is_none());
+    assert!(job.stop_for("10", None).is_none());
+    job.stop_for("10", Some("playlist:10:7")).unwrap().store(true, Ordering::Relaxed);
+    assert!(job.stop.load(Ordering::Relaxed));
+
+    // У «Мне нравится» ключ страницы одинаков для всех аккаунтов.
+    let likes = ListDownload { list_key: ListDownload::key("10", "likes"), ..job };
+    assert!(likes.stop_for("10", Some("playlist:10:3")).is_some());
+    assert!(likes.stop_for("20", Some("likes")).is_none());
+    assert!(likes.stop_for("10", Some("likes")).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn vk_logo_svg_loads() {
+    let img = slint::Image::load_from_svg_data(VK_LOGO_MARK_SVG.as_bytes()).expect("valid VK SVG");
+    assert_eq!((img.size().width, img.size().height), (48, 48));
+    let mix = slint::Image::load_from_svg_data(NAV_VK_MIX_SVG.as_bytes()).expect("valid VK Mix SVG");
+    assert_eq!((mix.size().width, mix.size().height), (24, 24));
 }

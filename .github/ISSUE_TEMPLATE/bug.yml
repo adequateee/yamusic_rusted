@@ -5,9 +5,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: Версия RS
+      label: Версия Rusted
       description: «Настройки → О приложении»
-      placeholder: "1.0.0"
+      placeholder: "v1.0.0 (Suzuki)"
     validations:
       required: true
   - type: input
@@ -29,6 +29,6 @@ body:
     attributes:
       label: Лог
       description: >
-        Последние строки `%APPDATA%\yamusic-rs\log.txt`. Токена там нет, но числовой id
+        Последние строки `%APPDATA%\yamusic_rusted\log.txt`. Токена там нет, но числовой id
         аккаунта в адресах можно заменить на ***.
       render: text

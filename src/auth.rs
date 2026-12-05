@@ -48,7 +48,7 @@ pub fn device_id() -> String {
     let path = crate::config::dir().join("device");
     if let Ok(id) = std::fs::read_to_string(&path) {
         let id = id.trim().to_string();
-        if id.len() == 32 {
+        if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return id;
         }
     }

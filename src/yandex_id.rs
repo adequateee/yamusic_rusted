@@ -1,7 +1,7 @@
 //! Иконки меню профиля. В оригинале это меню — iframe Яндекс ID (yandex.ru/user-id), и его
 //! иконки приходят с сайта Яндекс ID, а не из app.asar. Поэтому при первом запуске код этой
 //! страницы скачивается (около 1,5 МБ, один раз), иконки находятся в нём по началу контура
-//! и сохраняются готовыми SVG в %APPDATA%\yamusic-rs\assets\id. Если сайт поменяется так,
+//! и сохраняются готовыми SVG в %APPDATA%\yamusic_rusted\assets\id. Если сайт поменяется так,
 //! что иконки не найдутся, меню просто покажется без них.
 
 use crate::config::log;
@@ -220,7 +220,7 @@ fn css_vars(css: &str) -> HashMap<String, String> {
         let decl = &css[i..];
         let Some(colon) = decl.find(':') else { continue };
         let name = &decl[..colon];
-        if !name[2..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || name.len() < 3 {
+        if name.len() < 3 || !name[2..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             continue;
         }
         let value = &decl[colon + 1..];

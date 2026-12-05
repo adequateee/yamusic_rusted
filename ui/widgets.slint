@@ -10,8 +10,10 @@ export global Icons {
     // Знак без надписи — для свёрнутого навбара.
     in property <image> logo-mark;
     in property <image> logo-mark-dark;
+    in property <image> vk-logo-mark;
     in property <image> nav-search;
     in property <image> nav-wave;
+    in property <image> nav-vk-mix;
     in property <image> nav-trends;
     in property <image> nav-trends-selected;
     in property <image> nav-concerts;
@@ -192,6 +194,7 @@ export component BarButton inherits Rectangle {
     in property <bool> grow-on-hover;
     in property <bool> smooth-color: grow-on-hover;
     in property <brush> ink-off: #ffffff14;
+    in property <bool> wheel-volume;
     out property <bool> hovered: ta.has-hover;
     callback clicked;
     width: 32px;
@@ -208,6 +211,13 @@ export component BarButton inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+        scroll-event(e) => {
+            if root.wheel-volume && root.enabled {
+                App.set-volume(max(0, min(1, App.volume + (e.delta-y > 0 ? 0.05 : -0.05))));
+                return accept;
+            }
+            reject
+        }
     }
 }
 

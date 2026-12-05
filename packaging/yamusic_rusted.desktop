@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=Яндекс Музыка RS
+Name=Яндекс Музыка Rusted
 GenericName=Music player
 GenericName[ru]=Музыкальный плеер
 Comment=Unofficial Yandex Music client
 Comment[ru]=Неофициальный клиент Яндекс Музыки
-Exec=yamusic-rs
-Icon=yamusic-rs
+Exec=yamusic_rusted
+Icon=yamusic_rusted
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 Keywords=music;yandex;player;музыка;яндекс;
-StartupWMClass=yamusic-rs
+StartupWMClass=yamusic_rusted

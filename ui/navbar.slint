@@ -23,6 +23,8 @@ component NavLink inherits Rectangle {
     }
     if !App.nav-collapsed: Text {
         x: 48px;
+        width: max(0px, parent.width - self.x - 12px);
+        overflow: elide;
         text: root.text;
         font-size: Theme.font-size-label-m;
         font-weight: 500;
@@ -38,13 +40,60 @@ component NavLink inherits Rectangle {
 // Навбар — сам TouchArea: так известно, что курсор над ним, и видна кнопка «Свернуть сайдбар».
 export component Navbar inherits TouchArea {
     property <bool> c: App.nav-collapsed;
-    Image {
+    if !App.vk-mode: Image {
         x: 12px;
         y: 12px;
         width: c ? 48px : 171px;
         height: 48px;
         source: c ? (Theme.dark ? Icons.logo-mark-dark : Icons.logo-mark) : (Theme.dark ? Icons.logo-dark : Icons.logo);
         image-fit: contain;
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { App.navigate(Page.wave); }
+        }
+    }
+    if !App.vk-mode && !c: Text {
+        x: 57px;
+        y: 53px;
+        text: "rusted";
+        font-family: "YS Music Headline";
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.8px;
+        color: Theme.controls-color-primary-default-enabled;
+    }
+    if App.vk-mode: Rectangle {
+        x: 12px;
+        y: 12px;
+        width: c ? 48px : 180px;
+        height: 52px;
+        Image {
+            x: c ? 5px : 4px;
+            y: 7px;
+            width: 38px;
+            height: 38px;
+            source: Icons.vk-logo-mark;
+            image-fit: contain;
+        }
+        if !c: Text {
+            x: 50px;
+            y: 11px;
+            text: "VK Музыка";
+            font-family: "YS Music Headline";
+            font-size: 16px;
+            font-weight: 700;
+            color: Theme.dark ? #ffffff : #141414;
+        }
+        if !c: Text {
+            x: 51px;
+            y: 31px;
+            text: "rusted";
+            font-family: "YS Music Headline";
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            color: Theme.dark ? #4d9cff : #0077ff;
+        }
         TouchArea {
             mouse-cursor: MouseCursor.pointer;
             clicked => { App.navigate(Page.wave); }
@@ -75,21 +124,21 @@ export component Navbar inherits TouchArea {
     VerticalLayout {
         x: 12px;
         y: 76px;
-        width: c ? 48px : parent.width - self.x;
+        width: c ? 48px : parent.width - 24px;
         spacing: 4px;
         NavLink { icon: Icons.nav-search; icon-selected: Icons.nav-search; text: T.t("Поиск"); page: Page.search; }
-        NavLink { icon: Icons.nav-wave; icon-selected: Icons.nav-wave; text: T.t("Моя волна"); page: Page.wave; }
-        NavLink { icon: Icons.nav-trends; icon-selected: Icons.nav-trends-selected; text: T.t("Для вас и Тренды"); page: Page.trends; }
-        NavLink { icon: Icons.nav-concerts; icon-selected: Icons.nav-concerts-selected; text: T.t("Концерты"); page: Page.concerts; }
-        NavLink { icon: Icons.nav-nonmusic; icon-selected: Icons.nav-nonmusic-selected; text: T.t("Книги и подкасты"); page: Page.nonmusic; }
+        NavLink { icon: App.vk-mode ? Icons.nav-vk-mix : Icons.nav-wave; icon-selected: App.vk-mode ? Icons.nav-vk-mix : Icons.nav-wave; text: App.vk-mode ? T.t("VK Микс") : T.t("Моя волна"); page: Page.wave; }
+        if !App.vk-mode: NavLink { icon: Icons.nav-trends; icon-selected: Icons.nav-trends-selected; text: T.t("Для вас и Тренды"); page: Page.trends; }
+        if !App.vk-mode: NavLink { icon: Icons.nav-concerts; icon-selected: Icons.nav-concerts-selected; text: T.t("Концерты"); page: Page.concerts; }
+        if !App.vk-mode: NavLink { icon: Icons.nav-nonmusic; icon-selected: Icons.nav-nonmusic-selected; text: T.t("Книги и подкасты"); page: Page.nonmusic; }
         NavLink { icon: Icons.nav-collection; icon-selected: Icons.nav-collection-selected; text: T.t("Коллекция"); page: Page.collection; }
     }
 
     pins := Flickable {
         x: 0;
-        y: 76px + 6 * 48px + 5 * 4px + 24px;
+        y: 76px + (App.vk-mode ? 3 * 48px + 2 * 4px : 6 * 48px + 5 * 4px) + 24px;
         width: parent.width;
-        height: max(0px, parent.height - self.y - 92px);
+        height: max(0px, parent.height - self.y - 134px);
         content-height: App.pins.length * 56px;
         for pin[i] in App.pins: Rectangle {
             x: 6px;
@@ -148,14 +197,83 @@ export component Navbar inherits TouchArea {
         }
     }
 
-    // Профиль: аватар 34 в кольце 2px через 2px, имя и «Плюс».
+    // Переключатель источника звука: Яндекс Музыка / VK Музыка.
+    if !c: Rectangle {
+        x: 12px;
+        y: parent.height - 114px;
+        width: parent.width - 24px;
+        height: 36px;
+        border-radius: 18px;
+        background: Theme.controls-color-secondary-default-enabled;
+        Rectangle {
+            x: 3px;
+            y: 3px;
+            width: (parent.width - 6px) / 2;
+            height: 30px;
+            border-radius: 15px;
+            background: !App.vk-mode ? Theme.controls-color-primary-default-enabled : (ym-ta.has-hover ? #ffffff12 : transparent);
+            animate background { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+            Text {
+                text: "Яндекс";
+                font-size: Theme.font-size-label-s;
+                font-weight: 700;
+                color: !App.vk-mode ? #141414 : Theme.controls-color-primary-text-enabled;
+            }
+            ym-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.switch-source(false); }
+            }
+        }
+        Rectangle {
+            x: 3px + (parent.width - 6px) / 2;
+            y: 3px;
+            width: (parent.width - 6px) / 2;
+            height: 30px;
+            border-radius: 15px;
+            background: App.vk-mode ? #0077ff : (vk-ta.has-hover ? #ffffff12 : transparent);
+            animate background { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+            Text {
+                text: "VK";
+                font-size: Theme.font-size-label-s;
+                font-weight: 700;
+                color: App.vk-mode ? #ffffff : Theme.controls-color-primary-text-enabled;
+            }
+            vk-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.switch-source(true); }
+            }
+        }
+    }
+    if c: Rectangle {
+        x: 12px;
+        y: parent.height - 114px;
+        width: 48px;
+        height: 34px;
+        border-radius: 17px;
+        background: App.vk-mode ? #0077ff : Theme.controls-color-secondary-default-enabled;
+        animate background { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+        Text {
+            text: App.vk-mode ? "VK" : "ЯМ";
+            font-size: Theme.font-size-label-s;
+            font-weight: 700;
+            color: App.vk-mode ? #ffffff : Theme.controls-color-primary-text-enabled-variant;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { App.switch-source(!App.vk-mode); }
+        }
+    }
+
+    // Профиль: аватар 34 в кольце 2px через 2px, имя и «Плюс» / «VK».
     Rectangle {
         x: 15px;
         y: parent.height - 61px;
         width: 42px;
         height: 42px;
         border-radius: 21px;
-        background: @linear-gradient(135deg, #ff5c4d 0%, #eb469f 35%, #8341ef 70%, #3f68f9 100%);
+        background: App.vk-mode
+            ? @linear-gradient(135deg, #0077ff 0%, #5b9dff 100%)
+            : @linear-gradient(135deg, #ff5c4d 0%, #eb469f 35%, #8341ef 70%, #3f68f9 100%);
         Rectangle {
             width: 38px;
             height: 38px;
@@ -167,10 +285,10 @@ export component Navbar inherits TouchArea {
             height: self.width;
             animate width { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
             round: true;
-            source: App.avatar;
+            source: App.vk-mode ? App.vk-avatar : App.avatar;
         }
     }
-    // Клик по профилю открывает меню Яндекс ID.
+    // Клик по профилю открывает меню аккаунта.
     profile-ta := TouchArea {
         x: 15px;
         y: parent.height - 61px;
@@ -183,13 +301,13 @@ export component Navbar inherits TouchArea {
         x: 69px;
         y: parent.height - 62px;
         width: parent.width - self.x - 4px;
-        text: App.login;
+        text: App.vk-mode ? (App.vk-login != "" ? App.vk-login : T.t("Вход в VK")) : App.login;
         overflow: elide;
         font-size: Theme.font-size-label-m;
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled-variant;
     }
-    if App.plus && !c: Rectangle {
+    if !App.vk-mode && App.plus && !c: Rectangle {
         x: 69px;
         y: parent.height - 38px;
         width: 66px;
@@ -198,5 +316,14 @@ export component Navbar inherits TouchArea {
         background: @linear-gradient(90deg, #ff5c4d 0%, #eb469f 25%, #8341ef 72%, #4f4cf6 100%);
         Image { x: 4px; y: 3px; width: 14px; height: 14px; source: Icons.plus-badge; colorize: #fff; }
         Text { x: 21px; text: T.t("Плюс"); color: #fff; font-size: Theme.font-size-label-m; font-weight: 500; }
+    }
+    if App.vk-mode && !c: Rectangle {
+        x: 69px;
+        y: parent.height - 38px;
+        width: 78px;
+        height: 20px;
+        border-radius: 10px;
+        background: #0077ff;
+        Text { text: "VK Музыка"; color: #fff; font-size: Theme.font-size-label-xs; font-weight: 700; }
     }
 }

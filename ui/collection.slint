@@ -10,6 +10,7 @@ component EntityCard inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
     callback clicked;
+    callback right-clicked(length, length);
     height: 186px + 8px + 18px + (subtitle != "" ? 18px : 0px);
     Cover {
         y: 0;
@@ -40,6 +41,11 @@ component EntityCard inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -196,7 +202,7 @@ component CollectionContent inherits TouchArea {
             // «Мои плейлисты»: вкладки и карточки 186.
             Rectangle {
                 height: 402px;
-                property <int> shift: App.playlist-tab == 0 ? 1 : 0;
+                property <int> shift: (!App.vk-mode && App.playlist-tab == 0) ? 1 : 0;
                 BlockHeader { x: 0; y: 0; text: T.t("Мои плейлисты"); clicked => { App.open-grid("playlists", T.t("Плейлисты")); } }
                 HorizontalLayout {
                     y: 37px;
@@ -241,6 +247,7 @@ component CollectionContent inherits TouchArea {
                     cover: App.playlists[i].cover;
                     title: App.playlists[i].title;
                     clicked => { App.open-playlist(i); }
+                    right-clicked(mx, my) => { App.open-card-menu("collection-playlists", i, mx, my); }
                 }
             }
 

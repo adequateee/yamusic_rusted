@@ -2,14 +2,17 @@
 //! Живёт в своём потоке, UI шлёт ему команды и читает `Shared`.
 
 use crate::ahead::Ahead;
-use crate::api::{Account, Api, Batch, Res, Track, WaveSession, WAVE};
+use crate::analyze::TrackAnalysis;
+use crate::api::{Account, Api, Batch, Res, StreamUrl, Track, WaveSession, WAVE};
 use crate::config::log;
+use crate::decode::Decoded;
 use crate::eq::{Eq, EqParams};
 use crate::fade::{Fade, FadeOut};
 use crate::output::Output;
-use crate::stream::{Buf, Reader};
-use rodio::{Decoder, Sink, Source as _};
+use crate::stream::Buf;
+use rodio::{Sink, Source as _};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -38,6 +41,8 @@ pub enum ListKind {
 pub enum Source {
     #[default]
     Wave,
+    /// Бесконечный микс VK Музыки («VK Микс»).
+    VkMix,
     /// Волна по станции: `artist:ID`, `track:ID`, `album:ID`, `playlist:UID_KIND`.
     Seed { station: String, header: String, title: String },
     List { kind: ListKind, id: String, title: String },
@@ -48,7 +53,7 @@ impl Source {
         match self {
             Source::Wave => Some(WAVE),
             Source::Seed { station, .. } => Some(station),
-            Source::List { .. } => None,
+            Source::VkMix | Source::List { .. } => None,
         }
     }
 }
@@ -92,6 +97,8 @@ pub struct Shared {
     pub resumed: bool,
     /// Формат играющего файла: «MP3 320», «AAC».
     pub format: String,
+    /// Локальный анализ играющего трека (BPM, тональность, хромаграмма).
+    pub analysis: Option<TrackAnalysis>,
 }
 
 /// Как положение ползунка громкости переводится в усиление.
@@ -116,6 +123,7 @@ pub enum Cmd {
     LikeTrack(Track, Option<LikeCompleted>),
     Dislike,
     Wave(Source),
+    VkMix,
     /// Заново начать «Мою волну» с настройками (seeds `setting…`).
     TuneWave(Vec<String>),
     PlayList { source: Source, tracks: Vec<Track>, start: usize, after: After },
@@ -129,6 +137,8 @@ pub enum Cmd {
     AllowExplicit(bool),
     /// Сколько треки перетекают друг в друга; ноль — без кроссфейда.
     Crossfade(Duration),
+    /// Добавить/обновить клиент VK Музыки в движке (не трогая Яндекс-сессию).
+    Vk(Option<crate::vk_api::VkApi>),
     /// Приложение закрывается: записать в Ynison, где остановились, и ответить.
     Leave(Sender<()>),
 }
@@ -140,8 +150,10 @@ enum Msg {
     Likes(String, Res<Vec<String>>),
     LikeFinished { uid: String, id: String, liked: bool, result: Res<()> },
     Batch { res: Res<Batch>, replace: bool, gen: u64 },
+    VkMix { res: Res<Vec<Track>>, replace: bool, gen: u64 },
     Audio { gen: u64, res: Res<Audio> },
     Prefetch { id: String, res: Res<Audio> },
+    Analysis { id: String, res: Option<TrackAnalysis> },
     Resume(Res<Option<Resume>>),
     Error(String),
 }
@@ -301,7 +313,7 @@ fn round3(x: f64) -> f64 {
 
 /// Трек, который качается, и декодер, уже прочитавший его начало.
 /// Скачиваемый трек, его декодер и формат («MP3 320»).
-type Audio = (Arc<Buf>, Decoder<Reader>, String);
+type Audio = (Arc<Buf>, Decoded, String);
 
 /// Имя выхода Windows по умолчанию. На Linux звук идёт в «default», и за сменой устройства
 /// там следит PipeWire или PulseAudio.
@@ -360,12 +372,37 @@ const STALL_LIMIT: Duration = Duration::from_secs(3);
 /// Если выход снова сломался быстрее этого, не переоткрываем его, а ставим паузу до Play.
 const BROKEN_AGAIN: Duration = Duration::from_secs(30);
 
-fn load_track(api: &Api, t: &Track) -> Res<Audio> {
-    let (url, format) = api.stream_url(&t.id)?;
+/// Пауза перед повтором входа после сетевой ошибки: 2, 5, 10, 20, 30 с, дальше раз в минуту.
+fn account_retry_delay(attempt: u32) -> Duration {
+    const STEPS: [u64; 5] = [2, 5, 10, 20, 30];
+    Duration::from_secs(STEPS.get(attempt.saturating_sub(1) as usize).copied().unwrap_or(60))
+}
+
+fn load_track(api: Option<&Api>, vk: Option<&crate::vk_api::VkApi>, t: &Track) -> Res<Audio> {
+    if crate::vk_api::is_vk_track(&t.id) {
+        let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
+        let (buf, format) = vk.open_track(&t.id)?;
+        let dec = Decoded::open(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
+        return Ok((buf, dec, format));
+    }
+    let api = api.ok_or_else(|| "Войдите в Яндекс Музыку".to_string())?;
+    let link = api.stream_url(&t.id)?;
+    if link.format != "FLAC" {
+        return open_track(api, t, link);
+    }
+    open_track(api, t, link).or_else(|e| {
+        log(format!("трек {}: FLAC не открылся ({e}), играет mp3", t.id));
+        open_track(api, t, api.mp3_url(&t.id)?)
+    })
+}
+
+fn open_track(api: &Api, t: &Track, link: StreamUrl) -> Res<Audio> {
+    let (first, format) = (api.open_from(&link.url, 0)?, link.format.clone());
     let (again, id) = (api.clone(), t.id.clone());
-    // Ссылка подписана и живёт недолго, поэтому для докачки берётся новая.
-    let buf = Buf::download(api.open_from(&url, 0)?, move |from| again.open_from(&again.stream_url(&id)?.0, from))?;
-    let dec = Decoder::new(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
+    // Ссылка подписана и живёт недолго. Заново подписывается тот же вариант: повторный выбор
+    // взял бы качество, которое успели сменить, и другой файл.
+    let buf = Buf::download(first, move |from| again.open_from(&again.stream_again(&id, &link)?, from))?;
+    let dec = Decoded::open(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
     Ok((buf, dec, format))
 }
 
@@ -475,10 +512,13 @@ struct Engine {
     /// Позиция играющего трека и с какого момента она не меняется.
     stall: (f32, Instant),
     api: Option<Api>,
+    vk: Option<crate::vk_api::VkApi>,
     uid: String,
     source: Source,
     list: Option<ListPlay>,
     queue: VecDeque<Track>,
+    /// Сколько треков в начале очереди вернулось туда по «назад»: пропуск в волне их не сбрасывает.
+    returned: usize,
     history: Vec<Track>,
     current: Option<Track>,
     current_buf: Option<Arc<Buf>>,
@@ -508,6 +548,8 @@ struct Engine {
     fetching: bool,
     batch_gen: u64,
     retry_at: Option<Instant>,
+    /// Вход не удался из-за сети: когда повторить и какая это попытка.
+    account_retry: Option<(Instant, u32)>,
     gen: u64,
     loaded: bool,
     paused: bool,
@@ -520,6 +562,10 @@ struct Engine {
     errors_in_row: u32,
     was_playing: bool,
     handled_seek: u64,
+    analysis_cache: HashMap<String, TrackAnalysis>,
+    analysis_cancel: Option<Arc<AtomicBool>>,
+    vk_mix_seen: HashSet<String>,
+    vk_mix_offset: usize,
 }
 
 struct LikeWrite {
@@ -556,10 +602,12 @@ impl Engine {
             held_pos: None,
             stall: (0.0, Instant::now()),
             api: None,
+            vk: None,
             uid: String::new(),
             source: Source::Wave,
             list: None,
             queue: VecDeque::new(),
+            returned: 0,
             history: Vec::new(),
             current: None,
             current_buf: None,
@@ -579,6 +627,7 @@ impl Engine {
             fetching: false,
             batch_gen: 0,
             retry_at: None,
+            account_retry: None,
             gen: 0,
             loaded: false,
             paused: true,
@@ -595,6 +644,10 @@ impl Engine {
             fading: None,
             crossfade: Duration::ZERO,
             fade_in: Duration::ZERO,
+            analysis_cache: HashMap::new(),
+            analysis_cancel: None,
+            vk_mix_seen: HashSet::new(),
+            vk_mix_offset: 0,
         }
     }
 
@@ -657,9 +710,11 @@ impl Engine {
     }
 
     /// Источник для звука: эквалайзер, декодирование наперёд и затухание для кроссфейда.
-    fn source(&mut self, src: Decoder<Reader>, fade_in: Duration) -> impl rodio::Source<Item = f32> + Send + 'static {
+    fn source(&mut self, src: Decoded, fade_in: Duration) -> impl rodio::Source<Item = f32> + Send + 'static {
         self.fade_out = Arc::default();
-        Fade::new(Ahead::new(Eq::new(src.convert_samples::<f32>(), self.eq.clone())), fade_in, self.fade_out.clone())
+        let rate = self.audio.as_ref().map_or_else(|| src.sample_rate(), |(out, _)| out.sample_rate());
+        let eq = Eq::new(src, self.eq.clone());
+        Fade::new(Ahead::new(eq, rate), fade_in, self.fade_out.clone())
     }
 
     /// Пора ли начать кроссфейд: до конца трека осталось его время и следующий трек уже скачан.
@@ -773,7 +828,7 @@ impl Engine {
         if !self.ensure_audio() {
             return false;
         }
-        let Ok(src) = Decoder::new(buf.reader()) else { return false };
+        let Ok(src) = Decoded::open(buf.reader()) else { return false };
         let src = self.source(src, Duration::ZERO);
         let (vol, paused) = (self.gain(), self.paused);
         let Some(sink) = self.sink() else { return false };
@@ -884,6 +939,7 @@ impl Engine {
         };
         match &self.source {
             Source::Wave => radio(WAVE_FROM.to_string(), WAVE),
+            Source::VkMix => list("desktop-other-other-default", "other", None, None),
             Source::Seed { station, .. } => radio(self.rotor_from(), station),
             Source::List { kind, id, .. } => match kind {
                 ListKind::Album => list("desktop-album-album-default", "album", Some(id.clone()), None),
@@ -901,6 +957,9 @@ impl Engine {
 
     /// Трек стал текущим: новое прослушивание. Время слушания идёт, только когда трек звучит.
     fn begin_listen(&mut self, track: &Track, repeated: bool) {
+        if crate::vk_api::is_vk_track(&track.id) {
+            return;
+        }
         let ctx = self.play_context();
         let radio = ctx.context == "radio";
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
@@ -1001,6 +1060,7 @@ impl Engine {
     fn clear_queue(&mut self) {
         self.flush_feedback();
         self.queue.clear();
+        self.returned = 0;
         self.prefetch = None;
         self.prefetching = None;
         self.fetching = false;
@@ -1012,6 +1072,7 @@ impl Engine {
 
     fn reset(&mut self) {
         self.stop_audio();
+        self.cancel_analysis();
         self.gen += 1;
         self.clear_queue();
         self.history.clear();
@@ -1028,6 +1089,39 @@ impl Engine {
         s.track = None;
         s.source = Source::Wave;
         s.loading = false;
+        s.analysis = None;
+    }
+
+    fn cancel_analysis(&mut self) {
+        if let Some(flag) = self.analysis_cancel.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn start_analysis(&mut self, id: String, buf: Arc<Buf>, sample_rate: u32, channels: u16) {
+        self.cancel_analysis();
+        if let Some(mut cached) = self.analysis_cache.get(&id).cloned() {
+            cached.sample_rate = sample_rate;
+            cached.channels = channels;
+            self.sh().analysis = Some(cached);
+            return;
+        }
+        self.sh().analysis = Some(TrackAnalysis {
+            track_id: id.clone(),
+            sample_rate,
+            channels,
+            analyzing: true,
+            ..Default::default()
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.analysis_cancel = Some(cancel.clone());
+        let tx = self.tx.clone();
+        let _ = thread::Builder::new().name("analyze".into()).spawn(move || {
+            let res = crate::analyze::analyze_buf(&id, &buf, &cancel);
+            if !cancel.load(Ordering::Relaxed) {
+                let _ = tx.send(Msg::Analysis { id, res });
+            }
+        });
     }
 
     fn set_source(&mut self, src: Source) {
@@ -1074,6 +1168,17 @@ impl Engine {
                 self.fetch_batch();
             }
         }
+        if let (Some((at, n)), Some(api)) = (self.account_retry, self.api.clone()) {
+            if Instant::now() >= at {
+                // Повтор уже в пути: следующий срок назначит его ответ.
+                self.account_retry = Some((Instant::now() + Duration::from_secs(3600), n));
+                self.sh().status = Status::Connecting;
+                let tx = self.tx.clone();
+                thread::spawn(move || {
+                    let _ = tx.send(Msg::Account(api.account()));
+                });
+            }
+        }
         if self.fading.as_ref().is_some_and(|s| s.empty()) {
             self.fading = None;
         }
@@ -1114,7 +1219,7 @@ impl Engine {
 
     fn replay(&mut self) -> bool {
         let Some(buf) = self.current_buf.clone() else { return false };
-        let Ok(src) = Decoder::new(buf.reader()) else { return false };
+        let Ok(src) = Decoded::open(buf.reader()) else { return false };
         let src = self.source(src, Duration::ZERO);
         if let Some(sink) = self.sink() {
             sink.append(src);
@@ -1134,6 +1239,7 @@ impl Engine {
             }
             Msg::Account(res) => match res {
                 Ok(acc) => {
+                    self.account_retry = None;
                     self.uid = acc.uid.clone();
                     {
                         let mut s = self.sh();
@@ -1158,8 +1264,18 @@ impl Engine {
                         });
                     }
                 }
+                // Сеть пропала на входе (таймаут, нет соединения): вход повторяется сам, иначе
+                // клиент остался бы без волны и запросов до перезапуска. Ошибка показывается
+                // один раз, дальше — «подключение». Отказ сервера (токен и п.) — как раньше.
+                Err(e) if e.starts_with("сеть") && self.api.is_some() => {
+                    log(format!("account: {e}"));
+                    let n = self.account_retry.map_or(0, |(_, n)| n) + 1;
+                    self.account_retry = Some((Instant::now() + account_retry_delay(n), n));
+                    self.sh().status = if n == 1 { Status::Failed(e) } else { Status::Connecting };
+                }
                 Err(e) => {
                     log(format!("account: {e}"));
+                    self.account_retry = None;
                     self.api = None;
                     self.sh().status = Status::Failed(e);
                 }
@@ -1204,6 +1320,19 @@ impl Engine {
                     }
                 }
             }
+            Msg::VkMix { res, replace, gen } => {
+                if gen != self.batch_gen {
+                    return;
+                }
+                self.fetching = false;
+                match res {
+                    Ok(tracks) => self.on_vk_mix(tracks, replace),
+                    Err(e) => {
+                        self.error(format!("VK Микс: {e}"));
+                        self.retry_at = Some(Instant::now() + Duration::from_secs(5));
+                    }
+                }
+            }
             Msg::Audio { gen, res } => {
                 if gen == self.gen {
                     match res {
@@ -1228,6 +1357,22 @@ impl Engine {
                     }
                 }
             }
+            Msg::Analysis { id, res } => {
+                if let Some(a) = res {
+                    if self.analysis_cache.len() >= 128 {
+                        self.analysis_cache.clear();
+                    }
+                    self.analysis_cache.insert(id.clone(), a.clone());
+                    if self.current.as_ref().map(|t| t.id == id).unwrap_or(false) {
+                        self.sh().analysis = Some(a);
+                    }
+                } else if self.current.as_ref().map(|t| t.id == id).unwrap_or(false) {
+                    let mut s = self.sh();
+                    if let Some(cur) = s.analysis.as_mut() {
+                        cur.analyzing = false;
+                    }
+                }
+            }
             Msg::Error(e) => self.error(e),
         }
     }
@@ -1236,6 +1381,7 @@ impl Engine {
         match c {
             Cmd::Login(token) => {
                 self.reset();
+                self.account_retry = None;
                 self.like_writes.clear();
                 self.likes.lock().unwrap().clear();
                 self.likes_changed();
@@ -1253,6 +1399,7 @@ impl Engine {
             }
             Cmd::Logout => {
                 self.reset();
+                self.account_retry = None;
                 self.api = None;
                 self.uid.clear();
                 self.likes.lock().unwrap().clear();
@@ -1262,6 +1409,19 @@ impl Engine {
                 s.status = Status::LoggedOut;
                 s.login.clear();
                 s.uid.clear();
+            }
+            Cmd::Vk(vk) => {
+                self.vk = vk.clone();
+                if let Some(vk) = vk {
+                    let uid = self.uid.clone();
+                    let tx = self.tx.clone();
+                    let _ = self.bg.send(Box::new(move || {
+                        if let Ok(tracks) = vk.my_audios(500, 0) {
+                            let ids = tracks.into_iter().map(|t| t.id).collect();
+                            let _ = tx.send(Msg::Likes(uid, Ok(ids)));
+                        }
+                    }));
+                }
             }
             Cmd::Resume => self.resume(),
             Cmd::Leave(done) => {
@@ -1326,7 +1486,7 @@ impl Engine {
             }
             Cmd::LikeTrack(t, saved) => self.toggle_like(t, saved),
             Cmd::Dislike => {
-                if let (Some(api), Some(t)) = (self.api.clone(), self.current.as_ref()) {
+                if let (Some(api), Some(t)) = (self.api.clone(), self.current.as_ref().filter(|t| !crate::vk_api::is_vk_track(&t.id))) {
                     let id = t.full_id();
                     let uid = self.uid.clone();
                     let tx = self.tx.clone();
@@ -1339,6 +1499,7 @@ impl Engine {
                 self.advance(End::Dislike);
             }
             Cmd::Wave(src) => self.start_wave(src, true),
+            Cmd::VkMix => self.start_vk_mix(),
             Cmd::TuneWave(settings) => {
                 self.start_wave(Source::Wave, false);
                 self.session.clear();
@@ -1438,7 +1599,12 @@ impl Engine {
     }
 
     fn toggle_like(&mut self, t: Track, done: Option<LikeCompleted>) {
-        let Some(api) = self.api.clone() else { return };
+        let is_vk = crate::vk_api::is_vk_track(&t.id);
+        let api = self.api.clone();
+        let vk = self.vk.clone();
+        if (is_vk && vk.is_none()) || (!is_vk && api.is_none()) {
+            return;
+        }
         let remove = {
             let mut l = self.likes.lock().unwrap();
             let had = l.remove(&t.id);
@@ -1451,10 +1617,18 @@ impl Engine {
         self.like_writes.entry(t.id.clone()).or_insert(LikeWrite { pending: 0, saved: remove }).pending += 1;
         let (uid, track, tx) = (self.uid.clone(), t.clone(), self.tx.clone());
         let _ = self.bg.send(Box::new(move || {
-            let result = api.like(&uid, &track.full_id(), remove);
+            let result = if is_vk {
+                let vk = vk.unwrap();
+                if remove { vk.delete_audio(&track.id) } else { vk.add_audio(&track.id) }
+            } else {
+                api.unwrap().like(&uid, &track.full_id(), remove)
+            };
             if let Some(done) = done { done(&track, !remove, &result); }
             let _ = tx.send(Msg::LikeFinished { uid, id: track.id, liked: !remove, result });
         }));
+        if is_vk {
+            return;
+        }
         // Лайк трека из волны оригинал сообщает и самой волне, чтобы она его учла.
         if self.session.is_empty() {
             return;
@@ -1485,12 +1659,86 @@ impl Engine {
         }
     }
 
+    fn start_vk_mix(&mut self) {
+        let Some(vk) = self.vk.clone() else {
+            self.error("Войдите в VK Музыку");
+            return;
+        };
+        self.end_current(Some("skip"), true, "other_track");
+        self.clear_queue();
+        self.list = None;
+        self.paused = false;
+        self.vk_mix_offset = 0;
+        self.set_source(Source::VkMix);
+        self.sh().loading = true;
+        self.fetch_vk_mix(true, vk);
+    }
+
+    fn fetch_vk_mix(&mut self, replace: bool, vk: crate::vk_api::VkApi) {
+        if self.fetching || self.list.is_some() || self.source != Source::VkMix {
+            return;
+        }
+        self.fetching = true;
+        self.retry_at = None;
+        let offset = self.vk_mix_offset;
+        let tx = self.tx.clone();
+        let gen = self.batch_gen;
+        let _ = self.bg.send(Box::new(move || {
+            let res = vk.stream_mix_page(25, offset);
+            let _ = tx.send(Msg::VkMix { res, replace, gen });
+        }));
+    }
+
+    fn on_vk_mix(&mut self, mut raw: Vec<Track>, replace: bool) {
+        if raw.is_empty() {
+            self.error("VK не вернул треки для микса");
+            self.sh().loading = false;
+            return;
+        }
+        self.vk_mix_offset += raw.len();
+        let queued = |t: &Track| {
+            self.queue.iter().any(|q| q.id == t.id)
+                || (!replace && self.current.as_ref().is_some_and(|c| c.id == t.id))
+                || self.vk_mix_seen.contains(&t.id)
+        };
+        let mut tracks: Vec<Track> = raw.iter().filter(|t| !queued(t)).cloned().collect();
+        if tracks.is_empty() {
+            self.vk_mix_seen.clear();
+            tracks = std::mem::take(&mut raw);
+        }
+        for t in &tracks {
+            if self.vk_mix_seen.len() >= 500 {
+                self.vk_mix_seen.clear();
+            }
+            self.vk_mix_seen.insert(t.id.clone());
+        }
+        if replace {
+            self.queue.clear();
+            self.returned = 0;
+            self.prefetch = None;
+        }
+        self.queue.extend(tracks);
+        if replace {
+            self.advance(End::Restart);
+        } else if self.current.is_none() {
+            self.play_from_queue();
+        } else if self.loaded {
+            self.prefetch_next();
+        }
+    }
+
     fn fetch_batch(&mut self) {
         self.fetch_batch_with(false);
     }
 
     fn fetch_batch_with(&mut self, replace: bool) {
         if self.fetching || self.list.is_some() {
+            return;
+        }
+        if self.source == Source::VkMix {
+            if let Some(vk) = self.vk.clone() {
+                self.fetch_vk_mix(replace, vk);
+            }
             return;
         }
         let Some(station) = self.source.station().map(String::from) else { return };
@@ -1540,6 +1788,7 @@ impl Engine {
         self.merge_liked_ids(b.liked);
         if replace {
             self.queue.clear();
+            self.returned = 0;
             self.prefetch = None;
         }
         // Пакет берётся как есть, как у оригинала: сервер сам решает, что повторить.
@@ -1594,7 +1843,11 @@ impl Engine {
         if self.list.is_some() || self.source.station().is_none() || self.session.is_empty() {
             return;
         }
+        let back: Vec<Track> = self.queue.drain(..self.returned.min(self.queue.len())).collect();
         self.queue.retain(|t| t.batch_id.is_empty());
+        for t in back.into_iter().rev() {
+            self.queue.push_front(t);
+        }
         if let Some((id, _)) = &self.prefetch {
             if !self.queue.iter().any(|t| t.id == *id) {
                 self.prefetch = None;
@@ -1725,6 +1978,7 @@ impl Engine {
         if !crate::api::allow_explicit() {
             self.queue.retain(|t| !t.explicit);
         }
+        self.returned = self.returned.saturating_sub(1);
         match self.queue.pop_front() {
             Some(t) => {
                 self.current = Some(t);
@@ -1737,7 +1991,7 @@ impl Engine {
                 self.gen += 1;
                 let mut s = self.sh();
                 s.track = None;
-                s.loading = self.list.is_none() && self.source.station().is_some();
+                s.loading = self.list.is_none() && (self.source.station().is_some() || self.source == Source::VkMix);
             }
         }
         // Как у оригинала: новый пакет волны нужен, когда заиграл последний трек очереди.
@@ -1760,6 +2014,7 @@ impl Engine {
             self.end_current(Some("skip"), false, "back_skip");
             if let Some(c) = self.current.take() {
                 self.queue.push_front(c);
+                self.returned += 1;
             }
             self.stop_audio();
             self.current = Some(p);
@@ -1778,6 +2033,7 @@ impl Engine {
         self.loaded = false;
         self.listen = None;
         self.current_buf = None;
+        self.cancel_analysis();
         let Some(t) = self.current.clone() else { return };
         // Как у оригинала, трек начат сразу, а не когда докачался: иначе пропуск до загрузки
         // не доходит до волны, и она отдаёт этот трек снова.
@@ -1790,6 +2046,7 @@ impl Engine {
             s.position = 0.0;
             s.duration = t.duration_ms as f32 / 1000.0;
             s.loading = true;
+            s.analysis = None;
         }
         if self.prefetch.as_ref().map(|(id, _)| *id == t.id).unwrap_or(false) {
             let (_, b) = self.prefetch.take().unwrap();
@@ -1803,11 +2060,12 @@ impl Engine {
     }
 
     fn start_download(&mut self) {
-        let (Some(api), Some(t)) = (self.api.clone(), self.current.clone()) else { return };
+        let Some(t) = self.current.clone() else { return };
+        let (api, vk) = (self.api.clone(), self.vk.clone());
         let gen = self.gen;
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let res = load_track(&api, &t);
+            let res = load_track(api.as_ref(), vk.as_ref(), &t);
             let _ = tx.send(Msg::Audio { gen, res });
         });
     }
@@ -1826,11 +2084,11 @@ impl Engine {
         if have || self.prefetching.is_some() {
             return;
         }
-        let Some(api) = self.api.clone() else { return };
+        let (api, vk) = (self.api.clone(), self.vk.clone());
         self.prefetching = Some(next.id.clone());
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let res = load_track(&api, &next);
+            let res = load_track(api.as_ref(), vk.as_ref(), &next);
             let _ = tx.send(Msg::Prefetch { id: next.id, res });
         });
     }
@@ -1842,6 +2100,8 @@ impl Engine {
             self.sh().loading = false;
             return;
         }
+        let sr = src.sample_rate();
+        let ch = src.channels();
         let fade_in = std::mem::take(&mut self.fade_in);
         let src = self.source(src, fade_in);
         let vol = self.gain();
@@ -1856,8 +2116,10 @@ impl Engine {
                 sink.play()
             }
         }
+        let buf_for_analysis = buf.clone();
         self.current_buf = Some(buf);
         self.sh().format = format;
+        self.start_analysis(t.id.clone(), buf_for_analysis, sr, ch);
         self.loaded = true;
         self.held_pos = None;
         self.errors_in_row = 0;
@@ -1892,9 +2154,10 @@ impl Engine {
     }
 
     fn ynison_now(&self) -> Option<crate::ynison::Now> {
-        let current = self.current.as_ref()?;
+        let current = self.current.as_ref().filter(|t| !crate::vk_api::is_vk_track(&t.id))?;
         let (entity_type, entity_id) = match &self.source {
             Source::Wave => ("RADIO", WAVE.to_string()),
+            Source::VkMix => ("RADIO", "vkmix".to_string()),
             Source::Seed { station, .. } => ("RADIO", station.clone()),
             Source::List { kind: ListKind::Playlist, id, .. } => ("PLAYLIST", id.clone()),
             Source::List { kind: ListKind::Likes, .. } => ("PLAYLIST", format!("{}:3", self.uid)),
@@ -2093,10 +2356,10 @@ mod tests {
     #[ignore]
     fn stream_and_decode() {
         let api = Api::new("");
-        let (url, _) = api.stream_url("57703").expect("stream url");
-        let bytes = api.fetch_bytes(&url).expect("download");
+        let link = api.stream_url("57703").expect("stream url");
+        let bytes = api.fetch_bytes(&link.url).expect("download");
         assert!(bytes.len() > 50_000);
-        let dec = Decoder::new(Cursor::new(bytes)).expect("decode");
+        let dec = Decoded::open(Cursor::new(bytes)).expect("decode");
         let samples = dec.take(44100).count();
         assert!(samples > 1000);
     }
@@ -2153,4 +2416,45 @@ fn wave_drops_list_repeat_and_keeps_track_repeat() {
     engine.cmd(Cmd::Wave(Source::Seed { station: "activity:road-trip".into(), header: String::new(), title: String::new() }));
     assert_eq!(after_list, Repeat::Off);
     assert_eq!(engine.repeat, Repeat::One);
+}
+
+#[cfg(test)]
+#[test]
+fn network_error_on_login_schedules_retry_unlike_auth_failure() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    e.api = Some(Api::new(""));
+    // Сеть: ошибка показывается один раз, вход повторится через 2 с.
+    e.handle(Msg::Account(Err("сеть: operation timed out".into())));
+    assert!(matches!(e.sh().status, Status::Failed(_)));
+    assert!(e.api.is_some());
+    let (at, n) = e.account_retry.expect("повтор назначен");
+    assert_eq!(n, 1);
+    assert!(at > Instant::now() + Duration::from_millis(1500));
+    // Снова сеть: тоста больше нет, пауза длиннее.
+    e.handle(Msg::Account(Err("сеть: connection refused".into())));
+    assert_eq!(e.sh().status, Status::Connecting);
+    assert_eq!(e.account_retry.map(|(_, n)| n), Some(2));
+    // Отказ сервера — без повторов, как раньше.
+    e.handle(Msg::Account(Err("нет доступа (HTTP 401) — токен не подошёл или истёк.".into())));
+    assert!(e.account_retry.is_none() && e.api.is_none());
+    assert_eq!(account_retry_delay(1), Duration::from_secs(2));
+    assert_eq!(account_retry_delay(5), Duration::from_secs(30));
+    assert_eq!(account_retry_delay(9), Duration::from_secs(60));
+}
+
+#[cfg(test)]
+#[test]
+fn wave_skip_keeps_tracks_returned_by_back() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let t = |id: u32| {
+        let mut t = crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
+        t.batch_id = "b".into();
+        t
+    };
+    e.session = "s".into();
+    e.queue = VecDeque::from([t(2), t(3), t(9)]);
+    e.returned = 2;
+    e.play_from_queue();
+    e.refresh_wave();
+    assert_eq!(e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["3"]);
 }

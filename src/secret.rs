@@ -66,7 +66,7 @@ mod keyring {
     static MISSING: AtomicBool = AtomicBool::new(false);
 
     fn attributes(name: &str) -> HashMap<&str, &str> {
-        HashMap::from([("application", "yamusic-rs"), ("secret", name)])
+        HashMap::from([("application", "yamusic_rusted"), ("secret", name)])
     }
 
     fn label(name: &str) -> String {

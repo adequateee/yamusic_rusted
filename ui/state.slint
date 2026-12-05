@@ -222,6 +222,7 @@ export global App {
     in property <[WheelEntry]> wheel;
     in-out property <float> wheel-offset;
     in property <bool> pinned;
+    in property <bool> list-vk;
 
     // Аккаунт
     in property <string> login;
@@ -252,6 +253,13 @@ export global App {
     in property <bool> wave-context;
     // Формат играющего файла, как у мода PulseSync: «MP3 320».
     in property <string> track-format;
+    in-out property <bool> audio-info-open;
+    in property <bool> audio-analyzing;
+    in property <string> audio-format-detail;
+    in property <int> audio-bpm;
+    in property <string> audio-key;
+    in property <int> audio-tonic: -1;
+    in property <[float]> audio-chroma: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     in property <[WaveSettingGroup]> wave-settings;
     in-out property <bool> wave-settings-open;
     in property <[string]> artist-list;
@@ -469,8 +477,11 @@ export global App {
     in property <bool> less-ai;
     in property <string> download-dir;
     in property <bool> download-flac;
+    in-out property <bool> vk-cover-lookup: true;
     in property <bool> log-volume;
     in property <bool> wave-motion;
+    in property <bool> glass: true;
+    in property <bool> glass-gradient: true;
     in property <bool> crossfade;
     // Режим работы: «Плавный» — анимации и кэш слоёв, «Лёгкий» — без них.
     in property <bool> motion: true;
@@ -492,6 +503,21 @@ export global App {
     callback login-start();
     callback login-open();
     callback login-copy();
+
+    // VK Музыка: переключатель в сайдбаре, QR-вход и запасное окно входа.
+    in property <bool> vk-mode;
+    in property <bool> vk-logged-out;
+    in property <string> vk-login;
+    in property <image> vk-avatar;
+    in property <image> vk-qr-image;
+    in property <string> vk-qr-status;
+    in property <string> vk-qr-error;
+    in property <bool> vk-qr-loading;
+    in property <bool> vk-qr-need-otp;
+    in property <bool> vk-qr-otp-busy;
+    callback switch-source(bool);
+    callback vk-qr-start();
+    callback vk-qr-submit-otp(string);
     callback account-action(string);
     callback setting(string);
     in property <[CardItem]> ar-albums;
@@ -522,6 +548,7 @@ export global App {
     callback open-search-tracks();
     callback open-suggest(int);
     callback open-card(string, int);
+    callback open-card-menu(string, int, length, length);
     callback play-chart(int);
     callback like-chart(int);
     callback play-result(int);

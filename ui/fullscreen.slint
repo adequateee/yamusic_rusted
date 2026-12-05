@@ -293,19 +293,18 @@ component LyricRow inherits Rectangle {
     in property <float> shade;
     in property <bool> active;
     in property <bool> clickable;
+    in property <bool> in-view: true;
     in property <float> fade: 1;
     callback clicked;
+    visible: in-view;
     height: text == "" ? 0 : label.preferred-height;
     // Прозрачность через цвет текста: opacity на элементе с детьми рисуется отдельным
     // слоем во всю область отрисовки, и в программном Skia каждая строка стоит кадр.
     property <float> alpha: shade;
-    animate alpha { duration: App.motion ? 450ms : 0ms; }
-    // Масштаб идёт ступенями по 2,5%: у каждого промежуточного размера свои глифы,
-    // и плавная анимация растеризовала бы строку заново в каждом кадре и раздувала кэш.
-    property <float> grow: active ? 1 : 0;
-    animate grow { duration: App.motion ? 450ms : 0ms; }
+    animate alpha { duration: App.motion && !clickable ? 180ms : 0ms; }
     label := Text {
-        transform-scale: 1 + round(root.grow * 8) * 0.025;
+        cache-rendering-hint: root.in-view;
+        transform-scale: root.active ? 1.06 : 1.0;
         x: parent.width * 0.1;
         width: parent.width * 0.8;
         text: root.text;
@@ -341,8 +340,9 @@ component SyncLyrics inherits Rectangle {
     property <length> content-h: list.preferred-height;
     property <int> epoch: App.lyrics-epoch;
     changed epoch => { free-y = 0; row-y = 0; }
-    property <length> offset: scrolled ? free-y : slide-y;
-    animate offset { duration: App.motion ? 300ms : 0ms; easing: ease; }
+    property <length> smooth-slide: slide-y;
+    animate smooth-slide { duration: App.motion ? 220ms : 0ms; easing: ease-out; }
+    property <length> offset: scrolled ? free-y : smooth-slide;
     clip: true;
     // Появление — через прозрачность детей: opacity здесь стоила бы слоя на всю панель.
     property <float> appear: App.motion ? 0 : 1;
@@ -405,6 +405,7 @@ component SyncLyrics inherits Rectangle {
         }
         for l[i] in App.lyrics: LyricRow {
             property <bool> target: i + 1 == root.slide;
+            in-view: list.y + self.y + self.height >= -80px && list.y + self.y <= root.height + 80px;
             text: l.text;
             font-size: root.font;
             fade: root.appear;
@@ -444,14 +445,14 @@ component SyncLyrics inherits Rectangle {
         }
     }
 
-    // Затухание сверху и снизу цветом плеера, 5rem.
-    Rectangle {
+    // Затухание сверху и снизу цветом плеера, 5rem (отключено в стеклянном режиме без градиента).
+    if !App.glass || App.glass-gradient: Rectangle {
         y: 0;
         height: 80px;
         cache-rendering-hint: App.motion;
         background: @linear-gradient(180deg, App.tint 0%, App.tint.transparentize(1) 100%);
     }
-    Rectangle {
+    if !App.glass || App.glass-gradient: Rectangle {
         y: parent.height - 80px;
         height: 80px;
         cache-rendering-hint: App.motion;
@@ -461,7 +462,9 @@ component SyncLyrics inherits Rectangle {
 }
 
 export component FullscreenPlayer inherits Rectangle {
-    background: App.tint;
+    background: App.glass
+        ? (App.glass-gradient ? App.tint.with-alpha(0.78) : Theme.background-color-primary-enabled-content.with-alpha(0.78))
+        : App.tint;
     property <bool> side: App.fs-mode != 0;
     property <length> py: (self.height - 510px) / 2;
 

@@ -89,7 +89,7 @@ pub fn flac_blocks(t: &Tags) -> Vec<crate::flac::Block> {
         .map(|(k, v)| format!("{k}={v}"))
         .collect();
     let mut vc = Vec::new();
-    put(&mut vc, concat!("yamusic-rs ", env!("CARGO_PKG_VERSION")).as_bytes());
+    put(&mut vc, concat!("yamusic_rusted ", env!("CARGO_PKG_VERSION")).as_bytes());
     vc.extend_from_slice(&(fields.len() as u32).to_le_bytes());
     for f in &fields {
         put(&mut vc, f.as_bytes());

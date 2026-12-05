@@ -89,6 +89,28 @@ impl Buf {
         Ok(buf)
     }
 
+    /// Записывает поток от произвольного фонового поставщика (например, сегменты HLS).
+    pub fn produce<F>(len: Option<u64>, producer: F) -> Result<Arc<Buf>, String>
+    where
+        F: FnOnce(&mut ProduceSink) -> Result<(), String> + Send + 'static,
+    {
+        let buf = Arc::new(Buf::new().map_err(|e| format!("временный файл: {e}"))?);
+        buf.state.lock().unwrap().len = len;
+        let b = buf.clone();
+        std::thread::spawn(move || {
+            let mut sink = ProduceSink { buf: &b };
+            let res = producer(&mut sink);
+            let mut st = b.state.lock().unwrap();
+            if let Err(e) = res {
+                st.err = Some(e);
+            }
+            st.done = true;
+            drop(st);
+            b.cv.notify_all();
+        });
+        Ok(buf)
+    }
+
     pub fn reader(self: &Arc<Self>) -> Reader {
         Reader { buf: self.clone(), pos: 0 }
     }
@@ -181,6 +203,29 @@ fn read_at(f: &File, out: &mut [u8], at: u64) -> io::Result<usize> {
 #[cfg(windows)]
 fn read_at(f: &File, out: &mut [u8], at: u64) -> io::Result<usize> {
     std::os::windows::fs::FileExt::seek_read(f, out, at)
+}
+
+pub struct ProduceSink<'a> {
+    buf: &'a Arc<Buf>,
+}
+
+impl ProduceSink<'_> {
+    pub fn stopped(&self) -> bool {
+        Arc::strong_count(self.buf) == 1
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let have = self.buf.state.lock().unwrap().have;
+        write_at(&self.buf.file, bytes, have).map_err(|e| format!("временный файл: {e}"))?;
+        let mut st = self.buf.state.lock().unwrap();
+        st.have += bytes.len() as u64;
+        drop(st);
+        self.buf.cv.notify_all();
+        Ok(())
+    }
 }
 
 pub struct Reader {

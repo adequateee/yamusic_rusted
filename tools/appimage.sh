@@ -1,11 +1,11 @@
 #!/bin/bash
-# Собирает AppImage из уже собранного target/release/yamusic-rs: бинарник, ярлык и значки.
+# Собирает AppImage из уже собранного target/release/yamusic_rusted: бинарник, ярлык и значки.
 # Архитектура берётся из uname -m (x86_64 или aarch64) и подставляется и в ссылку на
 # appimagetool, и в имя готового файла: на aarch64-раннере x86_64-версия appimagetool
 # падает с "unsupported architecture". Библиотеки не вшиваются, их даёт система: сборка на
 # Ubuntu 22.04 работает с glibc 2.35 и новее. appimagetool 1.9.1 скачивается сам и
 # сверяется по sha256; его рантайм собран статически и не требует libfuse2.
-# Результат: target/appimage/yamusic-rs-<arch>.AppImage.
+# Результат: target/appimage/yamusic_rusted-<arch>.AppImage.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,7 +26,7 @@ esac
 
 TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${ARCH}.AppImage"
 OUT=target/appimage
-APPDIR="$OUT/yamusic-rs.AppDir"
+APPDIR="$OUT/yamusic_rusted.AppDir"
 TOOL="$OUT/appimagetool-${ARCH}"
 
 mkdir -p "$OUT"
@@ -37,16 +37,16 @@ if ! echo "$TOOL_SHA256  $TOOL" | sha256sum -c --status 2>/dev/null; then
 fi
 
 rm -rf "$APPDIR"
-install -Dm755 target/release/yamusic-rs "$APPDIR/usr/bin/yamusic-rs"
-install -Dm644 packaging/yamusic-rs.desktop "$APPDIR/usr/share/applications/yamusic-rs.desktop"
+install -Dm755 target/release/yamusic_rusted "$APPDIR/usr/bin/yamusic_rusted"
+install -Dm644 packaging/yamusic_rusted.desktop "$APPDIR/usr/share/applications/yamusic_rusted.desktop"
 for size in 16 32 48 64 128 256; do
-  install -Dm644 "packaging/icons/$size.png" "$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps/yamusic-rs.png"
+  install -Dm644 "packaging/icons/$size.png" "$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps/yamusic_rusted.png"
 done
-ln -s usr/bin/yamusic-rs "$APPDIR/AppRun"
-ln -s usr/share/applications/yamusic-rs.desktop "$APPDIR/yamusic-rs.desktop"
-ln -s usr/share/icons/hicolor/256x256/apps/yamusic-rs.png "$APPDIR/yamusic-rs.png"
-ln -s yamusic-rs.png "$APPDIR/.DirIcon"
+ln -s usr/bin/yamusic_rusted "$APPDIR/AppRun"
+ln -s usr/share/applications/yamusic_rusted.desktop "$APPDIR/yamusic_rusted.desktop"
+ln -s usr/share/icons/hicolor/256x256/apps/yamusic_rusted.png "$APPDIR/yamusic_rusted.png"
+ln -s yamusic_rusted.png "$APPDIR/.DirIcon"
 
 # Сам appimagetool — тоже AppImage: распаковка вместо FUSE работает и в контейнерах CI.
 # ARCH задаём явно: на aarch64-хосте appimagetool иначе может не угадать имя архитектуры.
-ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream "$APPDIR" "$OUT/yamusic-rs-${ARCH}.AppImage"
+ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream "$APPDIR" "$OUT/yamusic_rusted-${ARCH}.AppImage"

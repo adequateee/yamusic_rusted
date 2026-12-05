@@ -257,7 +257,7 @@ impl Sprite {
         let head_end = sym.find('>')?;
         let head = &sym[..head_end];
         let view_box = head.split("viewBox=\"").nth(1)?.split('"').next()?;
-        let body = &sym[head_end + 1..sym.len() - "</symbol>".len()];
+        let body = sym.get(head_end + 1..)?.strip_suffix("</symbol>")?;
         let mut defs = String::new();
         for part in body.split("url(#").skip(1) {
             let rid = part.split(')').next().unwrap_or("");

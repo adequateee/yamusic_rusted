@@ -9,10 +9,10 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 /// Как app_id в main.rs и имя .desktop в пакете.
-const APP_ID: &str = "yamusic-rs";
+const APP_ID: &str = "yamusic_rusted";
 
 /// Имя и значок в микшере громкости. Звук идёт через ALSA, и без этого PulseAudio и PipeWire
-/// показывают поток как «ALSA plug-in [yamusic-rs]». PULSE_PROP_* читает модуль pulse из
+/// показывают поток как «ALSA plug-in [yamusic_rusted]». PULSE_PROP_* читает модуль pulse из
 /// alsa-plugins, PIPEWIRE_PROPS — pipewire-alsa. Заданное пользователем не трогаем.
 /// Вызывать первым делом в main: менять окружение, когда есть другие потоки, нельзя.
 pub fn audio_identity() {
@@ -41,6 +41,8 @@ pub fn prepare(w: &slint::Window) {
         w.with_winit_window(|w| w.set_window_icon(Some(icon)));
     }
 }
+
+pub fn set_glass(_w: &slint::Window, _on: bool, _dark: bool) {}
 
 /// Wayland не сообщает, что окно развернули из панели, и Slint считает его свёрнутым до сих пор:
 /// следующая просьба свернуть до winit уже не доходит. Поэтому сначала сбрасываем это состояние.

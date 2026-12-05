@@ -11,9 +11,9 @@ import { SearchPage } from "search.slint";
 import { ArtistPage } from "artist.slint";
 import { MyArtistsPage } from "artists.slint";
 import { GridPage } from "grid.slint";
-import { AccountMenu, SettingsPage, LoginScreen } from "account.slint";
+import { AccountMenu, SettingsPage, LoginScreen, VkLoginScreen } from "account.slint";
 import { FullscreenPlayer } from "fullscreen.slint";
-import { TrackMenu, SoundSettings } from "popups.slint";
+import { TrackMenu, SoundSettings, AudioInfoPopup } from "popups.slint";
 import { ShortcutsModal } from "modals.slint";
 import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry } from "state.slint";
 import { LandingPage, ChartPage } from "landing.slint";
@@ -80,7 +80,7 @@ export component AppWindow inherits Window {
     min-height: App.mini ? 88px : 640px;
     default-font-family: "YS Text";
     default-font-size: 16px;
-    background: Theme.background-color-primary-enabled-basic;
+    background: App.glass ? transparent : Theme.background-color-primary-enabled-basic;
 
     property <bool> new-vibe: App.page == Page.wave;
     changed width => { App.window-resized(); }
@@ -92,16 +92,30 @@ export component AppWindow inherits Window {
     property <length> gap: Theme.spacer-size-m;
     property <length> pad-r: 12px;
     property <length> bar-h: new-vibe ? 0px : 80px;
+    property <length> bar-y: root.height - pad-r - bar-h;
+    property <length> sound-bottom: bar-h > 0 ? bar-y - gap - 16px : root.height - 16px;
 
     // Фон «Моей волны»: 16 ступеней палитры трека справа налево, как у оригинала.
     // На паузе все ступени чёрные: сплошная заливка вместо градиента на всё окно.
-    if new-vibe: Rectangle {
+    if new-vibe && (!App.glass || App.glass-gradient): Rectangle {
         property <bool> flat: App.vibe-stops[0] == App.vibe-stops[15] && App.vibe-stops[0] == App.vibe-stops[7];
+        opacity: App.glass ? (flat ? 0.0 : 0.65) : 1.0;
         background: flat ? App.vibe-stops[0] : @linear-gradient(270deg,
             App.vibe-stops[0] 0%, App.vibe-stops[1] 10%, App.vibe-stops[2] 19%, App.vibe-stops[3] 25%,
             App.vibe-stops[4] 30%, App.vibe-stops[5] 34%, App.vibe-stops[6] 37%, App.vibe-stops[7] 40%,
             App.vibe-stops[8] 42%, App.vibe-stops[9] 44%, App.vibe-stops[10] 47%, App.vibe-stops[11] 50%,
             App.vibe-stops[12] 54%, App.vibe-stops[13] 60%, App.vibe-stops[14] 67%, App.vibe-stops[15] 75%);
+    }
+
+    if App.glass: Rectangle {
+        x: pad;
+        y: top - 16px;
+        width: navbar-w;
+        height: parent.height - self.y - pad-r;
+        border-radius: Theme.radius-size-xl;
+        border-width: 1px;
+        border-color: Theme.dark ? #ffffff18 : #00000010;
+        background: Theme.dark ? #00000018 : #ffffff24;
     }
 
     navbar := Navbar {
@@ -118,8 +132,8 @@ export component AppWindow inherits Window {
         height: new-vibe ? parent.height - 20px : parent.height - top - pad-r - (bar-h > 0 ? bar-h + gap : 0px);
         border-radius: new-vibe ? 0 : Theme.radius-size-xl;
         border-width: new-vibe ? 0 : 1px;
-        border-color: Theme.outline-color-primary-disabled;
-        background: new-vibe ? transparent : Theme.background-color-primary-enabled-content;
+        border-color: App.glass ? (Theme.dark ? #ffffff18 : #00000014) : Theme.outline-color-primary-disabled;
+        background: new-vibe ? transparent : (App.glass ? Theme.background-color-primary-enabled-content.with-alpha(0.78) : Theme.background-color-primary-enabled-content);
         // На волне пятно выходит за край контента: обрезка дала бы видимую границу.
         clip: !new-vibe;
 
@@ -138,6 +152,27 @@ export component AppWindow inherits Window {
             text: T.t("Раздел в разработке");
             color: Theme.controls-color-primary-text-enabled;
             font-size: Theme.font-size-headline-xs;
+        }
+        if App.vk-mode && App.vk-logged-out && App.page != Page.settings: VkLoginScreen {
+            width: parent.width;
+            height: parent.height;
+        }
+        // Плашка версии в правом нижнем углу, как в оригинальном клиенте.
+        if !App.mini && !App.fullscreen && App.version != "": Rectangle {
+            x: parent.width - self.width - 12px;
+            y: parent.height - self.height - 12px;
+            width: ver-text.preferred-width + 18px;
+            height: 24px;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.dark ? #ffffff38 : #00000028;
+            background: Theme.dark ? #00000052 : #ffffff96;
+            ver-text := Text {
+                text: App.version;
+                font-size: 11px;
+                font-weight: 500;
+                color: Theme.dark ? #ffffffcc : #141414cc;
+            }
         }
     }
 
@@ -186,11 +221,19 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Клик по странице закрывает панель. Плеер остаётся поверх этой области.
+    if App.eq-open: TouchArea {
+        clicked => { App.eq-open = false; }
+    }
+    if App.audio-info-open && App.has-track: TouchArea {
+        clicked => { App.audio-info-open = false; }
+    }
+
     if bar-h > 0: PlayerBar {
         x: content.x;
-        y: parent.height - pad-r - 80px;
+        y: bar-y;
         width: content.width;
-        height: 80px;
+        height: bar-h;
     }
 
     if App.fullscreen: Fade {
@@ -202,17 +245,24 @@ export component AppWindow inherits Window {
         FullscreenPlayer { }
     }
 
-    if App.eq-open: TouchArea {
-        clicked => { App.eq-open = false; }
-    }
-    // Настройки звука, как QualitySettingsModal: в правом нижнем углу с отступом 16.
+    // Панель открывается над плеером и растёт вверх при включении эквалайзера.
     if App.eq-open: Fade {
         x: parent.width - sound.width - 16px;
-        y: parent.height - sound.height - 16px;
+        y: sound-bottom - sound.height;
         width: sound.width;
         height: sound.height;
         rise: 8px;
-        sound := SoundSettings { }
+        sound := SoundSettings { available-height: max(0px, sound-bottom - top); }
+    }
+
+    // Карточка анализа звука (BPM, тональность, хромаграмма) над форматом трека.
+    if App.audio-info-open && App.has-track: Fade {
+        x: max(16px, min(parent.width - audio-info.width - 16px, parent.width - audio-info.width - 200px));
+        y: sound-bottom - audio-info.height;
+        width: audio-info.width;
+        height: audio-info.height;
+        rise: 8px;
+        audio-info := AudioInfoPopup { }
     }
 
     // «Горячие клавиши»: по центру на затемнённой подложке, клик мимо закрывает.
@@ -270,6 +320,7 @@ export component AppWindow inherits Window {
     HorizontalLayout {
         x: parent.width - 4 * 46px;
         y: 0;
+        width: 4 * 46px;
         height: 32px;
         CaptionButton { kind: 3; clicked => { App.toggle-mini(); } }
         CaptionButton { kind: 0; clicked => { App.minimize(); } }

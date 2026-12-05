@@ -3,8 +3,12 @@
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+use std::sync::atomic::{AtomicIsize, Ordering};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
+use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, SetProcessWorkingSetSize};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
@@ -37,9 +41,54 @@ pub fn created(w: &slint::Window) -> bool {
 /// Один раз после создания окна: скруглённые углы, значок, HWND для второго запуска.
 pub fn prepare(w: &slint::Window) {
     let hwnd = handle(w);
+    install_wndproc(hwnd);
     round_corners(hwnd);
     let _ = std::fs::write(crate::config::dir().join("hwnd"), hwnd.to_string());
     set_icon(hwnd);
+}
+
+static ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_NCCALCSIZE if wparam != 0 => {
+            if IsZoomed(hwnd) != 0 {
+                use windows_sys::Win32::Graphics::Gdi::{
+                    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                };
+                let params = &mut *(lparam as *mut NCCALCSIZE_PARAMS);
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
+                    params.rgrc[0] = mi.rcWork;
+                }
+            }
+            return 0;
+        }
+        WM_NCACTIVATE => return 1,
+        WM_NCPAINT => return 0,
+        _ => {}
+    }
+    let orig = ORIG_WNDPROC.load(Ordering::Acquire);
+    if orig != 0 {
+        let f: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = std::mem::transmute(orig);
+        CallWindowProcW(Some(f), hwnd, msg, wparam, lparam)
+    } else {
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+fn install_wndproc(hwnd: isize) {
+    if hwnd == 0 || ORIG_WNDPROC.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    unsafe {
+        let cur = GetWindowLongPtrW(h(hwnd), GWLP_WNDPROC);
+        if cur != 0 && cur != wnd_proc as *const () as isize {
+            ORIG_WNDPROC.store(cur, Ordering::Release);
+            SetWindowLongPtrW(h(hwnd), GWLP_WNDPROC, wnd_proc as *const () as isize);
+        }
+    }
 }
 
 pub fn raise(w: &slint::Window) {
@@ -69,13 +118,14 @@ pub fn is_maximized(w: &slint::Window) -> bool {
 /// Мини-плееру не нужны Snap, разворачивание и системные края изменения размера.
 /// Меняем и флаги winit, и уже созданное окно, чтобы следующая смена свойств их не вернула.
 pub fn set_mini_mode(w: &slint::Window, mini: bool) {
-    use slint::winit_030::{winit::window::WindowButtons, WinitWindowAccessor};
+    use slint::winit_030::{winit::{platform::windows::WindowExtWindows, window::WindowButtons}, WinitWindowAccessor};
     w.with_winit_window(|ww| {
         if mini {
             ww.set_maximized(false);
         }
         ww.set_resizable(!mini);
         ww.set_enabled_buttons(if mini { WindowButtons::CLOSE | WindowButtons::MINIMIZE } else { WindowButtons::all() });
+        ww.set_skip_taskbar(mini);
     });
     let hwnd = handle(w);
     if hwnd == 0 {
@@ -205,7 +255,7 @@ fn dpi_scale(hwnd: isize) -> f32 {
 pub fn app_icon(size: i32) -> HICON {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     unsafe {
-        let icon = LoadImageW(GetModuleHandleW(null()), 1 as _, IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
+        let icon = LoadImageW(GetModuleHandleW(null()), 1 as _, IMAGE_ICON, size, size, LR_DEFAULTCOLOR | LR_SHARED);
         if !icon.is_null() {
             return icon as HICON;
         }
@@ -232,6 +282,67 @@ fn round_corners(hwnd: isize) {
             DWMWA_WINDOW_CORNER_PREFERENCE as u32,
             &pref as *const _ as *const c_void,
             std::mem::size_of_val(&pref) as u32,
+        );
+    }
+}
+
+/// Прозрачное размытое стекло (Acrylic) на Windows 11 через DWM.
+pub fn set_glass(w: &slint::Window, on: bool, dark: bool) {
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMSBT_NONE: i32 = 1;
+    const DWMSBT_TRANSIENTWINDOW: i32 = 3; // Acrylic
+
+    let hwnd = handle(w);
+    if hwnd == 0 {
+        return;
+    }
+    let margins = if on {
+        MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        }
+    } else {
+        MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 0,
+            cyBottomHeight: 0,
+        }
+    };
+    let dark_val: i32 = if dark { 1 } else { 0 };
+    let backdrop: i32 = if on { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_NONE };
+    unsafe {
+        // Убираем WS_CAPTION и WS_SYSMENU, чтобы DWM не рисовал системные кнопки [—][□][X]
+        // поверх прозрачного окна при DwmExtendFrameIntoClientArea(-1).
+        let style = GetWindowLongPtrW(h(hwnd), GWL_STYLE);
+        let clean = style & !((WS_CAPTION | WS_SYSMENU) as isize);
+        if clean != style {
+            SetWindowLongPtrW(h(hwnd), GWL_STYLE, clean);
+            SetWindowPos(
+                h(hwnd),
+                null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+        let _ = DwmExtendFrameIntoClientArea(h(hwnd), &margins);
+        let _ = DwmSetWindowAttribute(
+            h(hwnd),
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_val as *const _ as *const c_void,
+            std::mem::size_of_val(&dark_val) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            h(hwnd),
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &backdrop as *const _ as *const c_void,
+            std::mem::size_of_val(&backdrop) as u32,
         );
     }
 }
@@ -345,7 +456,7 @@ pub fn system_light_theme() -> bool {
 }
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_NAME: &str = "yamusic-rs";
+const RUN_NAME: &str = "yamusic_rusted";
 
 /// Команда автозапуска: этот exe, сразу в трее.
 fn autostart_command() -> Option<String> {
@@ -391,6 +502,9 @@ pub fn claim_instance() -> bool {
     let name = wide(r"Local\yamusic_rs_single_instance");
     unsafe {
         let m = CreateMutexW(null(), 0, name.as_ptr());
+        if m.is_null() {
+            return false;
+        }
         if GetLastError() == ERROR_ALREADY_EXISTS {
             CloseHandle(m);
             return false;
@@ -431,16 +545,38 @@ pub fn hostname() -> Option<String> {
 
 /// Скопировать текст в буфер обмена.
 pub fn copy_text(text: &str) {
-    use std::io::Write as _;
-    use std::os::windows::process::CommandExt;
-    if let Ok(mut child) = std::process::Command::new("clip")
-        .creation_flags(0x0800_0000)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-    {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_UNICODETEXT: u32 = 13;
+    let data = wide(text);
+    unsafe {
+        // Буфер может быть на миг занят другой программой.
+        let opened = (0..10).any(|_| {
+            let ok = OpenClipboard(null_mut()) != 0;
+            if !ok {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            ok
+        });
+        if !opened {
+            return;
         }
-        let _ = child.wait();
+        EmptyClipboard();
+        let mem = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2);
+        if !mem.is_null() {
+            let dst = GlobalLock(mem);
+            // После удачного SetClipboardData памятью владеет система.
+            if dst.is_null() {
+                GlobalFree(mem);
+            } else {
+                std::ptr::copy_nonoverlapping(data.as_ptr(), dst.cast::<u16>(), data.len());
+                GlobalUnlock(mem);
+                if SetClipboardData(CF_UNICODETEXT, mem).is_null() {
+                    GlobalFree(mem);
+                }
+            }
+        }
+        CloseClipboard();
     }
 }

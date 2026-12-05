@@ -40,7 +40,7 @@ pub fn spawn(player: Player, on_event: impl Fn(Event) + Send + 'static) {
 async fn run(player: Player, on_event: impl Fn(Event) + 'static) -> mpris_server::zbus::Result<()> {
     let server = Server::builder("yamusic_rs")
         .identity(env!("APP_NAME"))
-        .desktop_entry("yamusic-rs")
+        .desktop_entry("yamusic_rusted")
         .can_raise(true)
         .can_quit(true)
         .can_play(true)

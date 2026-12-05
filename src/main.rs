@@ -4,11 +4,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ahead;
+mod analyze;
 mod api;
 mod assets;
 mod auth;
 mod client;
 mod config;
+mod covers;
+mod decode;
 mod discord;
 mod eq;
 mod fade;
@@ -36,6 +39,8 @@ mod tags;
 #[cfg(windows)]
 mod tray;
 mod update;
+mod vk_api;
+mod vk_auth;
 mod yandex_id;
 mod ynison;
 
@@ -59,13 +64,17 @@ fn main() -> Result<(), slint::PlatformError> {
         sys::wake_existing();
         return Ok(());
     }
-    // Skia без видеокарты: память не зависит от драйвера (с OpenGL или D3D окно занимает
-    // в 2–3 раза больше). Режим работы («Плавный» или «Лёгкий») меняет только анимации
-    // и кэши и переключается на лету (gui::apply_mode).
-    slint::BackendSelector::new().backend_name("winit".into()).renderer_name("skia-software".into()).select()?;
+    // Skia без видеокарты: память не зависит от драйвера, и на Windows работает
+    // стеклянный фон (Acrylic) через DWM. Режим работы («Плавный» или «Лёгкий»)
+    // меняет только анимации и кэши и переключается на лету (gui::apply_mode).
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("skia-software".into())
+        .with_winit_window_attributes_hook(|attrs| attrs.with_transparent(true))
+        .select()?;
     // По app_id (Wayland) и WM_CLASS (X11) окружение находит .desktop и значок.
     #[cfg(target_os = "linux")]
-    slint::set_xdg_app_id("yamusic-rs")?;
+    slint::set_xdg_app_id("yamusic_rusted")?;
     update::cleanup();
     sys::refresh_autostart();
     // Без трея на Linux спрятанное окно было бы не вернуть.

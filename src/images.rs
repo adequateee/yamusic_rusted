@@ -70,14 +70,18 @@ fn worker(http: Client, queue: Queue) {
             (url, px)
         };
         let src = url.rsplit_once('#').map_or(url.as_str(), |(u, _)| u);
-        let buf = http
-            .get(src)
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes())
-            .map_err(|e| log(format!("обложка {url}: {}", crate::config::chain(&e))))
-            .ok()
-            .and_then(|b| decode(&b, px));
+        let bytes = if src.starts_with(crate::covers::LOOKUP_PREFIX) {
+            crate::covers::fetch_bytes(&http, src, px)
+        } else {
+            http.get(src)
+                .send()
+                .and_then(|r| r.error_for_status())
+                .and_then(|r| r.bytes())
+                .map_err(|e| log(format!("обложка {url}: {}", crate::config::chain(&e))))
+                .ok()
+                .map(|b| b.to_vec())
+        };
+        let buf = bytes.and_then(|b| decode(&b, px));
         let _ = slint::invoke_from_event_loop(move || {
             CURRENT.with(|c| {
                 if let Some(images) = c.borrow().as_ref() {
@@ -186,8 +190,10 @@ impl Images {
         let image = Image::from_rgba8(buf);
         inner.tick += 1;
         let tick = inner.tick;
+        if let Some(old) = inner.cache.insert(url, Entry { image: image.clone(), bytes, tick }) {
+            inner.bytes -= old.bytes;
+        }
         inner.bytes += bytes;
-        inner.cache.insert(url, Entry { image: image.clone(), bytes, tick });
         Self::evict(&mut inner, BUDGET[self.lite.get() as usize]);
         drop(inner);
         for w in waiters {

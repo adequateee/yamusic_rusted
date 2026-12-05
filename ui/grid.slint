@@ -83,6 +83,7 @@ export component GridPage inherits Rectangle {
             size: flick.size;
             item: c;
             clicked => { App.open-card("grid", i); }
+            right-clicked(mx, my) => { App.open-card-menu("grid", i, mx, my); }
         }
     }
     ScrollBar {
