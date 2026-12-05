@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="icons/logo.png" width="96" height="96" alt="">
+<img src="icons/logo.png" width="88" height="88" alt="Яндекс Музыка">&nbsp;&nbsp;&nbsp;<img src="icons/vk-logo.png" width="88" height="88" alt="VK Музыка">
 
 # Яндекс Музыка Rusted · Suzuki Edition
 
