@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="icons/app.svg" width="96" height="96" alt="">
+<img src="icons/logo.png" width="96" height="96" alt="">
 
 # Яндекс Музыка Rusted · Suzuki Edition
 
@@ -147,7 +147,7 @@ cargo build --release
 ## Лицензия и благодарности
 
 Проект основан на исходном коде [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) (Copyright © 2026 Spolzer).
-Код распространяется под лицензией [GNU GPL 3.0](LICENSE). Иконка приложения (`icons/app.svg`) содержит элементы логотипа Rust ([CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+Код распространяется под лицензией [GNU GPL 3.0](LICENSE). Исходный векторный логотип `icons/app.svg` содержит элементы логотипа Rust ([CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 ---
 
