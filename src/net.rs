@@ -302,7 +302,7 @@ fn norm_text(s: &str) -> String {
         .join(" ")
 }
 
-fn lookup_yandex_lyrics(api: &Api, artist: &str, title: &str) -> Option<Lyrics> {
+pub fn lookup_yandex_lyrics(api: &Api, artist: &str, title: &str) -> Option<Lyrics> {
     let q = format!("{} {}", artist.trim(), title.trim());
     let q = q.trim();
     if q.is_empty() {
