@@ -90,6 +90,20 @@ impl Biquad {
     }
 }
 
+/// До этого уровня сэмпл не трогаем. Выше мягкая кривая сходится к ±1.
+const LIMIT_KNEE: f32 = 0.9;
+
+/// Мягкий порог вместо жёсткого среза. До колена сигнал тот же, дальше производная
+/// в колене равна единице и кривая подходит к ±1, без плоской площадки на пике.
+fn soft_limit(sample: f32) -> f32 {
+    let magnitude = sample.abs();
+    if magnitude <= LIMIT_KNEE {
+        return sample;
+    }
+    let rise = (1.0 - LIMIT_KNEE) * ((magnitude - LIMIT_KNEE) / (1.0 - LIMIT_KNEE)).tanh();
+    (LIMIT_KNEE + rise).copysign(sample)
+}
+
 /// Предусиление меняется, как у оригинала: каждое применение настроек эквалайзера —
 /// `preamp.gain.linearRampToValueAtTime(e, currentTime + .3)`. Такая рампа Web Audio идёт не от
 /// текущего момента, а от предыдущего события: после паузы в правках громкость почти сразу
@@ -123,15 +137,33 @@ impl Ramp {
     }
 }
 
+/// Одна полоса: усиление в децибелах едет той же рампой 0,3 с, что и предусиление.
+/// Коэффициенты считаются заново от текущего значения рампы, а не подменяются скачком.
+struct Band {
+    gain: Ramp,
+    filter: Biquad,
+    built: f32,
+}
+
+impl Band {
+    fn new() -> Band {
+        Band {
+            gain: Ramp::new(0.0),
+            filter: Biquad { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 },
+            built: 0.0,
+        }
+    }
+}
+
 pub struct Eq<S> {
     inner: S,
     params: Arc<EqParams>,
     version: u64,
     on: bool,
     preamp: Ramp,
-    /// Кадров с начала трека: часы для рампы предусиления, перемотка их не двигает.
+    /// Кадров с начала трека: часы для рамп, перемотка их не двигает.
     frame: u64,
-    bands: Vec<(usize, Biquad)>,
+    bands: [Band; 10],
     /// Состояние фильтров: [канал][полоса] = (x1, x2, y1, y2).
     state: Vec<[[f32; 4]; 10]>,
     ch: usize,
@@ -140,11 +172,27 @@ pub struct Eq<S> {
 
 impl<S: Source<Item = f32>> Eq<S> {
     pub fn new(inner: S, params: Arc<EqParams>) -> Self {
-        let mut eq = Eq { inner, params, version: 0, on: false, preamp: Ramp::new(1.0), frame: 0, bands: Vec::new(), state: Vec::new(), ch: 0, count: 0 };
+        let mut eq = Eq {
+            inner,
+            params,
+            version: 0,
+            on: false,
+            preamp: Ramp::new(1.0),
+            frame: 0,
+            bands: std::array::from_fn(|_| Band::new()),
+            state: Vec::new(),
+            ch: 0,
+            count: 0,
+        };
         eq.refresh();
         // Новый трек начинает с уже установленного значения, без рампы.
         eq.preamp = Ramp::new(f32::from_bits(eq.params.preamp.load(Ordering::Relaxed)));
+        eq.snap_bands();
         eq
+    }
+
+    fn rate(&self) -> f32 {
+        self.inner.sample_rate().max(8000) as f32
     }
 
     fn refresh(&mut self) {
@@ -154,21 +202,44 @@ impl<S: Source<Item = f32>> Eq<S> {
         }
         self.version = v;
         self.on = self.params.on.load(Ordering::Relaxed);
-        let rate = self.inner.sample_rate().max(8000) as f32;
+        let rate = self.rate();
         // Оригинал применяет настройки, только пока эквалайзер включён.
         if self.on {
+            let at = self.frame + (0.3 * rate) as u64;
             let preamp = f32::from_bits(self.params.preamp.load(Ordering::Relaxed));
-            self.preamp.to.push_back((self.frame + (0.3 * rate) as u64, preamp));
+            self.preamp.to.push_back((at, preamp));
+            for (i, band) in self.bands.iter_mut().enumerate() {
+                let gain = f32::from_bits(self.params.gains[i].load(Ordering::Relaxed));
+                band.gain.to.push_back((at, gain));
+            }
         }
-        self.bands = (0..10)
-            .filter_map(|i| {
-                let g = f32::from_bits(self.params.gains[i].load(Ordering::Relaxed));
-                (g.abs() > 0.01).then(|| (i, Biquad::peaking(FREQS[i], g, rate)))
-            })
-            .collect();
         let channels = self.inner.channels().max(1) as usize;
         if self.state.len() != channels {
             self.state = vec![[[0.0; 4]; 10]; channels];
+        }
+    }
+
+    /// Поставить полосы на текущие децибелы. Якорь рампы — этот кадр, поэтому
+    /// следующая правка ползунка едет 0,3 с, а не начинается «давним» скачком.
+    fn snap_bands(&mut self) {
+        let rate = self.rate();
+        for (i, band) in self.bands.iter_mut().enumerate() {
+            let gain = f32::from_bits(self.params.gains[i].load(Ordering::Relaxed));
+            band.gain = Ramp { from: (Some(self.frame), gain), to: VecDeque::new() };
+            band.filter = Biquad::peaking(FREQS[i], gain, rate);
+            band.built = gain;
+        }
+    }
+
+    fn update_bands(&mut self) {
+        let rate = self.rate();
+        for (i, band) in self.bands.iter_mut().enumerate() {
+            let gain = band.gain.at(self.frame);
+            if (gain - band.built).abs() < 1e-3 {
+                continue;
+            }
+            band.filter = Biquad::peaking(FREQS[i], gain, rate);
+            band.built = gain;
         }
     }
 }
@@ -192,9 +263,13 @@ impl<S: Source<Item = f32>> Iterator for Eq<S> {
         if !self.on {
             return Some(x);
         }
+        if ch == 0 {
+            self.update_bands();
+        }
         let mut y = x * self.preamp.at(self.frame);
         let st = &mut self.state[ch];
-        for &(i, f) in &self.bands {
+        for (i, band) in self.bands.iter().enumerate() {
+            let f = band.filter;
             let s = &mut st[i];
             let out = f.b0 * y + f.b1 * s[0] + f.b2 * s[1] - f.a1 * s[2] - f.a2 * s[3];
             s[1] = s[0];
@@ -203,7 +278,7 @@ impl<S: Source<Item = f32>> Iterator for Eq<S> {
             s[2] = out;
             y = out;
         }
-        Some(y.clamp(-1.0, 1.0))
+        Some(soft_limit(y))
     }
 }
 
@@ -239,22 +314,87 @@ mod tests {
     fn preamp_ramps_without_stepping() {
         let params = Arc::new(EqParams::default());
         params.set(true, 1.0, &[0.0; 10]);
-        let samples = rodio::buffer::SamplesBuffer::new(1, 10_000, vec![1.0f32; 8_000]);
+        let samples = rodio::buffer::SamplesBuffer::new(1, 10_000, vec![0.5f32; 8_000]);
         let mut eq = Eq::new(samples, params.clone());
-        assert_eq!(eq.next(), Some(1.0));
+        assert_eq!(eq.next(), Some(0.5));
         // Первое изменение — после паузы: срабатывает сразу.
         params.set(true, 0.5, &[0.0; 10]);
         eq.count = 2048;
-        assert_eq!(eq.next(), Some(0.5));
+        assert_eq!(eq.next(), Some(0.25));
         // Следующее изменение в пределах 0,3 с — плавная рампа, без скачка.
         params.set(true, 1.5, &[0.0; 10]);
         eq.count = 2048;
         let first = eq.next().unwrap();
-        assert!((first - 0.5).abs() < 0.05);
+        assert!((first - 0.25).abs() < 0.05);
         for _ in 0..2999 {
             eq.next();
         }
         let end = eq.next().unwrap();
-        assert!((end - 1.0).abs() < 0.05);
+        assert!((end - 0.75).abs() < 0.05);
+    }
+
+    #[test]
+    fn soft_limit_leaves_the_knee_and_rounds_what_would_have_been_cut() {
+        assert_eq!(soft_limit(0.25), 0.25);
+        assert_eq!(soft_limit(-0.9), -0.9);
+        let rounded = soft_limit(1.2);
+        assert!(rounded > LIMIT_KNEE && rounded < 1.0, "{rounded}");
+        assert!(soft_limit(-1.2) > -1.0 && soft_limit(-1.2) < -LIMIT_KNEE);
+        assert!(soft_limit(6.0) <= 1.0);
+        assert!(soft_limit(-6.0) >= -1.0);
+    }
+
+    #[test]
+    fn disabled_eq_does_not_limit() {
+        let params = Arc::new(EqParams::default());
+        params.set(false, 1.5, &[12.0; 10]);
+        let src = rodio::buffer::SamplesBuffer::new(1, 44_100, vec![1.2, -1.2]);
+        let mut eq = Eq::new(src, params);
+        assert_eq!(eq.next(), Some(1.2));
+        assert_eq!(eq.next(), Some(-1.2));
+    }
+
+    #[test]
+    fn enabled_eq_rounds_a_peak_instead_of_flattening_it() {
+        let params = Arc::new(EqParams::default());
+        params.set(true, 1.5, &[0.0; 10]);
+        let rate = 44_100u32;
+        let samples: Vec<f32> = (0..rate).map(|n| (std::f32::consts::TAU * 440.0 * n as f32 / rate as f32).sin()).collect();
+        let src = rodio::buffer::SamplesBuffer::new(1, rate, samples);
+        let played: Vec<f32> = Eq::new(src, params).take(rate as usize).collect();
+        let peak = played.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        assert!(peak > 0.99 && peak < 1.0, "{peak}");
+    }
+
+    #[test]
+    fn band_gain_follows_the_preamp_ramp() {
+        let params = Arc::new(EqParams::default());
+        params.set(true, 1.0, &[0.0; 10]);
+        let rate = 44_100u32;
+        let samples: Vec<f32> = (0..rate * 2)
+            .map(|n| 0.05 * (std::f32::consts::TAU * 1000.0 * n as f32 / rate as f32).sin())
+            .collect();
+        let mut eq = Eq::new(rodio::buffer::SamplesBuffer::new(1, rate, samples), params.clone());
+        for _ in 0..rate / 10 {
+            eq.next();
+        }
+        let quiet = peak_of(&mut eq, 200);
+        let mut gains = [0.0; 10];
+        gains[4] = 12.0;
+        params.set(true, 1.0, &gains);
+        for _ in 0..2048 {
+            eq.next();
+        }
+        let early = peak_of(&mut eq, 100);
+        for _ in 0..rate * 4 / 10 {
+            eq.next();
+        }
+        let late = peak_of(&mut eq, 200);
+        assert!(early < quiet * 1.8, "рано {early}, было {quiet}");
+        assert!(late > quiet * 3.0, "после рампы {late}, было {quiet}");
+    }
+
+    fn peak_of(eq: &mut impl Iterator<Item = f32>, n: usize) -> f32 {
+        (0..n).filter_map(|_| eq.next()).fold(0.0, |peak, sample| peak.max(sample.abs()))
     }
 }
