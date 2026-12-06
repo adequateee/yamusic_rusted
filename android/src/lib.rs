@@ -306,6 +306,7 @@ fn run() -> Result<(), slint::PlatformError> {
         }
     };
     ui.on_refresh(refresh.clone());
+    ui.on_light_bars_changed(sys::set_light_bars);
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), refresh);
 
@@ -325,7 +326,7 @@ fn logged_in(ui: &App, token: &str, player: &Player) {
     let a = api.clone();
     ui.global::<Now>().on_download(move || {
         if let Some(t) = p.state().track {
-            download::start(a.clone(), "", vec![t]);
+            download::start(a.clone(), std::path::Path::new(""), crate::save::Naming::Plain, vec![t]);
         }
     });
     profile::start(ui, api);
