@@ -5,6 +5,8 @@ slint::include_modules!();
 mod history_ui;
 mod keys;
 mod landing_ui;
+mod track_about;
+mod track_card;
 
 use crate::save::{list_dir, save_track, saved_already, Naming};
 use crate::api::{album_kind_word, Album, Api, Card, Collection, Pin, Playlist, Track};
@@ -82,6 +84,8 @@ struct State {
     artist_shown: Option<Arc<Data>>,
     artist_tracks: Vec<Track>,
     liked_artists: std::collections::HashSet<String>,
+    /// None, пока список не пришёл с сервера.
+    disliked_artists: Option<std::collections::HashSet<String>>,
     menu_track: Option<Track>,
     /// Только что созданный плейлист: когда откроется, сразу править название.
     rename_key: Option<String>,
@@ -324,6 +328,7 @@ impl Ctx {
             return;
         };
         app.set_liked(self.player.is_liked(&t.id));
+        app.set_disliked(s.disliked);
         let changed = self.st.borrow().track_id.as_deref() != Some(t.id.as_str());
         if changed {
             self.st.borrow_mut().track_id = Some(t.id.clone());
@@ -638,6 +643,7 @@ impl Ctx {
                 "ar-compilations" => one(net.api.artist_albums(arg, "also-albums")),
                 "ar-similar" => one(net.api.similar_artists(arg)),
                 "entities" => one(net.api.block_entities(arg)),
+                "disliked-artists" => one(net.api.disliked_artists(&net.uid).map(|list| list.iter().map(crate::api::artist_card).collect())),
                 _ => Ok(vec![(String::new(), cached)]),
             };
             let _ = slint::invoke_from_event_loop(move || {
@@ -941,6 +947,7 @@ impl Ctx {
             duration: mm_ss(t.duration_ms).into(),
             cover: Image::default(),
             explicit: t.explicit,
+            best: t.best,
             available: true,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
                 t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect::<Vec<_>>(),
@@ -979,6 +986,7 @@ impl Ctx {
                         }
                     }
                     self.show_list_header(l);
+                    self.track_card_list_loaded(l);
                     self.apply_filter();
                 }
             }
@@ -1070,6 +1078,11 @@ impl Ctx {
             }
         }
         app.set_list_title(l.title.clone().into());
+        match self.st.borrow().list_key.as_deref() {
+            Some("dislikes") => app.set_list_kind("dislikes".into()),
+            Some("new-episodes") => app.set_list_kind("plain".into()),
+            _ => {}
+        }
         app.set_list_vk(self.st.borrow().list_key.as_deref().is_some_and(|k| k.starts_with("vk:")));
         if l.playlist.is_some() && self.st.borrow().rename_key.is_some() && self.st.borrow().rename_key == self.st.borrow().list_key {
             self.st.borrow_mut().rename_key = None;
@@ -1872,6 +1885,7 @@ fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_like(get("like_xs"));
     icons.set_liked(get("liked_xs"));
     icons.set_dislike(get("dislike_xs"));
+    icons.set_disliked(get("disliked_xs"));
     icons.set_shuffle(get("shuffle_xs"));
     icons.set_repeat(get("repeat_xs"));
     icons.set_repeat_one(get("repeat_one_xs"));
@@ -1898,6 +1912,7 @@ fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_play_small(get("play_xxs"));
     icons.set_trailer_small(get("trailer_xxs"));
     icons.set_like_small(get("like_xxs"));
+    icons.set_best(get("lightning_xxs"));
     icons.set_liked_small(get("liked_xxs"));
     icons.set_pin_small(get("pin_xxs"));
     icons.set_pin_filled_small(get("pin_filled_xxs"));
@@ -1939,6 +1954,7 @@ fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_m_play_next(get("playNext_xxs"));
     icons.set_m_play_last(get("playLast_xxs"));
     icons.set_m_dislike(get("dislike_xxs"));
+    icons.set_m_disliked(get("disliked_xxs"));
     icons.set_m_add_playlist(get("addToPlaylist_xxs"));
     icons.set_m_lyrics(get("lyrics_xxs"));
     icons.set_m_share(get("share_xxs"));
@@ -2098,6 +2114,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             artist_shown: None,
             artist_tracks: Vec::new(),
             liked_artists: Default::default(),
+            disliked_artists: None,
             menu_track: None,
             rename_key: None,
             menu_playlists: Vec::new(),
@@ -2174,8 +2191,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             with_ctx(|c| c.like(t));
         }
     });
-    let p = player.clone();
-    app.on_dislike(move || p.send(Cmd::Dislike));
+    app.on_dislike(|| with_ctx(|c| c.dislike()));
     let p = player.clone();
     app.on_cycle_repeat(move || {
         let s = p.state();
@@ -2328,6 +2344,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     register_extra(&app);
     landing_ui::register(&app);
     history_ui::register(&app);
+    track_about::register(&app);
     landing_ui::load_concert_assets(&app);
 
     let weak = ui.as_weak();
@@ -3411,6 +3428,7 @@ impl Ctx {
     fn open_card(self: &Rc<Self>, block: &str, i: usize) {
         match block {
             "chart" => return self.navigate(Page::Chart, None, true),
+            "dislikes" => return self.navigate(Page::List, Some("dislikes".into()), true),
             "artist-tracks" => {
                 if let Some((id, _)) = self.current_artist() {
                     self.navigate(Page::List, Some(format!("artist-tracks:{id}")), true);
@@ -3580,6 +3598,7 @@ impl Ctx {
                 app.set_ar_listeners(a.listeners.map(crate::net::listeners_word).unwrap_or_default().into());
                 app.set_ar_tint(a.color.map(|c| Color::from_argb_u8(178, c[0], c[1], c[2])).unwrap_or(Color::from_argb_u8(0, 0, 0, 0)));
                 app.set_ar_liked(self.st.borrow().liked_artists.contains(&a.id));
+                self.load_disliked_artists();
                 app.set_ar_pinned(self.st.borrow().pins.iter().any(|p| p.target == key));
                 app.set_ar_popular(self.track_model(&a.popular));
                 let fam = if a.familiar_tracks > 0 {
@@ -3668,7 +3687,12 @@ impl Ctx {
             self.menu_entry("last", "Добавить в конец очереди", icons.get_m_play_last(), false),
         ];
         if current {
-            items.push(self.menu_entry("dislike", "Не нравится", icons.get_m_dislike(), false));
+            let entry = if self.player.state().disliked {
+                self.menu_entry("dislike", "Убрать из «Не нравится»", icons.get_m_disliked(), false)
+            } else {
+                self.menu_entry("dislike", "Не нравится", icons.get_m_dislike(), false)
+            };
+            items.push(entry);
         }
         items.push(self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true));
         if t.lyrics && current {
@@ -3681,7 +3705,9 @@ impl Ctx {
         if !t.artist_list.is_empty() {
             items.push(self.menu_entry("artist", "Перейти к исполнителю", icons.get_m_artist(), false));
         }
-        items.push(self.menu_entry("info", "О треке", icons.get_m_info(), false));
+        // Заголовок по типу (`track-modal.*-title`): глава, выпуск или трек.
+        let about = if t.is_chapter() { "О главе" } else if t.is_episode() { "О выпуске" } else { "О треке" };
+        items.push(self.menu_entry("info", about, icons.get_m_info(), false));
         items.push(self.menu_entry("complain", "Сообщить о проблеме", icons.get_m_complain(), false));
         self.st.borrow_mut().menu_track = Some(t);
         self.show_menu(items, x, y, below);
@@ -4259,11 +4285,52 @@ impl Ctx {
     fn open_artist_menu(self: &Rc<Self>, x: f32, y: f32) {
         let ui = self.ui();
         let icons = ui.global::<Icons>();
+        let disliked = self.current_artist().is_some_and(|(id, _)| self.st.borrow().disliked_artists.as_ref().is_some_and(|d| d.contains(&id)));
         let items = vec![
             self.menu_entry("artist-vibe", "Моя волна по исполнителю", icons.get_m_vibe(), false),
+            if disliked {
+                self.menu_entry("artist-dislike", "Убрать из «Не нравится»", icons.get_m_disliked(), false)
+            } else {
+                self.menu_entry("artist-dislike", "Не нравится", icons.get_m_dislike(), false)
+            },
             self.menu_entry("artist-share", "Поделиться", icons.get_m_share(), false),
         ];
         self.show_menu(items, x, y, false);
+    }
+
+    fn load_disliked_artists(self: &Rc<Self>) {
+        if self.st.borrow().disliked_artists.is_some() {
+            return;
+        }
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let uid = self.st.borrow().uid.clone();
+        std::thread::spawn(move || {
+            let Ok(list) = net.api.disliked_artists(&uid) else { return };
+            let ids = list.into_iter().map(|a| a.id).collect();
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.st.borrow_mut().disliked_artists = Some(ids)));
+        });
+    }
+
+    fn toggle_artist_dislike(self: &Rc<Self>, id: String, name: String) {
+        let disliked = {
+            let mut st = self.st.borrow_mut();
+            let set = st.disliked_artists.get_or_insert_default();
+            let disliked = !set.remove(&id);
+            if disliked {
+                set.insert(id.clone());
+            }
+            disliked
+        };
+        if disliked && self.st.borrow_mut().liked_artists.remove(&id) {
+            self.ui().global::<App>().set_ar_liked(false);
+        }
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let uid = self.st.borrow().uid.clone();
+        std::thread::spawn(move || match net.api.dislike_artist(&uid, &id, !disliked) {
+            Ok(()) if disliked => net.say(format!("{name}: не нравится")),
+            Ok(()) => net.say(format!("{name} убран из «Не нравится»")),
+            Err(e) => net.say(format!("Не удалось сохранить: {e}")),
+        });
     }
 
     fn show_menu(&self, items: Vec<MenuEntry>, x: f32, y: f32, below: bool) {
@@ -4338,6 +4405,7 @@ impl Ctx {
                     self.player.send(Cmd::Wave(Source::Seed { station: format!("artist:{aid}"), header: "Моя волна по исполнителю".into(), title: name }));
                     self.start();
                 }
+                "dislike" => self.toggle_artist_dislike(aid, name),
                 "share" => {
                     sys::copy_text(&format!("https://music.yandex.ru/artist/{aid}"));
                     self.toast("Ссылка скопирована");
@@ -4417,7 +4485,7 @@ impl Ctx {
                 self.player.send(Cmd::Enqueue { track: t, next: false });
                 self.toast("Трек добавлен в конец очереди");
             }
-            "dislike" => self.player.send(Cmd::Dislike),
+            "dislike" => self.dislike(),
             "lyrics" => self.open_fullscreen(2),
             "share-link" => {
                 sys::copy_text(&track_link(&t));
@@ -4447,7 +4515,7 @@ impl Ctx {
                     self.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
                 }
             }
-            "info" => self.toast(format!("{} — {} · {}", t.artists, t.title, mmss(t.duration_ms as f32 / 1000.0))),
+            "info" => self.open_track_about(t),
             "complain" => sys::open_url("https://yandex.ru/support/music/"),
             _ => {}
         }
@@ -4886,6 +4954,14 @@ impl Ctx {
         }))));
     }
 
+    fn dislike(self: &Rc<Self>) {
+        let net = self.st.borrow().net.clone();
+        self.player.send(Cmd::Dislike(Some(Box::new(move |track, added, result| {
+            let Some(net) = net.filter(|_| result.is_ok()) else { return };
+            if added { net.dislike_saved(track) } else { net.forget("dislikes") }
+        }))));
+    }
+
     fn like_toast(self: &Rc<Self>, t: &Track, liked: bool) {
         let msg = if liked {
             format!("Трек «{}» добавлен в плейлист «Мне нравится»", t.title)
@@ -4916,6 +4992,7 @@ impl Ctx {
             "chart" => self.st.borrow().chart.get(i).cloned(),
             "results" => self.st.borrow().results.get(i).cloned(),
             "history" => self.history_track(i),
+            "track-card" => self.track_card_similar(i),
             "likes-preview" => {
                 let data = self.collection()?;
                 let Data::Collection(c) = &*data else { return None };
@@ -5179,9 +5256,12 @@ fn register_extra(app: &App) {
     app.on_jump_queue(|i| with_ctx(|c| c.player.send(Cmd::Jump(i.max(0) as usize))));
     app.on_open_current_album(|| {
         with_ctx(|c| {
-            if let Some(a) = c.player.state().track.and_then(|t| t.album_id) {
+            // Как у оригинала: страница альбома и справа карточка играющего трека (#188).
+            let Some(t) = c.player.state().track else { return };
+            if let Some(a) = t.album_id.clone() {
                 c.ui().global::<App>().set_fullscreen(false);
                 c.navigate(Page::List, Some(format!("album:{a}")), true);
+                c.open_track_card(t);
             }
         })
     });
@@ -5299,6 +5379,9 @@ fn register_extra(app: &App) {
             let liked = !c.st.borrow().liked_artists.contains(&id);
             if liked {
                 c.st.borrow_mut().liked_artists.insert(id.clone());
+                if let Some(d) = c.st.borrow_mut().disliked_artists.as_mut() {
+                    d.remove(&id);
+                }
             } else {
                 c.st.borrow_mut().liked_artists.remove(&id);
             }
@@ -5408,6 +5491,22 @@ fn register_extra(app: &App) {
             } else {
                 c.player.send(Cmd::Wave(Source::Wave));
                 c.start();
+            }
+        })
+    });
+    app.on_row_open_track(|block, i| {
+        with_ctx(|c| {
+            if let Some(t) = c.row_track(&block, i.max(0) as usize) {
+                c.open_track_card(t);
+            }
+        })
+    });
+    app.on_track_card_action(|action| with_ctx(|c| c.track_card_action(&action)));
+    app.on_track_card_row(|i, like| with_ctx(|c| c.track_card_row(i.max(0) as usize, like)));
+    app.on_track_card_menu(|x, y| {
+        with_ctx(|c| {
+            if let Some(t) = c.track_card_track() {
+                c.open_menu_for(t, x, y, true);
             }
         })
     });

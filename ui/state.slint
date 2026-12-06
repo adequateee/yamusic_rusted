@@ -17,6 +17,7 @@ export struct TrackItem {
     duration: string,
     cover: image,
     explicit: bool,
+    best: bool,
     available: bool,
     artist-names: [string],
 }
@@ -163,6 +164,15 @@ export struct TopArtistItem {
     time: string,
 }
 
+// Строка окна «О треке»: роль и имя или описание; `link` — ведёт на альбом, `shimmer` —
+// заглушка на месте того, что грузится.
+export struct InfoLine {
+    title: string,
+    value: string,
+    link: bool,
+    shimmer: bool,
+}
+
 // Перевод: русская строка → строка выбранного языка (словари оригинала, см. src/i18n.rs).
 // Чтение `lang` внутри t() привязывает текст к языку: при смене он пересчитывается.
 export global T {
@@ -242,6 +252,7 @@ export global App {
     in property <float> position;
     in property <float> duration;
     in property <bool> liked;
+    in property <bool> disliked;
     in property <int> likes-revision;
     pure callback track-liked(string, int) -> bool;
     in property <int> repeat;
@@ -466,6 +477,30 @@ export global App {
     in-out property <bool> cover-open;
     in property <image> cover-view;
     callback open-cover(string);
+
+    // Окно «О треке».
+    in-out property <bool> track-about-open;
+    in property <string> track-about-title;
+    in property <string> track-about-version;
+    in property <bool> track-about-explicit;
+    in property <[InfoLine]> track-about-lines;
+    callback track-about-link(int);
+
+    // Карточка трека справа: клик по названию трека в альбоме (#189).
+    in-out property <bool> track-card-open;
+    in property <string> track-card-title;
+    in property <string> track-card-artists;
+    in property <bool> track-card-liked;
+    in property <string> track-card-album;
+    in property <string> track-card-album-sub;
+    in property <image> track-card-album-cover;
+    in property <[string]> track-card-lyrics;
+    in property <[string]> track-card-lyrics-preview;
+    in property <[TrackItem]> track-card-similar;
+    callback track-card-action(string);
+    callback track-card-menu(length, length);
+    callback track-card-row(int, bool);
+    callback row-open-track(string, int);
 
     in property <bool> nav-collapsed;
     callback toggle-navbar();

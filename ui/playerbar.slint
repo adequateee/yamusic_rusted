@@ -171,7 +171,7 @@ export component PlayerBar inherits Rectangle {
                 clicked(i) => { App.open-current-artist(i); }
             }
 
-            BarButton { x: c - 188px; y: 18px; width: 44px; height: 44px; icon: Icons.dislike; enabled: on && App.is-wave; clicked => { App.dislike(); } }
+            BarButton { x: c - 188px; y: 18px; width: 44px; height: 44px; icon: App.disliked ? Icons.disliked : Icons.dislike; enabled: on; clicked => { App.dislike(); } }
             TransportButton { x: c - 128px; y: 24px; icon: Icons.shuffle; enabled: on && !App.is-wave; active: App.shuffle; ink-hover: self.ink; clicked => { App.toggle-shuffle(); } }
             TransportButton { x: c - 80px; y: 18px; width: 44px; height: 44px; icon: Icons.prev-small; icon-size: 20px; enabled: on && App.can-prev; clicked => { App.prev(); } }
             BarPlayButton { x: c - 32px; y: 20px; }

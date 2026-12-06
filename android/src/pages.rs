@@ -106,6 +106,7 @@ struct Block {
     text: String,
     bg: Option<[u8; 3]>,
     liked: bool,
+    disliked: bool,
 }
 
 impl Block {
@@ -532,6 +533,7 @@ impl St {
             if let (Entity::Artist(id), Some(h)) = (&d.entity, d.head.first_mut()) {
                 if h.kind == ARTIST_HEAD {
                     h.liked = now::artist_liked(id);
+                    h.disliked = now::artist_disliked(id);
                 }
             }
         }
@@ -783,16 +785,7 @@ fn menu_action(n: i32) {
             }
         }
         7 => open_artists(&t.artist_list),
-        8 => {
-            if !is_vk {
-                let uid = now::uid();
-                std::thread::spawn(move || {
-                    if let Err(e) = api.dislike(&uid, &t.full_id()) {
-                        log(format!("дизлайк: {e}"));
-                    }
-                });
-            }
-        }
+        8 => player.send(Cmd::DislikeTrack(t)),
         _ => {}
     }
 }
@@ -874,11 +867,17 @@ fn action(b: usize, n: i32) {
                 s.player.send(Cmd::Wave(Source::Seed { station: format!("artist:{id}"), header: "Моя волна по исполнителю".into(), title: name }));
                 s.player.send(Cmd::Resume);
             }
-            (0, Entity::Artist(id)) => {
-                let liked = now::toggle_artist(id);
+            (0 | 3, Entity::Artist(id)) => {
+                if n == 0 {
+                    now::toggle_artist(id);
+                } else {
+                    now::toggle_artist_dislike(id);
+                }
+                let (liked, disliked) = (now::artist_liked(id), now::artist_disliked(id));
                 if let Some(e) = s.stack.last_mut() {
                     if let Some(bl) = e.data.as_mut().and_then(|d| d.visible_mut(b)) {
                         bl.liked = liked;
+                        bl.disliked = disliked;
                     }
                 }
                 s.rebuild_block(b);
@@ -1068,6 +1067,7 @@ fn pblock(b: &Block, rows: Range<usize>, icons: &Icons) -> PBlock {
         text: b.text.clone().into(),
         bg: color(b.bg, Color::from_rgb_u8(0x55, 0x55, 0x55)),
         liked: b.liked,
+        disliked: b.disliked,
     }
 }
 
@@ -1380,7 +1380,20 @@ fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &Key) -> Result<PageData
                 .take(300)
                 .collect();
             let tracks = if ids.is_empty() { Vec::new() } else { api.tracks(&ids)? };
-            PageData::new("Ваши дизлайки", vec![Block::tracks("", tracks)])
+            let artists = api
+                .disliked_artists(uid)?
+                .into_iter()
+                .map(|a| LCard { title: a.name, covers: a.cover.into_iter().collect(), round: true, target: format!("artist:{}", a.id), ..Default::default() })
+                .collect();
+            let or_empty = |b: Block| if b.is_empty() { Block { text: "Здесь пока пусто".into(), ..Block::new(EMPTY, "") } } else { b };
+            let tabs = vec![
+                ("Треки".to_string(), vec![or_empty(Block::tracks("", tracks))]),
+                ("Исполнители".to_string(), vec![or_empty(Block::cards(GRID, "", artists))]),
+            ];
+            let mut d = PageData::new("Ваши дизлайки", vec![]);
+            d.head.push(Block { tabs: tabs.iter().map(|t| (t.0.clone(), Vec::new())).collect(), ..Block::new(CHIPS, "") });
+            d.tabs = tabs;
+            d
         }
         Key::Playlists | Key::Albums => {
             let (block, title, kind) = if *key == Key::Playlists {
