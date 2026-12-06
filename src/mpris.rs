@@ -4,10 +4,14 @@
 
 use crate::api::Track;
 use crate::config::log;
-use crate::player::{Player, Shared};
+use crate::player::{Player, Repeat, Shared};
 use async_io::Timer;
-use mpris_server::{Metadata, PlaybackStatus, Player as Server, Time, TrackId};
+use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player as Server, Time, TrackId};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Команда от системы. Время — в секундах.
@@ -20,6 +24,10 @@ pub enum Event {
     Seek(f32),
     SeekBy(f32),
     Volume(f32),
+    /// Повтор: выключен, весь список, один трек.
+    Repeat(Repeat),
+    /// Перемешивание очереди.
+    Shuffle(bool),
     Raise,
     Quit,
 }
@@ -68,6 +76,10 @@ async fn run(player: Player, on_event: impl Fn(Event) + 'static) -> mpris_server
     server.connect_set_position(move |_, _, pos| f(Event::Seek(secs(pos))));
     let f = on_event.clone();
     server.connect_set_volume(move |_, v| f(Event::Volume(v.clamp(0.0, 1.0) as f32)));
+    let f = on_event.clone();
+    server.connect_set_loop_status(move |_, status| f(Event::Repeat(repeat_of(status))));
+    let f = on_event.clone();
+    server.connect_set_shuffle(move |_, on| f(Event::Shuffle(on)));
 
     futures_lite::future::or(server.run(), follow(&server, &player)).await;
     Ok(())
@@ -77,6 +89,10 @@ async fn run(player: Player, on_event: impl Fn(Event) + 'static) -> mpris_server
 /// сервер шлёт сам, но только когда значение действительно поменялось.
 async fn follow(server: &Server, player: &Player) {
     let mut track: Option<String> = None;
+    // Обложка текущего трека: (id трека, канал из потока загрузки). Качаем в фоне,
+    // чтобы сеть не задерживала метаданные и обработку D-Bus.
+    let mut art: Option<(String, mpsc::Receiver<Option<PathBuf>>)> = None;
+    let art_seq = Arc::new(AtomicU64::new(0));
     // Где была позиция при прошлой проверке: скачок больше пары секунд — это перемотка,
     // о ней клиентам нужно сообщить сигналом Seeked.
     let mut last: Option<(Instant, f32)> = None;
@@ -85,16 +101,48 @@ async fn follow(server: &Server, player: &Player) {
         let s = player.state();
         let id = s.track.as_ref().map(|t| t.id.clone());
         if id != track {
-            let metadata = s.track.as_ref().map_or_else(Metadata::new, |t| metadata(t, s.duration));
+            // Сначала метаданные без обложки: контроллер не ждёт сеть.
+            let metadata = s.track.as_ref().map_or_else(Metadata::new, |t| metadata(t, s.duration, None));
             let has = s.track.is_some();
             let _ = server.set_metadata(metadata).await;
             let _ = server.set_can_go_next(has).await;
             let _ = server.set_can_go_previous(has).await;
+            let seq = art_seq.fetch_add(1, Ordering::AcqRel) + 1;
+            art = match s.track.as_ref() {
+                Some(t) if crate::covers::track_url(t, 400).is_some() => {
+                    let art_id = t.id.clone();
+                    let t = t.clone();
+                    let latest = Arc::clone(&art_seq);
+                    let (tx, rx) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(cover_file(&t, seq, &latest));
+                    });
+                    Some((art_id, rx))
+                }
+                _ => None,
+            };
             track = id;
             last = None;
         }
+        // Обложка скачалась — публикуем метаданные ещё раз, если трек не сменился.
+        if let Some((id, rx)) = art.take() {
+            match rx.try_recv() {
+                Ok(found) => {
+                    if s.track.as_ref().is_some_and(|t| t.id == id) {
+                        if let Some(t) = s.track.as_ref() {
+                            let _ = server.set_metadata(metadata(t, s.duration, found.as_deref())).await;
+                        }
+                    }
+                }
+                Err(TryRecvError::Empty) => art = Some((id, rx)),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
         let _ = server.set_playback_status(status(&s)).await;
         let _ = server.set_volume(f64::from(s.volume)).await;
+        // Свойства меняются только когда поменялось значение — сервер сам сравнивает.
+        let _ = server.set_loop_status(loop_status(s.repeat)).await;
+        let _ = server.set_shuffle(s.shuffle).await;
         server.set_position(time(s.position));
         let expected = last.map(|(at, pos)| if s.playing { pos + at.elapsed().as_secs_f32() } else { pos });
         if expected.is_some_and(|e| (e - s.position).abs() > 2.0) {
@@ -112,7 +160,7 @@ fn status(s: &Shared) -> PlaybackStatus {
     }
 }
 
-fn metadata(t: &Track, duration: f32) -> Metadata {
+fn metadata(t: &Track, duration: f32, art: Option<&Path>) -> Metadata {
     let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
     let mut b = Metadata::builder().trackid(track_id(&t.id)).title(title).artist([t.artists.clone()]);
     if !t.album_title.is_empty() {
@@ -123,8 +171,8 @@ fn metadata(t: &Track, duration: f32) -> Metadata {
     } else if t.duration_ms > 0 {
         b = b.length(Time::from_millis(t.duration_ms as i64));
     }
-    if let Some(url) = t.cover_url(400) {
-        b = b.art_url(url);
+    if let Some(uri) = art.and_then(art_uri) {
+        b = b.art_url(uri);
     }
     b.build()
 }
@@ -133,6 +181,71 @@ fn metadata(t: &Track, duration: f32) -> Metadata {
 fn track_id(id: &str) -> TrackId {
     let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     TrackId::try_from(format!("/io/github/spolzermod/yamusic_rs/track/t{safe}")).unwrap_or(TrackId::NO_TRACK)
+}
+
+/// Повтор плеера → свойство MPRIS.
+fn loop_status(repeat: Repeat) -> LoopStatus {
+    match repeat {
+        Repeat::Off => LoopStatus::None,
+        Repeat::All => LoopStatus::Playlist,
+        Repeat::One => LoopStatus::Track,
+    }
+}
+
+/// Свойство MPRIS → повтор плеера.
+fn repeat_of(status: LoopStatus) -> Repeat {
+    match status {
+        LoopStatus::None => Repeat::Off,
+        LoopStatus::Playlist => Repeat::All,
+        LoopStatus::Track => Repeat::One,
+    }
+}
+
+/// Обложка для контроллеров: GNOME показывает `mpris:artUrl` только из `file://`,
+/// https-ссылку он не скачивает. Кладём картинку в кэш приложения, перезаписывая файл.
+fn cover_file(t: &Track, seq: u64, latest: &AtomicU64) -> Option<PathBuf> {
+    static HTTP: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    static CACHE_LOCK: Mutex<()> = Mutex::new(());
+
+    let url = crate::covers::track_url(t, 400)?;
+    let http = HTTP.get_or_init(reqwest::blocking::Client::new);
+    let bytes = if url.starts_with(crate::covers::LOOKUP_PREFIX) {
+        crate::covers::fetch_bytes(http, &url, 400)?
+    } else {
+        http.get(url)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .bytes()
+            .ok()?
+            .to_vec()
+    };
+    let _guard = CACHE_LOCK.lock().ok()?;
+    if latest.load(Ordering::Acquire) != seq {
+        return None;
+    }
+    let dir = crate::config::cache_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    // Имя с id трека: контроллеры кэшируют картинку по адресу, и при том же имени
+    // новая обложка могла не обновиться. Старые файлы убираем, чтобы кэш не рос.
+    let safe: String = t.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with("mpris-cover") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let path = dir.join(format!("mpris-cover-{safe}"));
+    std::fs::write(&path, &bytes).ok()?;
+    Some(path)
+}
+
+/// `file://`-адрес для MPRIS: контроллеры ждут корректный URI (с экранированием), а не путь.
+fn art_uri(path: &Path) -> Option<String> {
+    reqwest::Url::from_file_path(path).ok().map(|u| u.to_string())
 }
 
 fn time(secs: f32) -> Time {
@@ -145,6 +258,25 @@ fn secs(t: Time) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loop_status_round_trip() {
+        use crate::player::Repeat;
+        use mpris_server::LoopStatus;
+        for r in [Repeat::Off, Repeat::All, Repeat::One] {
+            assert_eq!(super::repeat_of(super::loop_status(r)), r);
+        }
+        for st in [LoopStatus::None, LoopStatus::Playlist, LoopStatus::Track] {
+            assert_eq!(super::loop_status(super::repeat_of(st)), st);
+        }
+    }
+
+    #[test]
+    fn art_uri_is_file_scheme() {
+        let uri = super::art_uri(std::path::Path::new("/tmp/cover art.png")).expect("uri");
+        assert!(uri.starts_with("file:///"), "{uri}");
+        assert!(!uri.contains(' '), "{uri}");
+    }
+
     #[test]
     fn track_id() {
         let ok = |id: &str| super::track_id(id) != mpris_server::TrackId::NO_TRACK;

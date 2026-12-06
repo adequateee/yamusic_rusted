@@ -15,6 +15,38 @@ const STALL: Duration = Duration::from_secs(90);
 /// Сколько раз подряд переподключаться, если байты после этого так и не пошли.
 const RETRIES: u32 = 4;
 
+struct Segment {
+    total: Option<u64>,
+    end: Option<u64>,
+}
+
+impl Segment {
+    fn from_response(resp: &Response, from: u64, known_total: Option<u64>) -> Result<Self, String> {
+        let length = resp.content_length();
+        if from == 0 && resp.status() == reqwest::StatusCode::OK {
+            return Ok(Self { total: length, end: length });
+        }
+        let invalid = "сервер вернул неверный диапазон байтов";
+        if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            return Err(invalid.into());
+        }
+        let raw = resp.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok()).ok_or(invalid)?;
+        let (unit, raw) = raw.split_once(' ').ok_or(invalid)?;
+        if !unit.eq_ignore_ascii_case("bytes") {
+            return Err(invalid.into());
+        }
+        let (range, total) = raw.split_once('/').ok_or(invalid)?;
+        let (start, last) = range.split_once('-').ok_or(invalid)?;
+        let number = |s: &str| s.parse::<u64>().map_err(|_| invalid);
+        let end = number(last)?.checked_add(1).ok_or(invalid)?;
+        let total = if total == "*" { known_total.ok_or(invalid)? } else { number(total)? };
+        if number(start)? != from || end <= from || end > total || length.is_some_and(|n| n != end - from) {
+            return Err(invalid.into());
+        }
+        Ok(Self { total: Some(total), end: Some(end) })
+    }
+}
+
 #[derive(Default)]
 struct State {
     /// Сколько байтов уже в файле.
@@ -42,7 +74,9 @@ impl Buf {
         F: FnMut(u64) -> Result<Response, String> + Send + 'static,
     {
         let buf = Arc::new(Buf::new().map_err(|e| format!("временный файл: {e}"))?);
-        buf.state.lock().unwrap().len = resp.content_length();
+        let mut segment = Segment::from_response(&resp, 0, None)?;
+        let mut etag = resp.headers().get(reqwest::header::ETAG).filter(|v| v.as_bytes().starts_with(b"\"")).cloned();
+        buf.state.lock().unwrap().len = segment.total;
         let b = buf.clone();
         std::thread::spawn(move || {
             let mut chunk = vec![0u8; 64 * 1024];
@@ -52,13 +86,40 @@ impl Buf {
                     return;
                 }
                 let have = b.state.lock().unwrap().have;
-                let res = match resp.read(&mut chunk) {
+                let mut next_segment = false;
+                let read = resp.read(&mut chunk).and_then(|n| {
+                    if n == 0 && segment.total.is_some_and(|len| have < len) {
+                        next_segment = segment.end == Some(have);
+                        Err(io::Error::new(io::ErrorKind::UnexpectedEof, "трек получен не полностью"))
+                    } else if segment.end.is_some_and(|end| n as u64 > end.saturating_sub(have)) {
+                        Err(io::Error::new(io::ErrorKind::InvalidData, "ответ выходит за пределы диапазона"))
+                    } else {
+                        Ok(n)
+                    }
+                });
+                let res = match read {
                     Ok(n) => write_at(&b.file, &chunk[..n], have).map(|()| n).map_err(|e| format!("временный файл: {e}")),
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => {
                         crate::config::log(format!("загрузка оборвалась на {have} байте: {e}"));
-                        match reconnect(&b, &mut reopen, have, &mut failures) {
-                            Ok(next) => {
+                        let mut resume = |from| {
+                            let next = reopen(from)?;
+                            let mut part = Segment::from_response(&next, from, segment.total)?;
+                            if segment.total.zip(part.total).is_some_and(|(a, b)| a != b)
+                                || etag.as_ref().is_some_and(|tag| next.headers().get(reqwest::header::ETAG) != Some(tag))
+                            {
+                                return Err("версия файла изменилась".into());
+                            }
+                            if etag.is_none() {
+                                etag = next.headers().get(reqwest::header::ETAG).filter(|v| v.as_bytes().starts_with(b"\"")).cloned();
+                            }
+                            part.total = part.total.or(segment.total);
+                            Ok((next, part))
+                        };
+                        match reconnect(&b, &mut resume, have, &mut failures, next_segment) {
+                            Ok((next, part)) => {
+                                b.state.lock().unwrap().len = part.total;
+                                segment = part;
                                 resp = next;
                                 continue;
                             }
@@ -111,8 +172,35 @@ impl Buf {
         Ok(buf)
     }
 
+    #[cfg(test)]
+    pub(crate) fn failed_for_test() -> Arc<Self> {
+        let buf = Arc::new(Self::new().unwrap());
+        {
+            let mut state = buf.state.lock().unwrap();
+            state.done = true;
+            state.err = Some("загрузка прервалась".into());
+        }
+        buf
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Arc<Self> {
+        let buf = Arc::new(Self::new().unwrap());
+        write_at(&buf.file, bytes, 0).unwrap();
+        let mut state = buf.state.lock().unwrap();
+        state.have = bytes.len() as u64;
+        state.len = Some(bytes.len() as u64);
+        state.done = true;
+        drop(state);
+        buf
+    }
+
     pub fn reader(self: &Arc<Self>) -> Reader {
         Reader { buf: self.clone(), pos: 0 }
+    }
+
+    pub(crate) fn error(&self) -> Option<String> {
+        self.state.lock().unwrap().err.clone()
     }
 
     /// Загрузка закончилась, успешно или нет.
@@ -135,13 +223,15 @@ impl Buf {
 }
 
 /// Ждёт и переоткрывает загрузку с байта `from`. `Err`, если попытки кончились или трек уже не нужен.
-fn reconnect<F>(buf: &Arc<Buf>, reopen: &mut F, from: u64, failures: &mut u32) -> Result<Response, ()>
+fn reconnect<F>(buf: &Arc<Buf>, reopen: &mut F, from: u64, failures: &mut u32, next_segment: bool) -> Result<(Response, Segment), ()>
 where
-    F: FnMut(u64) -> Result<Response, String>,
+    F: FnMut(u64) -> Result<(Response, Segment), String>,
 {
     while *failures < RETRIES {
         *failures += 1;
-        std::thread::sleep(Duration::from_secs(1 << (*failures - 1)));
+        if !next_segment || *failures > 1 {
+            std::thread::sleep(Duration::from_secs(1 << (*failures - 1)));
+        }
         if Arc::strong_count(buf) == 1 {
             return Err(());
         }
@@ -235,7 +325,9 @@ pub struct Reader {
 
 impl Read for Reader {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let st = self.buf.wait_past(self.pos)?;
+        let st = self.buf.wait_past(self.pos).inspect_err(|e| {
+            self.buf.state.lock().unwrap().err.get_or_insert_with(|| e.to_string());
+        })?;
         let have = st.have;
         if self.pos >= have {
             return match &st.err {
@@ -284,6 +376,54 @@ mod tests {
         st.done = done;
         drop(st);
         b.cv.notify_all();
+    }
+
+    #[test]
+    fn resume_appends_only_the_matching_range_and_representation() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        fn segment(range: &str, etag: &str, bytes: &'static str) -> Response {
+            let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let addr = server.local_addr().unwrap();
+            let tag_header = if etag.is_empty() { String::new() } else { format!("ETag: \"{etag}\"\r\n") };
+            let reply = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: Bytes {range}\r\n{tag_header}Content-Length: {}\r\nConnection: close\r\n\r\n{bytes}",
+                bytes.len()
+            );
+            std::thread::spawn(move || {
+                let (mut client, _) = server.accept().unwrap();
+                let mut headers = std::io::BufReader::new(&client);
+                let mut line = String::new();
+                while std::io::BufRead::read_line(&mut headers, &mut line).unwrap() > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                client.write_all(reply.as_bytes()).unwrap();
+            });
+            reqwest::blocking::Client::builder().no_proxy().build().unwrap().get(format!("http://{addr}")).send().unwrap()
+        }
+        let mut late_tag = [("2-3/6", "v1", "cd"), ("4-5/6", "v2", "NO"), ("4-5/*", "v1", "ef")].into_iter();
+        let buf = Buf::download(segment("0-1/6", "", "ab"), move |_| {
+            let (range, etag, bytes) = late_tag.next().unwrap();
+            Ok(segment(range, etag, bytes))
+        })
+        .unwrap();
+        let mut all = Vec::new();
+        buf.reader().read_to_end(&mut all).unwrap();
+        assert_eq!(all, b"abcdef");
+
+        let mut replies = [("2-4/6", "v1", "BAD"), ("3-5/7", "v1", "BAD"), ("3-5/6", "v2", "BAD"), ("3-5/6", "v1", "def")].into_iter();
+        let buf = Buf::download(segment("0-2/6", "v1", "abc"), move |from| {
+            assert_eq!(from, 3);
+            let (range, etag, bytes) = replies.next().unwrap();
+            Ok(segment(range, etag, bytes))
+        })
+        .unwrap();
+        let mut all = Vec::new();
+        buf.reader().read_to_end(&mut all).unwrap();
+        assert_eq!(all, b"abcdef");
     }
 
     #[test]

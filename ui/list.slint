@@ -139,18 +139,22 @@ component ListContent inherits TouchArea {
             width: title.width + 56px;
             height: 57px;
             enabled: own && App.list-edit == 0;
-        }
-        if own && App.list-edit == 0 && title-ta.has-hover: Rectangle {
-            x: text-x + title.width + 16px;
-            y: 109px;
-            width: 40px;
-            height: 40px;
-            border-radius: 20px;
-            background: pencil-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
-            Icon { source: Icons.pencil; size: 20px; colorize: Theme.controls-color-secondary-on-default-enabled; }
-            pencil-ta := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { root.edit-title(); }
+            if own && App.list-edit == 0: Rectangle {
+                x: title.width + 16px;
+                y: 9px;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                opacity: title-ta.has-hover ? 1 : 0;
+                animate opacity { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+                background: pencil-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+                animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
+                Icon { source: Icons.pencil; size: 20px; colorize: Theme.controls-color-secondary-on-default-enabled; }
+                pencil-ta := TouchArea {
+                    enabled: title-ta.has-hover;
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.edit-title(); }
+                }
             }
         }
         if App.list-edit > 0: Rectangle {
@@ -315,36 +319,59 @@ component ListContent inherits TouchArea {
             color: Theme.controls-color-primary-text-enabled;
         }
 
-        HorizontalLayout {
+        Rectangle {
             x: text-x;
             y: buttons-y;
+            width: parent.width - self.x - 45px;
             height: 40px;
-            spacing: 12px;
-            HeaderButton { primary: true; icon: Icons.play-small; text: T.t("Слушать"); clicked => { App.play-list(0); } }
-            if playlist && !App.list-vk: HeaderButton { icon: Icons.trailer-small; text: T.t("Трейлер"); clicked => { App.list-trailer(); } }
-            if album || (playlist && !App.list-vk): HeaderButton { icon: App.list-liked ? Icons.liked-small : Icons.like-small; text: App.list-likes; clicked => { App.list-like(); } }
-            HeaderButton { icon: App.pinned ? Icons.pin-filled-small : Icons.pin-small; clicked => { App.list-pin(); } }
-            if !artist: HeaderButton {
-                icon: Icons.more-small;
-                clicked => { App.open-list-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
+            actions := Rectangle {
+                property <length> gap: 12px;
+                property <length> likes-extra: App.list-likes == "" ? 0px : like-label.preferred-width + 24px;
+                property <length> compact-width: play-btn.width + 5 * 40px + 5 * gap;
+                property <bool> compact: own && self.width < compact-width + likes-extra
+                    + trailer-label.preferred-width + 24px + upload-label.preferred-width + 8px;
+                property <bool> compact-like: compact && self.width < compact-width + likes-extra;
+
+                // Подписи меряются отдельно: видимость кнопок зависит от compact.
+                trailer-label := Text { visible: false; text: T.t("Трейлер"); font-size: Theme.font-size-label-s; font-weight: 500; }
+                like-label := Text { visible: false; text: App.list-likes; font-size: Theme.font-size-label-s; font-weight: 500; }
+                upload-label := Text { visible: false; text: T.t("Загрузить трек"); font-size: Theme.font-size-label-s; font-weight: 500; }
+                buttons := HorizontalLayout {
+                    x: 0;
+                    height: 40px;
+                    spacing: actions.gap;
+                    width: self.preferred-width;
+                    play-btn := HeaderButton { primary: true; icon: Icons.play-small; text: T.t("Слушать"); clicked => { App.play-list(0); } }
+                    if playlist && !App.list-vk: HeaderButton { icon: Icons.trailer-small; text: actions.compact ? "" : trailer-label.text; clicked => { App.list-trailer(); } }
+                    if album || (playlist && !App.list-vk): HeaderButton { icon: App.list-liked ? Icons.liked-small : Icons.like-small; text: actions.compact-like ? "" : App.list-likes; clicked => { App.list-like(); } }
+                    HeaderButton { icon: App.pinned ? Icons.pin-filled-small : Icons.pin-small; clicked => { App.list-pin(); } }
+                    if !artist: HeaderButton {
+                        icon: Icons.more-small;
+                        clicked => { App.open-list-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
+                    }
+                    if likes && !App.list-vk: HeaderButton { icon: Icons.download-small; clicked => { App.list-download(); } }
+                }
+                // Не левее ряда кнопок, даже если замер подписей ошибся (#233).
+                Rectangle {
+                    visible: own;
+                    x: max(parent.width - self.width, buttons.width + actions.gap);
+                    y: 0;
+                    width: actions.compact ? 40px : upload-label.preferred-width + 48px;
+                    height: actions.compact ? 40px : 38px;
+                    border-radius: self.height / 2;
+                    background: up-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+                    animate background { duration: App.motion ? 150ms : 0ms; }
+                    Text {
+                        visible: !actions.compact;
+                        text: upload-label.text;
+                        font-size: Theme.font-size-label-s;
+                        font-weight: 500;
+                        color: Theme.controls-color-secondary-on-default-enabled;
+                    }
+                    if actions.compact: Icon { source: Icons.upload; size: 20px; colorize: Theme.controls-color-secondary-on-default-enabled; }
+                    up-ta := TouchArea { mouse-cursor: MouseCursor.pointer; }
+                }
             }
-            if likes && !App.list-vk: HeaderButton { icon: Icons.download-small; clicked => { App.list-download(); } }
-        }
-        if playlist && App.list-own: Rectangle {
-            x: parent.width - 45px - self.width;
-            y: buttons-y;
-            width: upload.preferred-width + 48px;
-            height: 38px;
-            border-radius: self.height / 2;
-            background: up-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
-            animate background { duration: App.motion ? 150ms : 0ms; }
-            upload := Text {
-                text: T.t("Загрузить трек");
-                font-size: Theme.font-size-label-s;
-                font-weight: 500;
-                color: Theme.controls-color-secondary-on-default-enabled;
-            }
-            up-ta := TouchArea { mouse-cursor: MouseCursor.pointer; }
         }
 
         if !album: Rectangle {

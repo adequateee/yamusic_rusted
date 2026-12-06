@@ -33,7 +33,7 @@ export component VolumePopup inherits Rectangle {
         width: rail-w;
         height: rail-h;
         border-radius: rail-w / 2;
-        background: glass ? #ffffff14 : Theme.slider-color-primary-disabled;
+        background: #ffffff14;
     }
     Rectangle {
         x: (parent.width - rail-w) / 2;
@@ -41,7 +41,8 @@ export component VolumePopup inherits Rectangle {
         width: rail-w;
         height: rail-h * v;
         border-radius: rail-w / 2;
-        background: root.hovered ? root.thumb-color : glass ? #e6e6e6 : Theme.controls-color-secondary-on-outline-enabled;
+        // Плашка тёмная в обеих темах.
+        background: root.hovered ? root.thumb-color : #e6e6e6;
     }
     if root.hovered: Rectangle {
         x: (parent.width - self.width) / 2;

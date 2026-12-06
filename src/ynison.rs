@@ -144,9 +144,12 @@ pub fn publish(token: &str, device_id: &str, now: &Now) -> Res<()> {
     });
     ws.send(Message::text(update.to_string())).map_err(|e| format!("ynison: {e}"))?;
     // Сервер отвечает новым общим состоянием; без ответа обновление могло не дойти.
-    read_json(&mut ws)?;
+    let reply = read_json(&mut ws)?;
     let _ = ws.close(None);
-    Ok(())
+    match reply.get("error") {
+        Some(e) => Err(format!("ynison отклонил состояние: {e}")),
+        None => Ok(()),
+    }
 }
 
 /// Соединение с Ynison и текущее состояние, которое сервер присылает первым.

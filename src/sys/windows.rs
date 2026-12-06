@@ -372,38 +372,37 @@ pub fn pick_image(owner: &slint::Window, title: &str) -> Option<String> {
 
 /// Системный диалог выбора папки, открывается на `start`. `None` — пользователь отказался.
 pub fn pick_folder(owner: &slint::Window, title: &str, start: &str) -> Option<String> {
-    use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{
-        SHBrowseForFolderW, SHGetPathFromIDListW, BFFM_INITIALIZED, BFFM_SETSELECTIONW, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW,
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     };
-    unsafe extern "system" fn on_init(hwnd: HWND, msg: u32, _: isize, data: isize) -> i32 {
-        if msg == BFFM_INITIALIZED {
-            SendMessageW(hwnd, BFFM_SETSELECTIONW, 1, data);
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    };
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
         }
-        0
     }
-    let title = wide(title);
-    let start = wide(start);
-    let mut buf = vec![0u16; 1024];
     unsafe {
-        let mut bi: BROWSEINFOW = std::mem::zeroed();
-        bi.hwndOwner = h(handle(owner));
-        bi.lpszTitle = title.as_ptr();
-        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-        bi.lpfn = Some(on_init);
-        bi.lParam = start.as_ptr() as isize;
-        let pidl = SHBrowseForFolderW(&bi);
-        if pidl.is_null() {
-            return None;
+        // Объявляем _com до COM-объектов, чтобы они освободились раньше CoUninitialize.
+        let _com = ComGuard(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        dialog.SetTitle(&HSTRING::from(title)).ok()?;
+        if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start), None) {
+            let _ = dialog.SetFolder(&folder);
         }
-        let ok = SHGetPathFromIDListW(pidl, buf.as_mut_ptr());
-        CoTaskMemFree(pidl as *const c_void);
-        if ok == 0 {
-            return None;
-        }
+        dialog.Show(Some(HWND(handle(owner) as *mut c_void))).ok()?;
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const c_void));
+        path
     }
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    Some(String::from_utf16_lossy(&buf[..n]))
 }
 
 /// Рабочая область монитора с окном (без панели задач), в физических пикселях: лево, верх, право, низ.

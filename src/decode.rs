@@ -67,6 +67,10 @@ pub struct Decoded {
 impl Decoded {
     /// Формат определяется по первым байтам, как у rodio.
     pub fn open<R: Read + Seek + Send + Sync + 'static>(inner: R) -> Result<Decoded, String> {
+        Self::open_stream(inner, false)
+    }
+
+    pub(crate) fn open_stream<R: Read + Seek + Send + Sync + 'static>(inner: R, expect_flac: bool) -> Result<Decoded, String> {
         let seekable = Arc::new(AtomicBool::new(false));
         let input = Input { inner, seekable: seekable.clone() };
         let mss = MediaSourceStream::new(Box::new(input), Default::default());
@@ -77,6 +81,9 @@ impl Decoded {
         seekable.store(true, Ordering::Relaxed);
         let format = probed.format;
         let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or("нет звуковой дорожки")?;
+        if expect_flac && track.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_FLAC {
+            return Err("вместо FLAC получен другой кодек".into());
+        }
         let total = track.codec_params.time_base.zip(track.codec_params.n_frames).map(|(base, n)| {
             let t = base.calc_time(n);
             Duration::from_secs(t.seconds) + Duration::from_secs_f64(t.frac)
@@ -173,4 +180,17 @@ impl Source for Decoded {
             skip -= frames;
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn declared_flac_requires_a_flac_audio_track() {
+    use std::io::Cursor;
+    let mp3 = include_bytes!("../tests/fixtures/silence.mp3");
+    let flac = include_bytes!("../tests/fixtures/native.flac");
+    let mp4 = include_bytes!("../tests/fixtures/flac24.m4a");
+    assert!(Decoded::open_stream(Cursor::new(&mp4[..]), true).is_ok());
+    assert!(Decoded::open_stream(Cursor::new(&mp3[..]), false).is_ok());
+    assert!(Decoded::open_stream(Cursor::new(&flac[..]), true).is_ok());
+    assert!(Decoded::open_stream(Cursor::new(&mp3[..]), true).is_err());
 }

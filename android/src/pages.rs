@@ -3,7 +3,8 @@
 use crate::api::{self, Api, Track};
 use crate::config::log;
 use crate::landing::{self, LBlock, LCard};
-use crate::player::{After, Cmd, ListKind, Player, Source};
+use crate::player::{After, Cmd, ListKind, Player, Shared, Source};
+use crate::save::{list_dir, Naming};
 use crate::vk_api::VkApi;
 use crate::{now, sys, toast, App, Icons, PBlock, PCard, PPage, PRow, Pages, IMAGES};
 use serde_json::Value;
@@ -173,6 +174,27 @@ impl PageData {
         }
         let tab = self.tab;
         self.tabs.get_mut(tab).and_then(|(_, b)| b.get_mut(i - n))
+    }
+
+    fn tracks(&self) -> &[Track] {
+        self.visible().into_iter().find(|b| matches!(b.kind, TRACKS | NUMBERED)).map_or(&[], |b| &b.tracks)
+    }
+
+    /// Играет трек с этой страницы, у исполнителя — его волна, у плейлиста/альбома — его очередь (#267).
+    fn is_playing(&self, now: &Shared) -> bool {
+        if now.track.is_none() {
+            return false;
+        }
+        match &self.entity {
+            Entity::Artist(id) => matches!(&now.source, Source::Seed { station, .. } if station.strip_prefix("artist:") == Some(id)),
+            Entity::Playlist(owner, playlist) => matches!(
+                &now.source,
+                Source::List { kind: ListKind::Playlist, id, .. }
+                    if id.split_once(':') == Some((owner.as_str(), playlist.as_str()))
+            ),
+            Entity::Album(album) => matches!(&now.source, Source::List { kind: ListKind::Album, id, .. } if id == album),
+            Entity::None => now.track.as_ref().is_some_and(|now| self.tracks().iter().any(|t| t.id == now.id)),
+        }
     }
 }
 
@@ -872,13 +894,12 @@ fn action(b: usize, n: i32) {
                 });
             }
             (2, _) => {
-                let tracks: Vec<Track> = d.visible().iter().find(|b| matches!(b.kind, TRACKS | NUMBERED)).map(|b| b.tracks.clone()).unwrap_or_default();
-                // Уже играет трек с этой страницы: кнопка ставит на паузу и снимает с неё.
-                let current = s.player.state().track.map(|t| t.id);
-                if current.is_some_and(|id| tracks.iter().any(|t| t.id == id)) {
+                // Уже играет очередь с этой страницы: кнопка ставит на паузу и снимает с неё (#267).
+                if d.is_playing(&s.player.state()) {
                     s.player.send(Cmd::PlayPause);
                     return;
                 }
+                let tracks = d.tracks().to_vec();
                 let (kind, id, title) = s.list_source();
                 s.play(tracks, 0, kind, id, title);
             }
@@ -906,8 +927,15 @@ fn action(b: usize, n: i32) {
                 s.rebuild_block(b);
             }
             (6, _) => {
-                let tracks: Vec<Track> = d.visible().iter().find(|b| matches!(b.kind, TRACKS | NUMBERED)).map(|b| b.tracks.clone()).unwrap_or_default();
-                crate::download::start(s.api.clone(), &d.title, tracks);
+                let tracks = d.tracks().to_vec();
+                let artist = matches!(d.entity, Entity::Album(_)).then(|| {
+                    d.head
+                        .first()
+                        .map(|h| h.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))
+                        .unwrap_or_default()
+                });
+                let (folder, naming) = list_dir(artist.as_deref(), &d.title);
+                crate::download::start(s.api.clone(), &folder, naming, tracks);
             }
             (3, Entity::Album(id)) => sys::share(&format!("https://music.yandex.ru/album/{id}")),
             (3, Entity::Playlist(u, k)) if u.starts_with("vk_") => {
@@ -1051,7 +1079,7 @@ fn card_dp(kind: i32) -> f32 {
         WAVE => 56.0,
         CONCERTS | GRID => 200.0,
         PAIR | ROWS | TILES => 72.0,
-        VIBES => 180.0,
+        VIBES => 400.0,
         _ => 140.0,
     }
 }
@@ -1078,7 +1106,8 @@ fn load_block_images(blocks: &Rc<VecModel<PBlock>>, bi: usize, b: &Block, shown_
             }
             for (slot, uri) in c.covers.iter().filter(|u| !u.is_empty()).take(2).enumerate() {
                 let m = cards.clone();
-                images.get(&api::pic(uri, size), size, move |img| {
+                let url = if b.kind == BANNERS { api::pic_wide(uri) } else { api::pic(uri, size) };
+                images.get(&url, size, move |img| {
                     if let Some(mut row) = m.row_data(i) {
                         if slot == 0 {
                             row.cover = img.clone();
@@ -1129,7 +1158,15 @@ fn landing_block(kind: &str, title: &str, more: bool, uri: &str, b: LBlock) -> B
     let mut out = match kind {
         "LIKES_AND_HISTORY" => Block::cards(PAIR, "", b.cards),
         "ALBUM_PROMO" | "SIMPLE_ALBUM_PROMO" => Block::cards(PROMO, title, b.cards),
-        "SETS_BY_WAVES" | "WAVES" => Block { tabs: b.tabs.into_iter().map(|(t, _, c)| (t, c)).collect(), ..Block::new(VIBES, title) },
+        "SETS_BY_WAVES" | "WAVES" => {
+            // Над названием волны её подпись: «Сет Моей волны под занятие».
+            let header_on_top = |mut c: LCard| {
+                c.subtitle = std::mem::take(&mut c.extra);
+                c
+            };
+            let tabs = b.tabs.into_iter().map(|(t, _, c)| (t, c.into_iter().map(header_on_top).collect())).collect();
+            Block { tabs, ..Block::new(VIBES, title) }
+        }
         "IN_STYLE" => Block { tabs: b.tabs.into_iter().map(|(t, _, c)| (t, c)).collect(), ..Block::new(CARDS, title) },
         "NEW_RELEASES" | "EDITORIAL_NEW_RELEASES" => Block::cards(
             RELEASES,
@@ -1599,4 +1636,21 @@ fn artist(api: &Api, id: &str) -> Result<PageData, String> {
     }
     blocks.push(Block::cards(ARTISTS, "Похожие исполнители", a.similar.iter().map(lcard_from).collect()).more(Key::Similar(id.into())));
     Ok(PageData { overlay: true, has_search: true, entity: Entity::Artist(id.into()), ..PageData::new(&a.name, blocks) })
+}
+
+#[cfg(test)]
+#[test]
+fn playlist_header_toggles_only_its_own_queue() {
+    let track = api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
+    let mut page = PageData::new("Плейлист", vec![Block::tracks("", vec![track.clone()])]);
+    page.entity = Entity::Playlist("10".into(), "2".into());
+    let mut now = Shared { track: Some(track), ..Default::default() };
+    for (kind, id, expected) in [
+        (ListKind::Playlist, "10:2", true),
+        (ListKind::Playlist, "11:2", false),
+        (ListKind::Album, "10:2", false),
+    ] {
+        now.source = Source::List { kind, id: id.into(), title: page.title.clone() };
+        assert_eq!(page.is_playing(&now), expected);
+    }
 }
