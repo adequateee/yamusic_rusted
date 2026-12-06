@@ -480,7 +480,7 @@ impl Ctx {
                 None => crate::config::log(format!("ссылка не открыта: {arg}")),
             },
             "concert" => sys::open_url(&format!("https://music.yandex.ru/concert/{arg}")),
-            "album" | "playlist" if play => self.play_target(target, title),
+            "album" | "playlist" if play => self.play_target(target, title, None),
             "artist" if play => {
                 if let Some(net) = self.st.borrow().net.clone() {
                     net.play_artist(&self.player, arg, title, None);
@@ -491,8 +491,8 @@ impl Ctx {
         }
     }
 
-    /// «Слушать» на карточке: альбом или плейлист целиком с первого трека.
-    fn play_target(self: &Rc<Self>, target: &str, title: &str) {
+    /// Альбом или плейлист целиком с трека `from`, без него — с первого.
+    pub(super) fn play_target(self: &Rc<Self>, target: &str, title: &str, from: Option<Track>) {
         let Some(net) = self.st.borrow().net.clone() else { return };
         let (target, title) = (target.to_string(), title.to_string());
         std::thread::spawn(move || {
@@ -503,7 +503,14 @@ impl Ctx {
             };
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| match res {
-                    Ok((tracks, kind, id)) => c.play_tracks(tracks, 0, kind, &id, &title),
+                    Ok((tracks, kind, id)) => match from {
+                        // Трека в списке уже нет: включаем его одного.
+                        Some(t) => match tracks.iter().position(|x| x.id == t.id) {
+                            Some(i) => c.play_tracks(tracks, i, kind, &id, &title),
+                            None => c.play_tracks(vec![t], 0, kind, &id, &title),
+                        },
+                        None => c.play_tracks(tracks, 0, kind, &id, &title),
+                    },
                     Err(e) => c.toast(format!("Не удалось включить: {e}")),
                 })
             });

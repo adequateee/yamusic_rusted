@@ -182,6 +182,7 @@ export component PlayerBar inherits Rectangle {
             // По высоте кнопок справа (y 24, 32 px): клик открывает BPM, тональность и хромаграмму.
             if on && App.track-format != "": Rectangle {
                 x: parent.width - 199px - self.width;
+                visible: self.x >= c + 172px;
                 y: 26px;
                 width: fmt-text.preferred-width + 16px;
                 height: 28px;

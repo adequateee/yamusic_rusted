@@ -213,12 +213,12 @@ impl Ctx {
     fn hist_play(self: &Rc<Self>, i: usize) {
         let Some((data, Row::Track(d, g, t))) = self.hist_row(i) else { return };
         let g = &days(&data)[d].groups[g];
-        let (kind, id) = match g.kind {
-            Kind::Album => (ListKind::Album, g.target.trim_start_matches("album:").to_string()),
-            Kind::Playlist => (ListKind::Playlist, g.target.trim_start_matches("playlist:").to_string()),
-            _ => (ListKind::Tracks, String::from("history")),
-        };
-        self.play_tracks(g.tracks.clone(), t, kind, &id, &g.title);
+        let Some(track) = g.tracks.get(t).cloned() else { return };
+        // В группе только прослушанные треки, а играть, как в оригинале, весь альбом или плейлист.
+        match g.kind {
+            Kind::Album | Kind::Playlist => self.play_target(&g.target, &g.title, Some(track)),
+            _ => self.play_tracks(g.tracks.clone(), t, ListKind::Tracks, "history", &g.title),
+        }
     }
 
     fn hist_like(self: &Rc<Self>, i: usize) {

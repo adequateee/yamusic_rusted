@@ -6,7 +6,7 @@ mod history_ui;
 mod keys;
 mod landing_ui;
 
-use crate::save::{file_name_max, save_track, saved_already};
+use crate::save::{list_dir, save_track, saved_already, Naming};
 use crate::api::{album_kind_word, Album, Api, Card, Collection, Pin, Playlist, Track};
 use crate::assets::Sprite;
 use crate::config::{log, Config};
@@ -108,6 +108,7 @@ struct State {
     vk_qr_session: Option<crate::vk_auth::QrSession>,
     /// Кэш уже отправленного в UI анализа трека и формата, чтобы не обновлять модель каждые 200 мс.
     analysis_shown: Option<(Option<crate::analyze::TrackAnalysis>, String)>,
+    plays_sent: u64,
 }
 
 impl State {
@@ -301,6 +302,12 @@ impl Ctx {
 
         self.sync_trailer(&s);
         self.sync_queue(&s);
+        let plays_sent = std::mem::replace(&mut self.st.borrow_mut().plays_sent, s.plays_sent) != s.plays_sent;
+        if plays_sent && app.get_page() == Page::History {
+            if let Some(net) = self.st.borrow().net.clone() {
+                net.refresh("history");
+            }
+        }
         let tid = s.track.as_ref().map(|t| t.id.clone());
         if self.st.borrow().lyrics_track != tid {
             self.st.borrow_mut().lyrics_track = tid;
@@ -342,6 +349,7 @@ impl Ctx {
                 self.load_cover_big();
             }
             self.update_artist_current();
+            self.update_likes_current();
             app.set_cover(Image::default());
             if let Some(url) = crate::covers::track_url(&t, self.size_for(96.0)) {
                 let weak = self.ui.clone();
@@ -820,6 +828,18 @@ impl Ctx {
             let uri = crate::covers::track_uri(t);
             self.load_cover(&preview, i, uri.as_deref(), 40.0, |r, img| r.cover = img);
         }
+        self.update_likes_current();
+    }
+
+    fn update_likes_current(&self) {
+        let s = self.player.state();
+        let cur = (|| {
+            let data = self.st.borrow().coll_shown.clone()?;
+            let Data::Collection(c) = &*data else { return None };
+            let id = &s.track.as_ref()?.id;
+            c.likes_preview.iter().position(|x| x.id == *id)
+        })();
+        self.ui().global::<App>().set_likes_current(cur.map(|i| i as i32).unwrap_or(-1));
     }
 
     fn show_collection(self: &Rc<Self>, c: &Collection) {
@@ -1114,9 +1134,21 @@ impl Ctx {
             .filter(|(_, t)| matches_track_filter(t, &q))
             .map(|(i, _)| i)
             .collect();
+        // Строка с тем же треком обложку заново не попросит (#261).
+        let loaded: HashMap<SharedString, Image> = (0..self.tracks.row_count())
+            .filter_map(|i| self.tracks.row_data(i))
+            .filter(|r| r.cover.size().width > 0)
+            .map(|r| (r.id, r.cover))
+            .collect();
         let items: Vec<TrackItem> = view
             .iter()
-            .map(|&i| self.track_item(&l.tracks[i]))
+            .map(|&i| {
+                let mut item = self.track_item(&l.tracks[i]);
+                if let Some(cover) = loaded.get(&item.id) {
+                    item.cover = cover.clone();
+                }
+                item
+            })
             .collect();
         self.st.borrow_mut().view = view;
         self.tracks.set_vec(items);
@@ -1130,13 +1162,18 @@ impl Ctx {
         l.tracks.get(idx).cloned()
     }
 
-    fn list_id(l: &ListData) -> String {
+    fn list_id(l: &ListData, page: &str) -> String {
         match (&l.playlist, &l.album, &l.artist) {
             (Some(p), _, _) => format!("{}:{}", p.uid, p.kind),
             (_, Some(a), _) => a.id.clone(),
             (_, _, Some(a)) => a.id.clone(),
-            _ => "likes".into(),
+            _ if l.kind == ListKind::Likes => "likes".into(),
+            _ => page.to_owned(),
         }
+    }
+
+    fn shown_list_id(&self, list: &ListData) -> String {
+        Self::list_id(list, self.st.borrow().list_key.as_deref().unwrap_or_default())
     }
 
     fn update_list_current(&self) {
@@ -1146,8 +1183,8 @@ impl Ctx {
         let cur = (|| {
             let data = self.list()?;
             let Data::List(l) = &*data else { return None };
-            let Source::List { id, .. } = &s.source else { return None };
-            if *id != Self::list_id(l) {
+            let Source::List { kind, id, .. } = &s.source else { return None };
+            if *kind != l.kind || *id != self.shown_list_id(l) {
                 return None;
             }
             let tid = &s.track.as_ref()?.id;
@@ -1196,7 +1233,7 @@ impl Ctx {
             _ => Source::Wave,
         };
         self.player.send(Cmd::PlayList {
-            source: Source::List { kind: l.kind, id: Self::list_id(l), title: l.title.clone() },
+            source: Source::List { kind: l.kind, id: self.shown_list_id(l), title: l.title.clone() },
             tracks: l.tracks.clone(),
             start,
             after: After::Wave(wave),
@@ -1423,8 +1460,17 @@ fn rescale(ui: &AppWindow, force: bool) {
     if !force && (w.scale_factor() - target).abs() < 0.001 {
         return;
     }
-    w.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: target });
-    w.dispatch_event(slint::platform::WindowEvent::Resized { size: phys.to_logical(target) });
+    // Windows: масштаб окна задаёт само приложение (DPI монитора). На Linux масштабом владеет
+    // композитор: синтетические события заставляют Slint менять размер настоящего окна, и на
+    // широком экране окно растёт с каждым тиком — `Resized` считается от `target`, а следующий
+    // пересчёт берёт уже новый размер (#252).
+    #[cfg(windows)]
+    {
+        w.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: target });
+        w.dispatch_event(slint::platform::WindowEvent::Resized { size: phys.to_logical(target) });
+    }
+    #[cfg(not(windows))]
+    let _ = (phys, target);
     if force {
         full_repaint(ui);
     }
@@ -2071,6 +2117,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             download: None,
             vk_qr_session: None,
             analysis_shown: None,
+            plays_sent: 0,
         }),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
@@ -2591,6 +2638,8 @@ fn install_mpris(ui: &AppWindow, player: &Player) {
                 Event::Seek(sec) => p.send(Cmd::Seek(sec)),
                 Event::SeekBy(sec) => p.send(Cmd::Seek((s.position + sec).max(0.0))),
                 Event::Volume(v) => app.invoke_set_volume(v),
+                Event::Repeat(repeat) => p.send(Cmd::Repeat(repeat)),
+                Event::Shuffle(on) => p.send(Cmd::Shuffle(on)),
                 Event::Raise => reveal(&ui),
                 Event::Quit => quit(),
             }
@@ -2806,11 +2855,6 @@ fn iframe_code(path: &str, w: u32, h: u32, link: &str) -> String {
     format!(
         "<iframe frameborder=\"0\" allow=\"clipboard-write\" style=\"border:none;width:{w}px;height:{h}px;\" width=\"{w}\" height=\"{h}\" src=\"https://music.yandex.ru/iframe/{path}\">Слушайте {link} на Яндекс Музыке</iframe>"
     )
-}
-
-
-fn file_name(s: &str) -> String {
-    file_name_max(s, 100)
 }
 
 impl Ctx {
@@ -4358,7 +4402,7 @@ impl Ctx {
                 let flac = self.st.borrow().cfg.download_flac;
                 self.toast(format!("Скачиваем «{}»", t.title));
                 std::thread::spawn(move || {
-                    let res = save_track(&api, &dir, &t, flac, &AtomicBool::new(false));
+                    let res = save_track(&api, &dir, &t, Naming::Plain, flac, &AtomicBool::new(false));
                     net.say(match res {
                         Ok(p) => format!("Сохранено: {}", p.display()),
                         Err(e) => format!("Не удалось скачать: {e}"),
@@ -4969,8 +5013,8 @@ impl Ctx {
         }
     }
 
-    /// Скачать список в «Музыка/Яндекс Музыка/<название>», по одному треку, с прогрессом.
-    fn download_tracks(self: &Rc<Self>, folder: String, tracks: Vec<Track>) {
+    /// Скачать список в «Музыка/Яндекс Музыка/<папка>», по одному треку, с прогрессом.
+    fn download_tracks(self: &Rc<Self>, folder: std::path::PathBuf, naming: Naming, tracks: Vec<Track>) {
         if tracks.is_empty() {
             return;
         }
@@ -4984,7 +5028,7 @@ impl Ctx {
         self.st.borrow_mut().download = Some(ListDownload { list_key: ListDownload::key(&net.uid, &list_key), uid: net.uid.clone(), stop: stop.clone() });
         self.toast(format!("Скачиваем {}", tracks_word(tracks.len() as u64)));
         let api = net.api.clone();
-        let dir = music_dir(&self.st.borrow().cfg).join(file_name(&folder));
+        let dir = music_dir(&self.st.borrow().cfg).join(folder);
         let flac = self.st.borrow().cfg.download_flac;
         std::thread::spawn(move || {
             let total = tracks.len();
@@ -4993,11 +5037,11 @@ impl Ctx {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
-                if saved_already(&dir, t) {
+                if saved_already(&dir, t, naming) {
                     ok += 1;
                     continue;
                 }
-                match save_track(&api, &dir, t, flac, &stop) {
+                match save_track(&api, &dir, t, naming, flac, &stop) {
                     Ok(_) => ok += 1,
                     Err(_) if stop.load(Ordering::Relaxed) => break,
                     Err(e) => {
@@ -5230,8 +5274,17 @@ fn register_extra(app: &App) {
     app.on_artist_play_track(|i| {
         with_ctx(|c| {
             let Some((id, name)) = c.current_artist() else { return };
-            let tracks = c.st.borrow().artist_tracks.clone();
-            c.play_tracks(tracks, i.max(0) as usize, ListKind::Artist, &id, &name);
+            let Ok(i) = usize::try_from(i) else { return };
+            let Some(track_id) = c.st.borrow().artist_tracks.get(i).map(|track| track.id.clone()) else { return };
+            let state = c.player.state();
+            if matches!(&state.source, Source::List { kind: ListKind::Artist, id: current, .. } if current == &id)
+                && state.track.as_ref().is_some_and(|track| track.id == track_id) {
+                return c.player.send(Cmd::PlayPause);
+            }
+            if let Some(net) = c.st.borrow().net.clone() {
+                net.play_artist(&c.player, &id, &name, Some(track_id));
+            }
+            c.start();
         })
     });
     app.on_artist_like_track(|i| {
@@ -5397,7 +5450,8 @@ fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(data) = c.list() else { return };
             let Data::List(l) = &*data else { return };
-            c.download_tracks(l.title.clone(), l.tracks.clone());
+            let (folder, naming) = list_dir(l.album.as_ref().map(|a| a.artists.as_str()), &l.title);
+            c.download_tracks(folder, naming, l.tracks.clone());
         })
     });
     app.set_eq_presets(ModelRc::from(Rc::new(VecModel::from(
@@ -5431,4 +5485,20 @@ fn vk_logo_svg_loads() {
     assert_eq!((img.size().width, img.size().height), (48, 48));
     let mix = slint::Image::load_from_svg_data(NAV_VK_MIX_SVG.as_bytes()).expect("valid VK Mix SVG");
     assert_eq!((mix.size().width, mix.size().height), (24, 24));
+}
+
+#[cfg(test)]
+#[test]
+fn collection_header_distinguishes_its_playback_queue() {
+    let mut list = ListData {
+        kind: ListKind::Tracks, title: String::new(), covers: Vec::new(), tracks: Vec::new(),
+        playlist: None, album: None, artist: None,
+    };
+    let dislikes = Ctx::list_id(&list, "dislikes");
+    let episodes = Ctx::list_id(&list, "new-episodes");
+    list.kind = ListKind::Likes;
+    let likes = Ctx::list_id(&list, "likes");
+    assert_ne!(dislikes, episodes);
+    assert_ne!(dislikes, likes);
+    assert_ne!(episodes, likes);
 }

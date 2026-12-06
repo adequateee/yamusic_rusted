@@ -40,24 +40,48 @@ pub fn audio_ext(b: &[u8]) -> &'static str {
     }
 }
 
-pub fn track_file_stem(t: &Track) -> String {
-    file_name_max(&format!("{} — {}", t.artists, t.title), 120)
+/// Как называть файл трека.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Naming {
+    /// «Исполнитель - Название».
+    Plain,
+    /// «01 - Исполнитель - Название» по номеру трека в альбоме.
+    Numbered,
+}
+
+pub fn track_file_stem(t: &Track, naming: Naming) -> String {
+    let name = format!("{} - {}", t.artists, t.title);
+    match (naming, t.position) {
+        (Naming::Numbered, Some(n)) => file_name_max(&format!("{n:02} - {name}"), 120),
+        _ => file_name_max(&name, 120),
+    }
+}
+
+/// Папка списка внутри папки загрузок: альбом ложится в «Исполнитель/Альбом» с номерами треков.
+pub fn list_dir(album_artist: Option<&str>, title: &str) -> (std::path::PathBuf, Naming) {
+    match album_artist.filter(|a| !a.is_empty()) {
+        Some(a) => (std::path::Path::new(&file_name_max(a, 100)).join(file_name_max(title, 100)), Naming::Numbered),
+        None => (file_name_max(title, 100).into(), Naming::Plain),
+    }
 }
 
 /// Трек уже скачан: готовый файл (не `.part`) с ненулевым размером.
-pub fn saved_already(dir: &std::path::Path, t: &Track) -> bool {
-    let stem = track_file_stem(t);
-    ["mp3", "m4a", "aac", "flac"]
-        .iter()
-        .any(|e| std::fs::metadata(dir.join(format!("{stem}.{e}"))).is_ok_and(|m| m.len() > 0))
+pub fn saved_already(dir: &std::path::Path, t: &Track, naming: Naming) -> bool {
+    // Загрузки со старым именем через длинное тире второй раз не качаем.
+    let old = file_name_max(&format!("{} — {}", t.artists, t.title), 120);
+    [track_file_stem(t, naming), old].iter().any(|stem| {
+        ["mp3", "m4a", "aac", "flac"]
+            .iter()
+            .any(|e| std::fs::metadata(dir.join(format!("{stem}.{e}"))).is_ok_and(|m| m.len() > 0))
+    })
 }
 
 /// Скачать трек: сначала в `.part`, теги — в mp3 и FLAC, и только после этого переименовать в
 /// готовое имя. Обрыв оставит лишь `.part`, который следующая попытка перезапишет.
 /// Скачать трек в `dir`. Поднятый `stop` прерывает загрузку, недокачанный файл удаляется.
-pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, flac: bool, stop: &AtomicBool) -> Result<std::path::PathBuf, String> {
+pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, flac: bool, stop: &AtomicBool) -> Result<std::path::PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let stem = track_file_stem(t);
+    let stem = track_file_stem(t, naming);
     let part = dir.join(format!("{stem}.part"));
     let mut last = String::new();
     for attempt in 0..3 {
@@ -73,7 +97,7 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, flac: bool, stop:
                 }
             }
             // Без «Скачивать в FLAC» файл — mp3, даже если плеер играет lossless.
-            api.mp3_url(&t.id).map(|link| link.url)
+            api.mp3_url(&t.id, crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed)).map(|link| link.url)
         };
         match url().and_then(|u| api.download_to(&u, &part, stop)) {
             Ok(n) if n > 0 => {
@@ -149,4 +173,13 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, flac: bool, stop:
     finish().inspect_err(|_| {
         let _ = std::fs::remove_file(&part);
     })
+}
+
+#[cfg(test)]
+#[test]
+fn album_goes_to_artist_folder() {
+    use std::path::Path;
+    assert_eq!(list_dir(Some("AC/DC"), "Back in Black"), (Path::new("AC_DC").join("Back in Black"), Naming::Numbered));
+    assert_eq!(list_dir(Some(""), "Мне нравится"), ("Мне нравится".into(), Naming::Plain));
+    assert_eq!(list_dir(None, "Плейлист: лучшее"), ("Плейлист_ лучшее".into(), Naming::Plain));
 }

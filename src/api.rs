@@ -39,6 +39,17 @@ pub fn pic(uri: &str, size: u32) -> String {
     format!("https://{}", uri.replace("%%", &format!("{size}x{size}")))
 }
 
+/// Промо-картинка целиком, без обрезки до квадрата, как в мобильном клиенте.
+#[cfg(any(target_os = "android", test))]
+pub fn pic_wide(uri: &str) -> String {
+    if uri.contains("/get-music-feed-promotion/") {
+        // `mWxH` вписывает картинку в рамку, а не обрезет: 1146×765 → 1000×668.
+        format!("https://{}", uri.trim_start_matches("https://").trim_start_matches("http://").replace("%%", "m1000x1000"))
+    } else {
+        pic(uri, 1000)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Named {
     pub id: String,
@@ -314,6 +325,8 @@ pub struct Account {
 
 #[derive(Clone)]
 pub struct Api {
+    #[cfg(test)]
+    test_base: Option<String>,
     http: Client,
     token: String,
 }
@@ -1034,6 +1047,16 @@ pub struct StreamUrl {
     again: Again,
 }
 
+impl StreamUrl {
+    pub(crate) fn expects_flac(&self) -> bool {
+        let codec = match &self.again {
+            Again::Variant(key) => &key.codec,
+            Again::File { codec, .. } => codec,
+        };
+        codec.eq_ignore_ascii_case("flac") || codec.eq_ignore_ascii_case("flac-mp4")
+    }
+}
+
 enum Again {
     /// Тот же вариант download-info.
     Variant(VariantKey),
@@ -1045,6 +1068,28 @@ fn short(s: &str) -> String {
     s.chars().take(200).collect()
 }
 
+fn collect_artist_tracks(mut fetch: impl FnMut(usize) -> Res<Value>) -> Res<Vec<Track>> {
+    let mut tracks = Vec::new();
+    let mut received = 0;
+    let mut previous = None;
+    for page in 0..500 {
+        let data = fetch(page)?;
+        let data = data.get("result").unwrap_or(&data);
+        let Some(items) = data.get("tracks").and_then(Value::as_array) else { break };
+        if items.is_empty() || previous.as_ref() == Some(items) {
+            break;
+        }
+        received += items.len();
+        tracks.extend(items.iter().filter_map(parse_track));
+        let total = data.pointer("/pager/total").and_then(Value::as_u64);
+        if total.map_or(items.len() < 100, |total| received as u64 >= total) {
+            break;
+        }
+        previous = Some(items.clone());
+    }
+    Ok(tracks)
+}
+
 impl Api {
     pub fn new(token: &str) -> Self {
         let http = Client::builder()
@@ -1054,7 +1099,21 @@ impl Api {
             .gzip(true)
             .build()
             .expect("http client");
-        Api { http, token: token.trim().to_string() }
+        Api {
+            http,
+            token: token.trim().to_string(),
+            #[cfg(test)]
+            test_base: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn local_server(base: String) -> Self {
+        Self {
+            test_base: Some(base),
+            http: Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap(),
+            token: String::new(),
+        }
     }
 
     pub fn token(&self) -> &str {
@@ -1088,7 +1147,10 @@ impl Api {
         let url = if path_or_url.starts_with("https://") || path_or_url.starts_with("http://") {
             path_or_url.to_string()
         } else {
-            format!("{BASE}{path_or_url}")
+            let base = BASE;
+            #[cfg(test)]
+            let base = self.test_base.as_deref().unwrap_or(base);
+            format!("{base}{path_or_url}")
         };
         let trusted = reqwest::Url::parse(&url).is_ok_and(|u| token_allowed(&u));
         let mut rb = self
@@ -1681,19 +1743,7 @@ impl Api {
     }
 
     pub fn artist_tracks(&self, id: &str) -> Res<Vec<Track>> {
-        let mut out = Vec::new();
-        for page in 0..10 {
-            let p = page.to_string();
-            let v = self.get(&format!("/artists/{id}/tracks"), &[("page", &p), ("page-size", "100")])?;
-            let got: Vec<Track> = v.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).collect()).unwrap_or_default();
-            let total = v.pointer("/pager/total").and_then(|t| t.as_u64()).unwrap_or(0) as usize;
-            let empty = got.is_empty();
-            out.extend(got);
-            if empty || out.len() >= total {
-                break;
-            }
-        }
-        Ok(out)
+        collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))
     }
 
     pub fn album(&self, id: &str) -> Res<(Album, Vec<Track>)> {
@@ -1859,8 +1909,8 @@ impl Api {
     /// у оригинала (`quality=lossless` в get-file-info); у трека без FLAC — mp3, как раньше.
     /// Для докачки с середины — [`Self::stream_again`]: подпись живёт недолго, но вариант файла
     /// остаётся тот, с которого загрузка началась.
-    pub fn stream_url(&self, track_id: &str) -> Res<StreamUrl> {
-        if QUALITY.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+    pub(crate) fn stream_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
+        if quality == 0 {
             match self.file_info(track_id, "lossless", "flac-mp4,flac") {
                 Ok((codec, url)) if codec.starts_with("flac") => {
                     return Ok(StreamUrl { url, format: "FLAC".into(), again: Again::File { quality: "lossless", codec } });
@@ -1869,13 +1919,13 @@ impl Api {
                 Err(e) => crate::config::log(format!("flac {track_id}: {e}")),
             }
         }
-        self.mp3_url(track_id)
+        self.mp3_url(track_id, quality)
     }
 
     /// Прямая ссылка на mp3 и его формат («MP3 320»): сначала download-info (mp3 до 320),
     /// потом get-file-info.
-    pub fn mp3_url(&self, track_id: &str) -> Res<StreamUrl> {
-        match self.stream_url_legacy(track_id) {
+    pub(crate) fn mp3_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
+        match self.stream_url_legacy(track_id, quality) {
             Ok(u) => Ok(u),
             Err(e1) => self
                 .file_info(track_id, "nq", "mp3,aac,he-aac")
@@ -1917,10 +1967,10 @@ impl Api {
         Ok(codec.starts_with("flac").then_some(url))
     }
 
-    fn stream_url_legacy(&self, track_id: &str) -> Res<StreamUrl> {
+    fn stream_url_legacy(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
         let v = self.get(&format!("/tracks/{track_id}/download-info"), &[])?;
         let arr = v.as_array().ok_or("пустой download-info")?;
-        let pick = pick_variant(arr, QUALITY.load(std::sync::atomic::Ordering::Relaxed)).ok_or("нет вариантов загрузки")?;
+        let pick = pick_variant(arr, quality).ok_or("нет вариантов загрузки")?;
         let key = variant_key(pick);
         let codec = key.codec.to_uppercase();
         let format = match key.bitrate {
@@ -2004,7 +2054,7 @@ impl Api {
     /// Аудио с байта `from`. Соединение живёт не дольше `STREAM_TIMEOUT`: зависшее
     /// загрузчик переоткроет с того места, где оборвалось.
     pub fn open_from(&self, url: &str, from: u64) -> Res<reqwest::blocking::Response> {
-        let mut req = self.http.get(url).timeout(STREAM_TIMEOUT);
+        let mut req = self.http.get(url).header(reqwest::header::ACCEPT_ENCODING, "identity").timeout(STREAM_TIMEOUT);
         if from > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
         }
@@ -2047,6 +2097,21 @@ mod tests {
         let promo = "avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/%%";
         assert_eq!(pic(promo, 356), "https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/400x400");
         assert_eq!(pic(promo, 445), "https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/800x800");
+        assert_eq!(pic_wide(promo), "https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/m1000x1000");
+    }
+
+    #[test]
+    fn artist_catalog_keeps_server_order_beyond_ten_pages() {
+        let tracks = collect_artist_tracks(|page| {
+            let first = page * 100;
+            let tracks: Vec<_> = (first..(first + 100).min(1002))
+                .map(|i| serde_json::json!({"id": 2000 - i, "title": "Track"}))
+                .collect();
+            Ok(serde_json::json!({"tracks": tracks, "pager": {"total": 1002}}))
+        })
+        .unwrap();
+        assert_eq!(tracks.len(), 1002);
+        assert!(tracks.iter().enumerate().all(|(i, t)| t.id == (2000 - i).to_string()));
     }
 
     fn variants() -> Vec<Value> {

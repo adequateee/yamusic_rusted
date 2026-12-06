@@ -99,6 +99,8 @@ pub struct Shared {
     pub format: String,
     /// Локальный анализ играющего трека (BPM, тональность, хромаграмма).
     pub analysis: Option<TrackAnalysis>,
+    /// Сколько прослушиваний принял сервер: по нему обновляется история.
+    pub plays_sent: u64,
 }
 
 /// Как положение ползунка громкости переводится в усиление.
@@ -152,9 +154,10 @@ enum Msg {
     Batch { res: Res<Batch>, replace: bool, gen: u64 },
     VkMix { res: Res<Vec<Track>>, replace: bool, gen: u64 },
     Audio { gen: u64, res: Res<Audio> },
-    Prefetch { id: String, res: Res<Audio> },
+    Prefetch { request: u64, key: PrefetchKey, res: Res<Audio> },
     Analysis { id: String, res: Option<TrackAnalysis> },
     Resume(Res<Option<Resume>>),
+    PlaySent,
     Error(String),
 }
 
@@ -270,6 +273,19 @@ struct Listen {
     pause: bool,
     seek: bool,
     repeated: bool,
+    /// Промежуточный `/plays` уже ушёл.
+    reported: bool,
+}
+
+/// После стольких секунд прослушивания оригинал шлёт промежуточный `/plays`.
+const PARTIAL_AFTER: f64 = 30.1;
+
+fn send_play(api: Api, uid: &str, bg: &Sender<Job>, play: serde_json::Value, sent: impl FnOnce() + Send + 'static) {
+    let uid = uid.to_string();
+    let _ = bg.send(Box::new(move || match api.plays(&uid, &play) {
+        Ok(()) => sent(),
+        Err(e) => log(format!("plays: {e}")),
+    }));
 }
 
 impl Listen {
@@ -312,6 +328,22 @@ fn round3(x: f64) -> f64 {
 }
 
 /// Трек, который качается, и декодер, уже прочитавший его начало.
+#[derive(Clone, PartialEq, Eq)]
+struct PrefetchKey {
+    id: String,
+    quality: u8,
+}
+
+impl PrefetchKey {
+    fn current(id: &str) -> Self {
+        Self { id: id.to_owned(), quality: crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed) }
+    }
+
+    fn matches(&self, id: &str) -> bool {
+        self.id == id && self.quality == crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// Скачиваемый трек, его декодер и формат («MP3 320»).
 type Audio = (Arc<Buf>, Decoded, String);
 
@@ -378,7 +410,7 @@ fn account_retry_delay(attempt: u32) -> Duration {
     Duration::from_secs(STEPS.get(attempt.saturating_sub(1) as usize).copied().unwrap_or(60))
 }
 
-fn load_track(api: Option<&Api>, vk: Option<&crate::vk_api::VkApi>, t: &Track) -> Res<Audio> {
+fn load_track(api: Option<&Api>, vk: Option<&crate::vk_api::VkApi>, t: &Track, quality: u8) -> Res<Audio> {
     if crate::vk_api::is_vk_track(&t.id) {
         let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
         let (buf, format) = vk.open_track(&t.id)?;
@@ -386,23 +418,24 @@ fn load_track(api: Option<&Api>, vk: Option<&crate::vk_api::VkApi>, t: &Track) -
         return Ok((buf, dec, format));
     }
     let api = api.ok_or_else(|| "Войдите в Яндекс Музыку".to_string())?;
-    let link = api.stream_url(&t.id)?;
-    if link.format != "FLAC" {
+    let link = api.stream_url(&t.id, quality)?;
+    if !link.expects_flac() {
         return open_track(api, t, link);
     }
     open_track(api, t, link).or_else(|e| {
         log(format!("трек {}: FLAC не открылся ({e}), играет mp3", t.id));
-        open_track(api, t, api.mp3_url(&t.id)?)
+        open_track(api, t, api.mp3_url(&t.id, quality)?)
     })
 }
 
 fn open_track(api: &Api, t: &Track, link: StreamUrl) -> Res<Audio> {
+    let expect_flac = link.expects_flac();
     let (first, format) = (api.open_from(&link.url, 0)?, link.format.clone());
     let (again, id) = (api.clone(), t.id.clone());
     // Ссылка подписана и живёт недолго. Заново подписывается тот же вариант: повторный выбор
     // взял бы качество, которое успели сменить, и другой файл.
     let buf = Buf::download(first, move |from| again.open_from(&again.stream_again(&id, &link)?, from))?;
-    let dec = Decoded::open(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
+    let dec = Decoded::open_stream(buf.reader(), expect_flac).map_err(|e| format!("не удалось декодировать: {e}"))?;
     Ok((buf, dec, format))
 }
 
@@ -557,8 +590,9 @@ struct Engine {
     loudness: Loudness,
     repeat: Repeat,
     shuffle: bool,
-    prefetch: Option<(String, Audio)>,
-    prefetching: Option<String>,
+    prefetch: Option<(PrefetchKey, Audio)>,
+    prefetching: Option<PrefetchKey>,
+    prefetch_request: u64,
     errors_in_row: u32,
     was_playing: bool,
     handled_seek: u64,
@@ -637,6 +671,7 @@ impl Engine {
             shuffle: false,
             prefetch: None,
             prefetching: None,
+            prefetch_request: 0,
             errors_in_row: 0,
             was_playing: false,
             handled_seek: 0,
@@ -722,8 +757,11 @@ impl Engine {
         if self.crossfade.is_zero() || !self.loaded || self.paused || self.fading.is_some() || self.repeat == Repeat::One {
             return false;
         }
+        if self.current_buf.as_ref().is_some_and(|buf| !buf.done() || buf.error().is_some()) {
+            return false;
+        }
         let next_ready = match (self.queue.front(), &self.prefetch) {
-            (Some(next), Some((id, _))) => *id == next.id,
+            (Some(next), Some((key, _))) => key.matches(&next.id),
             _ => false,
         };
         let fade = self.crossfade.as_secs_f32();
@@ -975,23 +1013,32 @@ impl Engine {
             // В волне оригинал всегда шлёт seek: при старте трека плеер ставит его на начало.
             seek: radio,
             repeated,
+            reported: false,
         });
     }
 
-    /// Трек сменился: фидбек волне (если нужен) и запись в `/plays`, как у оригинала.
-    /// Второй раз для того же прослушивания ничего не шлёт.
-    fn end_current(&mut self, fb: Option<&'static str>, defer: bool, reason: &'static str) {
-        let Some(mut l) = self.listen.take() else { return };
-        l.stop();
-        let len = l.track.duration_ms as f64 / 1000.0;
-        let near = |x: f64| if (len - x).abs() < 0.5 { len } else { round3(x) };
-        let played = near(l.played());
-        let end = if reason == "finish" { len } else { near(self.pos() as f64) };
-        if let Some(kind) = fb {
-            let t = l.track.clone();
-            self.send_feedback(kind, Some(&t), Some(played), defer);
+    fn play_sent(&self) -> impl FnOnce() + Send + 'static {
+        let tx = self.tx.clone();
+        move || {
+            let _ = tx.send(Msg::PlaySent);
         }
-        let (Some(api), false) = (self.api.clone(), self.uid.is_empty()) else { return };
+    }
+
+    /// Промежуточный отчёт после 30 секунд, как у оригинала: трек попадает в историю, пока ещё играет.
+    fn report_partial(&mut self) {
+        let pos = self.pos();
+        let Some(l) = self.listen.as_mut() else { return };
+        if l.reported || l.played() < PARTIAL_AFTER {
+            return;
+        }
+        l.reported = true;
+        let (Some(api), false, Some(l)) = (self.api.clone(), self.uid.is_empty(), self.listen.as_ref()) else { return };
+        let play = self.play_body(l, round3(l.played()), round3(pos as f64), "in_progress");
+        send_play(api, &self.uid, &self.bg, play, self.play_sent());
+    }
+
+    fn play_body(&self, l: &Listen, played: f64, end: f64, reason: &str) -> serde_json::Value {
+        let len = l.track.duration_ms as f64 / 1000.0;
         let t = &l.track;
         let mut play = serde_json::json!({
             "playId": l.play_id,
@@ -1030,12 +1077,25 @@ impl Engine {
             play["isFromAutoflow"] = false.into();
             play["isFromPumpkin"] = false.into();
         }
-        let uid = self.uid.clone();
-        let _ = self.bg.send(Box::new(move || {
-            if let Err(e) = api.plays(&uid, &play) {
-                log(format!("plays: {e}"));
-            }
-        }));
+        play
+    }
+
+    /// Трек сменился: фидбек волне (если нужен) и запись в `/plays`, как у оригинала.
+    /// Второй раз для того же прослушивания ничего не шлёт.
+    fn end_current(&mut self, fb: Option<&'static str>, defer: bool, reason: &'static str) {
+        let Some(mut l) = self.listen.take() else { return };
+        l.stop();
+        let len = l.track.duration_ms as f64 / 1000.0;
+        let near = |x: f64| if (len - x).abs() < 0.5 { len } else { round3(x) };
+        let played = near(l.played());
+        let end = if reason == "finish" { len } else { near(self.pos() as f64) };
+        if let Some(kind) = fb {
+            let t = l.track.clone();
+            self.send_feedback(kind, Some(&t), Some(played), defer);
+        }
+        let (Some(api), false) = (self.api.clone(), self.uid.is_empty()) else { return };
+        let play = self.play_body(&l, played, end, reason);
+        send_play(api, &self.uid, &self.bg, play, self.play_sent());
     }
 
     /// queue для следующего пакета, как у оригинала: трек, на котором сменился трек, и тот,
@@ -1162,6 +1222,9 @@ impl Engine {
         if self.ynison_due.is_some_and(|at| Instant::now() >= at) || (playing && self.ynison_at.elapsed() >= YNISON_EVERY) {
             self.publish();
         }
+        if playing {
+            self.report_partial();
+        }
         if let Some(at) = self.retry_at {
             if Instant::now() >= at {
                 self.retry_at = None;
@@ -1189,25 +1252,13 @@ impl Engine {
             return;
         }
         if self.loaded && !self.paused && self.sink().map(|s| s.empty()).unwrap_or(false) {
-            if self.repeat == Repeat::One && self.current_buf.is_some() {
-                if let Some(l) = &mut self.listen {
-                    l.repeated = true;
-                }
-                self.end_current(None, true, "finish");
-                if self.replay() {
-                    if let Some(t) = self.current.clone() {
-                        self.begin_listen(&t, false);
-                    }
-                    return;
-                }
-            }
-            self.advance(End::Finished);
+            self.finish_track();
             self.sync();
             (self.notify)();
             return;
         }
         self.sync();
-        if self.loaded && self.prefetch.is_none() && self.prefetching.is_none() {
+        if self.loaded && !self.prefetch.as_ref().is_some_and(|(key, _)| self.queue.front().is_some_and(|t| key.matches(&t.id))) {
             self.prefetch_next();
         }
         let playing = self.sh().playing;
@@ -1215,6 +1266,28 @@ impl Engine {
             self.was_playing = playing;
             (self.notify)();
         }
+    }
+
+    fn finish_track(&mut self) {
+        if let Some(error) = self.current_buf.as_ref().and_then(|buf| buf.error()) {
+            self.stop_audio();
+            self.on_load_error(error);
+            return;
+        }
+        self.errors_in_row = 0;
+        if self.repeat == Repeat::One && self.current_buf.is_some() {
+            if let Some(l) = &mut self.listen {
+                l.repeated = true;
+            }
+            self.end_current(None, true, "finish");
+            if self.replay() {
+                if let Some(t) = self.current.clone() {
+                    self.begin_listen(&t, false);
+                }
+                return;
+            }
+        }
+        self.advance(End::Finished);
     }
 
     fn replay(&mut self) -> bool {
@@ -1288,6 +1361,7 @@ impl Engine {
                     self.fetch_batch();
                 }
             },
+            Msg::PlaySent => self.sh().plays_sent += 1,
             Msg::Likes(uid, _) if uid != self.uid => {}
             Msg::Likes(_, res) => match res {
                 Ok(ids) => self.merge_liked_ids(ids),
@@ -1341,14 +1415,22 @@ impl Engine {
                     }
                 }
             }
-            Msg::Prefetch { id, res } => {
-                if self.prefetching.as_deref() == Some(id.as_str()) {
-                    self.prefetching = None;
+            Msg::Prefetch { request, key, res } => {
+                if request != self.prefetch_request || self.prefetching.as_ref() != Some(&key) {
+                    return;
                 }
-                let waiting = !self.loaded && self.current.as_ref().map(|t| t.id == id).unwrap_or(false);
+                self.prefetching = None;
+                let id = &key.id;
+                let waiting = !self.loaded && self.current.as_ref().is_some_and(|t| t.id == *id);
+                if !key.matches(id) {
+                    if waiting {
+                        self.start_download();
+                    }
+                    return;
+                }
                 match res {
                     Ok(b) if waiting => self.play_loaded(b),
-                    Ok(b) => self.prefetch = Some((id, b)),
+                    Ok(b) => self.prefetch = Some((key, b)),
                     Err(e) => {
                         log(format!("prefetch {id}: {e}"));
                         if waiting {
@@ -1818,6 +1900,9 @@ impl Engine {
     /// Смена трека. Фидбек «дослушал» и «пропуск» ждёт следующего запроса треков и уходит
     /// вместе с ним, как у оригинала.
     fn advance(&mut self, end: End) {
+        if self.loaded {
+            self.errors_in_row = 0;
+        }
         let (kind, reason) = match end {
             End::Finished => ("trackFinished", "finish"),
             End::Skip => ("skip", "skip"),
@@ -1848,8 +1933,8 @@ impl Engine {
         for t in back.into_iter().rev() {
             self.queue.push_front(t);
         }
-        if let Some((id, _)) = &self.prefetch {
-            if !self.queue.iter().any(|t| t.id == *id) {
+        if let Some((key, _)) = &self.prefetch {
+            if !self.queue.iter().any(|t| key.matches(&t.id)) {
                 self.prefetch = None;
             }
         }
@@ -2048,14 +2133,16 @@ impl Engine {
             s.loading = true;
             s.analysis = None;
         }
-        if self.prefetch.as_ref().map(|(id, _)| *id == t.id).unwrap_or(false) {
+        if self.prefetch.as_ref().is_some_and(|(key, _)| key.matches(&t.id)) {
             let (_, b) = self.prefetch.take().unwrap();
             self.play_loaded(b);
             return;
         }
-        if self.prefetching.as_deref() == Some(t.id.as_str()) {
+        if self.prefetching.as_ref().is_some_and(|key| key.matches(&t.id)) {
             return;
         }
+        self.prefetching = None;
+        self.prefetch = None;
         self.start_download();
     }
 
@@ -2064,8 +2151,9 @@ impl Engine {
         let (api, vk) = (self.api.clone(), self.vk.clone());
         let gen = self.gen;
         let tx = self.tx.clone();
+        let quality = crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed);
         thread::spawn(move || {
-            let res = load_track(api.as_ref(), vk.as_ref(), &t);
+            let res = load_track(api.as_ref(), vk.as_ref(), &t, quality);
             let _ = tx.send(Msg::Audio { gen, res });
         });
     }
@@ -2080,16 +2168,19 @@ impl Engine {
             return;
         }
         let Some(next) = self.queue.front().cloned() else { return };
-        let have = self.prefetch.as_ref().map(|(id, _)| *id == next.id).unwrap_or(false);
-        if have || self.prefetching.is_some() {
+        let have = self.prefetch.as_ref().is_some_and(|(key, _)| key.matches(&next.id));
+        if have || self.prefetching.as_ref().is_some_and(|key| key.matches(&next.id)) {
             return;
         }
         let (api, vk) = (self.api.clone(), self.vk.clone());
-        self.prefetching = Some(next.id.clone());
+        let key = PrefetchKey::current(&next.id);
+        self.prefetch_request = self.prefetch_request.wrapping_add(1);
+        let request = self.prefetch_request;
+        self.prefetching = Some(key.clone());
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let res = load_track(api.as_ref(), vk.as_ref(), &next);
-            let _ = tx.send(Msg::Prefetch { id: next.id, res });
+            let res = load_track(api.as_ref(), vk.as_ref(), &next, key.quality);
+            let _ = tx.send(Msg::Prefetch { request, key, res });
         });
     }
 
@@ -2122,7 +2213,6 @@ impl Engine {
         self.start_analysis(t.id.clone(), buf_for_analysis, sr, ch);
         self.loaded = true;
         self.held_pos = None;
-        self.errors_in_row = 0;
         self.sh().loading = false;
         if let Some(l) = self.listen.as_mut().filter(|_| !paused) {
             l.go();
@@ -2351,12 +2441,146 @@ mod tests {
         assert!(likes.contains("9"));
     }
 
+    #[test]
+    fn failed_download_does_not_finish_or_repeat_the_track() {
+        for repeat in [Repeat::Off, Repeat::One] {
+            let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+            engine.repeat = repeat;
+            let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
+            engine.current = Some(track);
+            engine.current_buf = Some(Buf::failed_for_test());
+            engine.loaded = true;
+            engine.paused = false;
+            engine.finish_track();
+            assert_eq!(engine.errors_in_row, 1);
+            assert!(engine.current.is_none());
+            assert!(engine.sh().error.is_some());
+        }
+    }
+
+    #[test]
+    fn excellent_quality_opens_flac_and_falls_back_to_playable_mp3() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        for (codec, valid_audio, expected) in [("flac-mp4", true, "FLAC"), ("mp3", true, "MP3"), ("flac-mp4", false, "MP3")] {
+            let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let base = format!("http://{}", server.local_addr().unwrap());
+            let api = Api::local_server(base.clone());
+            let worker = thread::spawn(move || {
+                let mut requests = Vec::new();
+                loop {
+                    let (mut client, _) = server.accept().unwrap();
+                    let mut reader = BufReader::new(&client);
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let path = line.split_whitespace().nth(1).unwrap().to_owned();
+                    loop {
+                        line.clear();
+                        if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                            break;
+                        }
+                    }
+                    let body = if path.starts_with("/get-file-info?") {
+                        let (format, file) = if path.contains("quality=lossless") { (codec, "first") } else { ("mp3", "lossy") };
+                        serde_json::json!({"result": {"downloadInfo": {"codec": format, "url": format!("{base}/{file}")}}}).to_string().into_bytes()
+                    } else if path.starts_with("/tracks/7/download-info") {
+                        br#"{"result":[]}"#.to_vec()
+                    } else if path == "/first" && valid_audio {
+                        include_bytes!("../tests/fixtures/flac24.m4a").to_vec()
+                    } else {
+                        assert!(matches!(path.as_str(), "/first" | "/lossy"));
+                        include_bytes!("../tests/fixtures/silence.mp3").to_vec()
+                    };
+                    write!(client, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                    client.write_all(&body).unwrap();
+                    let done = path == "/lossy" || (path == "/first" && expected == "FLAC");
+                    requests.push(path);
+                    if done {
+                        return requests;
+                    }
+                }
+            });
+            let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
+            let (_, mut decoder, label) = load_track(Some(&api), None, &track, 0).unwrap();
+            assert_eq!(label, expected);
+            assert!(decoder.next().is_some());
+            let requests = worker.join().unwrap();
+            assert!(requests[0].contains("quality=lossless"));
+            assert_eq!(requests.iter().any(|p| p.contains("download-info")), expected == "MP3");
+        }
+    }
+
+    #[test]
+    fn changing_quality_starts_a_new_worker() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut engine = Engine::new(tx, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        engine.api = Some(Api::local_server(format!("http://{}", server.local_addr().unwrap())));
+        let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
+        let key = PrefetchKey::current(&track.id);
+        engine.prefetching = Some(PrefetchKey { id: key.id.clone(), quality: key.quality.wrapping_add(1) });
+        engine.queue.push_back(track);
+        engine.sh().duration = 10.0;
+        engine.prefetch_next();
+        assert!(engine.prefetching.as_ref() == Some(&key));
+        let worker = thread::spawn(move || {
+            let (mut client, _) = server.accept().unwrap();
+            let mut reader = BufReader::new(&client);
+            let mut path = String::new();
+            reader.read_line(&mut path).unwrap();
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                    break;
+                }
+            }
+            write!(client, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+            path
+        });
+        let msg = rx.recv_timeout(Duration::from_secs(10)).expect("нет результата новой предзагрузки");
+        assert!(matches!(msg, Msg::Prefetch { key: ref got, .. } if *got == key));
+        let path = worker.join().unwrap();
+        if key.quality == 0 {
+            assert!(path.contains("quality=lossless"));
+        } else {
+            assert!(path.contains("/tracks/7/download-info"));
+        }
+    }
+
+    #[test]
+    fn changing_quality_discards_ready_and_inflight_prefetch() {
+        let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
+        let buf = Buf::from_bytes(include_bytes!("../tests/fixtures/silence.mp3"));
+        let audio = || (buf.clone(), Decoded::open(buf.reader()).unwrap(), "MP3".into());
+        let mut key = PrefetchKey::current(&track.id);
+        key.quality = key.quality.wrapping_add(1);
+        engine.queue.push_back(track.clone());
+        engine.current = Some(track);
+        engine.prefetch = Some((key.clone(), audio()));
+        engine.loaded = true;
+        engine.paused = false;
+        engine.crossfade = Duration::from_secs(1);
+        engine.sh().duration = 10.0;
+        engine.held_pos = Some(9.5);
+        assert!(!engine.crossfade_due(), "кроссфейд принял трек в прежнем качестве");
+        engine.start_current();
+        assert!(engine.prefetch.is_none() && engine.current_buf.is_none() && engine.sh().error.is_none(), "устаревший трек передан в плеер");
+        engine.prefetching = Some(key.clone());
+        engine.handle(Msg::Prefetch { request: engine.prefetch_request.wrapping_sub(1), key: key.clone(), res: Ok(audio()) });
+        assert!(engine.prefetching.is_some() && engine.prefetch.is_none());
+        engine.handle(Msg::Prefetch { request: engine.prefetch_request, key, res: Ok(audio()) });
+        assert!(engine.prefetching.is_none() && engine.prefetch.is_none() && engine.current_buf.is_none());
+    }
+
     /// Сетевой тест: ссылка на поток → скачивание → декодирование (без токена — 30-сек превью).
     #[test]
     #[ignore]
     fn stream_and_decode() {
         let api = Api::new("");
-        let link = api.stream_url("57703").expect("stream url");
+        let link = api.stream_url("57703", 0).expect("stream url");
         let bytes = api.fetch_bytes(&link.url).expect("download");
         assert!(bytes.len() > 50_000);
         let dec = Decoded::open(Cursor::new(bytes)).expect("decode");
@@ -2457,4 +2681,26 @@ fn wave_skip_keeps_tracks_returned_by_back() {
     e.play_from_queue();
     e.refresh_wave();
     assert_eq!(e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["3"]);
+}
+
+#[cfg(test)]
+#[test]
+fn partial_play_goes_once_after_30_seconds() {
+    let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track", "durationMs": 120000})).unwrap();
+    let (bg, jobs) = mpsc::channel::<Job>();
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    e.bg = bg;
+    e.api = Some(Api::new(""));
+    e.uid = "1".into();
+    e.source = Source::List { kind: ListKind::Tracks, id: "search".into(), title: String::new() };
+    e.begin_listen(&track, false);
+    let report = |engine: &mut Engine| {
+        engine.report_partial();
+        jobs.try_iter().count()
+    };
+    let early = report(&mut e);
+    e.listen.as_mut().unwrap().played = 31.0;
+    let first = report(&mut e);
+    let again = report(&mut e);
+    assert_eq!((early, first, again), (0, 1, 0));
 }
