@@ -1,83 +1,16 @@
 //! Яндекс Музыка Rusted для Android. Общий с десктопом код (API, вход, плеер волны, VK, анализ) берётся
 //! из ../src, здесь только окно, системные вызовы и фон «Моей волны».
 
-#[path = "../../src/ahead.rs"]
-mod ahead;
-#[path = "../../src/analyze.rs"]
-#[allow(dead_code)]
-mod analyze;
-#[path = "../../src/api.rs"]
-#[allow(dead_code)]
-mod api;
-#[path = "../../src/assets.rs"]
-#[allow(dead_code)]
-mod assets;
-#[path = "../../src/auth.rs"]
-#[allow(dead_code)]
-mod auth;
-#[path = "../../src/client.rs"]
-#[allow(dead_code)]
-mod client;
-#[path = "../../src/config.rs"]
-#[allow(dead_code)]
-mod config;
-#[path = "../../src/covers.rs"]
-#[allow(dead_code)]
-mod covers;
-#[path = "../../src/decode.rs"]
-mod decode;
-#[path = "../../src/eq.rs"]
-#[allow(dead_code)]
-mod eq;
-#[path = "../../src/fade.rs"]
-mod fade;
-#[path = "../../src/flac.rs"]
-#[allow(dead_code)]
-mod flac;
-#[path = "../../src/history.rs"]
-#[allow(dead_code)]
-mod history;
-#[path = "../../src/images.rs"]
-#[allow(dead_code)]
-mod images;
-#[path = "../../src/landing.rs"]
-#[allow(dead_code)]
-mod landing;
-#[path = "../../src/net.rs"]
-#[allow(dead_code)]
-mod net;
-#[path = "../../src/output.rs"]
-mod output;
-#[path = "../../src/palette.rs"]
-mod palette;
-#[path = "../../src/player.rs"]
-#[allow(dead_code)]
-mod player;
-#[path = "../../src/save.rs"]
-#[allow(dead_code)]
-mod save;
-#[path = "../../src/secret.rs"]
-mod secret;
-#[path = "../../src/stream.rs"]
-mod stream;
-#[path = "../../src/tags.rs"]
-#[allow(dead_code)]
-mod tags;
-#[path = "../../src/update.rs"]
-#[allow(dead_code)]
-mod update;
-#[path = "../../src/vk_api.rs"]
-#[allow(dead_code)]
-mod vk_api;
-#[path = "../../src/vk_auth.rs"]
-#[allow(dead_code)]
-mod vk_auth;
-#[path = "../../src/ynison.rs"]
-mod ynison;
+pub use yamusic_core::api::{self, auth, client, history, landing, ynison};
+pub use yamusic_core::audio::{ahead, analyze, decode, eq, fade, flac, output, stream};
+pub use yamusic_core::config;
+pub use yamusic_core::data::{assets, covers, net_store as net, palette, save, tags};
+pub use yamusic_core::{player, update, vk_api, vk_auth};
 
 mod blob;
 mod download;
 mod home;
+mod images;
 mod media;
 mod mood;
 mod now;
@@ -122,7 +55,7 @@ pub fn toast(text: impl Into<String>) {
 
 thread_local! {
     // Бюджет обложек как у «Лёгкого» режима десктопа: экран телефона меньше.
-    static IMAGES: Images = Images::new(true);
+    static IMAGES: Images = Images::new();
 }
 
 /// Таймер сна: пауза в назначенное время или когда доиграет трек `after_track`.
@@ -140,6 +73,11 @@ fn android_main(app: slint::android::AndroidApp) {
         std::process::exit(0);
     }
     sys::init(&app);
+    config::init(
+        config::resolve_app_dir(&sys::config_base()),
+        sys::cache_base().join("yamusic_rusted"),
+        config::Secrets::noop(),
+    );
     if let Err(e) = slint::android::init_with_event_listener(app, on_lifecycle) {
         log(format!("slint: {e}"));
         return;
@@ -675,7 +613,7 @@ fn start_login(ui: &App, player: Player) {
                 }
             });
         };
-        let code = match auth::device_code() {
+        let code = match auth::device_code(env!("APP_NAME"), sys::hostname().as_deref()) {
             Ok(c) => c,
             Err(e) => return set(String::new(), format!("Не удалось получить код: {e}")),
         };
@@ -716,13 +654,23 @@ fn set_icons(ui: &App, icons: Icons) {
 /// Те же файлы, что берёт десктоп без оригинала. Шрифта YS Display в веб-версии нет.
 fn load_web_assets(ui: &App) {
     let mut src = crate::assets::Source::open();
-    crate::assets::register_fonts(&mut src);
+    register_web_fonts(&mut src);
     ui.global::<T>().set_display_font("YS Text".into());
     let Some(sprite) = crate::assets::Sprite::load(&mut src) else {
         log("спрайт иконок music.yandex.ru не скачался");
         return;
     };
     set_icons(ui, load_icons(|name| web_icon(&sprite, name)));
+}
+
+fn register_web_fonts(src: &mut crate::assets::Source) {
+    use slint::fontique_011::fontique;
+    let mut collection = slint::fontique_011::shared_collection();
+    for name in crate::assets::FONTS {
+        if let Some(sfnt) = src.read(&format!("app/fonts/{name}.woff")).and_then(|w| crate::assets::woff_to_sfnt(&w)) {
+            collection.register_fonts(fontique::Blob::new(std::sync::Arc::new(sfnt)), None);
+        }
+    }
 }
 
 /// Иконка по имени из оригинала: своя или из спрайта веб-версии.
@@ -736,7 +684,8 @@ fn web_icon(sprite: &crate::assets::Sprite, name: &str) -> Option<slint::Image> 
         ("--ym-logo-text-color", "#fff"),
         ("currentColor", "#fff"),
     ]);
-    Some(sprite.image(id, &vars))
+    let svg = sprite.svg(id, &vars)?;
+    slint::Image::load_from_svg_data(svg.as_bytes()).ok()
 }
 
 /// Иконки, для которых в спрайте веб-версии нет похожих.

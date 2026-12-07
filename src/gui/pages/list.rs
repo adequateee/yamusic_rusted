@@ -1,0 +1,557 @@
+//! Страница списка: плейлист, альбом, подкаст, «Мне нравится».
+
+use super::super::*;
+
+impl Ctx {
+    pub(in crate::gui) fn refresh_list(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let (net, key) = {
+            let st = self.st.borrow();
+            (st.net.clone(), st.list_key.clone())
+        };
+        let (Some(net), Some(key)) = (net, key) else {
+            app.set_list_loading(true);
+            return;
+        };
+        match net.get(&key) {
+            None => app.set_list_loading(true),
+            Some(Err(e)) => {
+                app.set_list_loading(false);
+                self.toast(format!("Не удалось загрузить: {e}"));
+            }
+            Some(Ok(data)) => {
+                app.set_list_loading(false);
+                if self.st.borrow().list_shown.as_ref().is_some_and(|d| Arc::ptr_eq(d, &data)) {
+                    return;
+                }
+                let previous = self.st.borrow_mut().list_shown.replace(data.clone());
+                if let Data::List(l) = &*data {
+                    if let Some(Data::List(old)) = previous.as_deref() {
+                        if old.kind == ListKind::Likes && l.kind == ListKind::Likes && self.update_liked_rows(&old.tracks, &l.tracks) {
+                            self.update_list_current();
+                            return;
+                        }
+                    }
+                    self.show_list_header(l);
+                    self.track_card_list_loaded(l);
+                    self.apply_filter();
+                }
+            }
+        }
+    }
+
+
+    pub(in crate::gui) fn show_list_header(self: &Rc<Self>, l: &ListData) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let soft = |c: [u8; 3]| Color::from_argb_u8(38, c[0], c[1], c[2]);
+        app.set_list_desc(SharedString::new());
+        app.set_list_year(SharedString::new());
+        app.set_list_likes(SharedString::new());
+        app.set_list_label(SharedString::new());
+        app.set_list_label_id(SharedString::new());
+        app.set_list_own(false);
+        app.set_list_artist_cover(Image::default());
+        app.set_list_tint(Color::from_argb_u8(0, 0, 0, 0));
+        match l.kind {
+            ListKind::Likes => {
+                app.set_list_kind("likes".into());
+                app.set_list_kind_label(crate::i18n::tr("Плейлист").into());
+                app.set_list_meta(if app.get_vk_mode() { app.get_vk_login() } else { app.get_login() });
+                app.set_list_tint(Color::from_rgb_u8(217, 217, 217));
+            }
+            ListKind::Artist => {
+                app.set_list_kind("artist".into());
+                app.set_list_kind_label(crate::i18n::tr("Популярные треки").into());
+                app.set_list_meta(tracks_word(l.tracks.len() as u64).into());
+                if let Some(c) = l.artist.as_ref().and_then(|a| a.color) {
+                    app.set_list_tint(soft(c));
+                }
+            }
+            ListKind::Album => {
+                let a = l.album.as_ref();
+                app.set_list_kind("album".into());
+                app.set_list_kind_label(crate::i18n::tr(album_kind_word(a.map(|a| a.kind.as_str()).unwrap_or(""))).into());
+                app.set_list_meta(a.map(|a| a.artists.clone()).unwrap_or_default().into());
+                let names: Vec<SharedString> = a.map(|a| a.artist_list.iter().map(|x| SharedString::from(x.name.as_str())).collect()).unwrap_or_default();
+                app.set_list_artists(ModelRc::from(Rc::new(VecModel::from(names))));
+                app.set_list_year(a.and_then(|a| a.year).map(|y| y.to_string()).unwrap_or_default().into());
+                app.set_list_likes(a.map(|a| group_digits(a.likes)).unwrap_or_default().into());
+                app.set_list_label(a.map(|a| a.label.clone()).unwrap_or_default().into());
+                app.set_list_label_id(a.and_then(|a| a.label_id).map(|id| id.to_string()).unwrap_or_default().into());
+                app.set_list_liked(a.is_some_and(|a| self.st.borrow().liked_albums.contains(&a.id)));
+                if let Some(c) = l.tracks.first().and_then(|t| t.color) {
+                    app.set_list_tint(soft(c));
+                }
+                if let Some(uri) = a.and_then(|a| a.artist_cover.clone()) {
+                    let size = self.size_for(20.0);
+                    let w = self.ui.clone();
+                    self.images.get(&crate::api::pic(&uri, size), size, move |img| {
+                        if let Some(ui) = w.upgrade() {
+                            ui.global::<App>().set_list_artist_cover(img.clone());
+                        }
+                    });
+                }
+            }
+            _ => {
+                let p = l.playlist.as_ref();
+                let date = p.map(|p| date_ru(&p.modified)).unwrap_or_default();
+                let mine = p.is_some_and(|p| p.uid == self.st.borrow().uid);
+                let raw = p.map(|p| p.description.clone()).unwrap_or_default();
+                app.set_list_desc_raw(raw.clone().into());
+                let desc = match raw {
+                    d if d.is_empty() && mine => format!("{} ...", crate::i18n::tr("Добавить описание")),
+                    d => d,
+                };
+                app.set_list_kind("playlist".into());
+                app.set_list_kind_label(crate::i18n::tr("Плейлист").into());
+                app.set_list_own(mine);
+                if let Some(p) = p {
+                    let key = format!("playlist:{}:{}", p.uid, p.kind);
+                    app.set_list_liked(self.st.borrow().liked_playlists.contains(&key));
+                    if p.likes > 0 {
+                        app.set_list_likes(group_digits(p.likes).into());
+                    }
+                }
+                app.set_list_desc(desc.into());
+                app.set_list_meta(
+                    match p {
+                        Some(p) if !date.is_empty() => format!("{} обновил плейлист {date}", p.owner),
+                        Some(p) => p.owner.clone(),
+                        None => String::new(),
+                    }
+                    .into(),
+                );
+                if let Some(c) = p.and_then(|p| p.color) {
+                    app.set_list_tint(soft(c));
+                }
+            }
+        }
+        app.set_list_title(l.title.clone().into());
+        match self.st.borrow().list_key.as_deref() {
+            Some("dislikes") => app.set_list_kind("dislikes".into()),
+            Some("new-episodes") => app.set_list_kind("plain".into()),
+            _ => {}
+        }
+        self.show_album_about(l);
+        app.set_list_vk(self.st.borrow().list_key.as_deref().is_some_and(|k| k.starts_with("vk:")));
+        if l.playlist.is_some() && self.st.borrow().rename_key.is_some() && self.st.borrow().rename_key == self.st.borrow().list_key {
+            self.st.borrow_mut().rename_key = None;
+            app.set_list_edit_request(1);
+        }
+        app.set_pinned(self.list_target().is_some_and(|t| self.is_pinned(&t)));
+        if let Some(uri) = l.covers.first() {
+            let size = self.size_for(204.0);
+            let weak = self.ui.clone();
+            let key = self.st.borrow().list_key.clone();
+            self.images.get(&crate::api::pic(uri, size), size, move |img| {
+                with_ctx(|c| {
+                    if c.st.borrow().list_key == key {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.global::<App>().set_list_cover(img.clone());
+                        }
+                    }
+                })
+            });
+        }
+    }
+
+
+    pub(in crate::gui) fn list(&self) -> Option<Arc<Data>> {
+        self.st.borrow().list_shown.clone()
+    }
+
+
+    /// Вставляем или убираем одну строку, чтобы сохранить фильтр и загруженные обложки.
+    pub(in crate::gui) fn update_liked_rows(&self, old: &[Track], new: &[Track]) -> bool {
+        if old.len().abs_diff(new.len()) != 1 { return false; }
+        let added = new.len() > old.len();
+        let (long, short) = if added { (new, old) } else { (old, new) };
+        let i = long.iter().zip(short).position(|(a, b)| a.id != b.id).unwrap_or(short.len());
+        if !long[i + 1..].iter().zip(&short[i..]).all(|(a, b)| a.id == b.id) { return false; }
+        let mut st = self.st.borrow_mut();
+        let pos = st.view.partition_point(|&index| index < i);
+        if added {
+            for index in &mut st.view[pos..] { *index += 1; }
+            let q = self.ui().global::<App>().get_list_filter().to_lowercase();
+            if matches_track_filter(&long[i], &q) {
+                st.view.insert(pos, i);
+                drop(st);
+                self.tracks.insert(pos, self.track_item(&long[i]));
+            }
+        } else {
+            let visible = st.view.get(pos) == Some(&i);
+            if visible { st.view.remove(pos); }
+            for index in &mut st.view[pos..] { *index -= 1; }
+            drop(st);
+            if visible { self.tracks.remove(pos); }
+        }
+        true
+    }
+
+
+    pub(in crate::gui) fn apply_filter(self: &Rc<Self>) {
+        let Some(data) = self.list() else { return };
+        let Data::List(l) = &*data else { return };
+        let q = self.ui().global::<App>().get_list_filter().to_lowercase();
+        let view: Vec<usize> = l
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| matches_track_filter(t, &q))
+            .map(|(i, _)| i)
+            .collect();
+        // Строка с тем же треком обложку заново не попросит (#261).
+        let loaded: HashMap<SharedString, Image> = (0..self.tracks.row_count())
+            .filter_map(|i| self.tracks.row_data(i))
+            .filter(|r| r.cover.size().width > 0)
+            .map(|r| (r.id, r.cover))
+            .collect();
+        let mut items: Vec<TrackItem> = view
+            .iter()
+            .map(|&i| {
+                let mut item = self.track_item(&l.tracks[i]);
+                if let Some(cover) = loaded.get(&item.id) {
+                    item.cover = cover.clone();
+                }
+                item
+            })
+            .collect();
+        // «Диск N» — строка той же высоты, что и трек, поэтому строка трека сдвигается на число
+        // заголовков над ней, а счёт треков после заголовка идёт снова с 1. Только когда видны
+        // все треки: поиска по альбому нет.
+        let mut heads: Vec<DiskRow> = Vec::new();
+        if l.kind == ListKind::Album && view.len() == l.tracks.len() {
+            // «Сезон N» у подкаста и книги (`isNonMusic` оригинала).
+            let season = l.album.as_ref().is_some_and(|a| matches!(a.kind.as_str(), "podcast" | "audiobook" | "fairy-tale"));
+            let word = crate::i18n::tr(if season { "Сезон {number}" } else { "Диск {number}" });
+            let mut start = 0;
+            for (row, (item, t)) in items.iter_mut().zip(&l.tracks).enumerate() {
+                if let Some(n) = t.disk {
+                    heads.push(DiskRow { slot: (row + heads.len()) as i32, text: word.replace("{number}", &n.to_string()).into() });
+                    start = row;
+                }
+                if !heads.is_empty() {
+                    item.shift = heads.len() as i32;
+                    item.num = (row - start + 1) as i32;
+                }
+            }
+        }
+        album_about::set_episode_dates(l, &view, &mut items);
+        self.ui().global::<App>().set_list_disks(ModelRc::from(Rc::new(VecModel::from(heads))));
+        self.st.borrow_mut().view = view;
+        self.tracks.set_vec(items);
+        self.update_list_current();
+    }
+
+
+    pub(in crate::gui) fn view_track(&self, i: usize) -> Option<Track> {
+        let data = self.list()?;
+        let Data::List(l) = &*data else { return None };
+        let idx = *self.st.borrow().view.get(i)?;
+        l.tracks.get(idx).cloned()
+    }
+
+
+    pub(in crate::gui) fn list_id(l: &ListData, page: &str) -> String {
+        match (&l.playlist, &l.album, &l.artist) {
+            (Some(p), _, _) => format!("{}:{}", p.uid, p.kind),
+            (_, Some(a), _) => a.id.clone(),
+            (_, _, Some(a)) => a.id.clone(),
+            _ if l.kind == ListKind::Likes => "likes".into(),
+            _ => page.to_owned(),
+        }
+    }
+
+
+    pub(in crate::gui) fn shown_list_id(&self, list: &ListData) -> String {
+        Self::list_id(list, self.st.borrow().list_key.as_deref().unwrap_or_default())
+    }
+
+
+    /// Открытый список или исполнитель сейчас в плеере: «Слушать» в шапке ставит на паузу.
+    pub(in crate::gui) fn update_source(&self, source: &Source) {
+        let playing = |is: fn(ListKind) -> bool, id: &str| matches!(source, Source::List { kind, id: current, .. } if is(*kind) && current == id);
+        let list = self.list().is_some_and(|d| match &*d {
+            Data::List(l) if l.kind == ListKind::Artist => playing(|k| k == ListKind::Artist, &self.shown_list_id(l)),
+            Data::List(l) => playing(|k| k != ListKind::Artist, &self.shown_list_id(l)),
+            _ => false,
+        });
+        let artist = self.current_artist().is_some_and(|(id, _)| playing(|k| k == ListKind::Artist, &id));
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_list_source(list);
+        app.set_ar_source(artist);
+    }
+
+
+    pub(in crate::gui) fn update_list_current(&self) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let s = self.player.state();
+        let cur = (|| {
+            let data = self.list()?;
+            let Data::List(l) = &*data else { return None };
+            let Source::List { kind, id, .. } = &s.source else { return None };
+            if *kind != l.kind || *id != self.shown_list_id(l) {
+                return None;
+            }
+            let tid = &s.track.as_ref()?.id;
+            let st = self.st.borrow();
+            st.view.iter().position(|&i| l.tracks[i].id == *tid)
+        })();
+        app.set_list_current(cur.map(|i| i as i32).unwrap_or(-1));
+        self.update_source(&s.source);
+    }
+
+
+    /// «Слушать» в шапке списка.
+    pub(in crate::gui) fn play_header(self: &Rc<Self>) {
+        if self.ui().global::<App>().get_list_source() {
+            self.player.send(Cmd::PlayPause);
+        } else {
+            self.play_list(0);
+        }
+    }
+
+
+    pub(in crate::gui) fn request_cover(self: &Rc<Self>, i: usize) {
+        let Some(row) = self.tracks.row_data(i) else { return };
+        if row.cover.size().width > 0 {
+            return;
+        }
+        let Some(t) = self.view_track(i) else { return };
+        let size = self.size_for(40.0);
+        let Some(url) = crate::covers::track_url(&t, size) else { return };
+        let model = self.tracks.clone();
+        self.images.get_cancellable(&url, size, move |img| {
+            with_ctx(|c| {
+                if c.view_track(i).is_some_and(|x| x.id == t.id) {
+                    if let Some(mut row) = model.row_data(i) {
+                        row.cover = img.clone();
+                        model.set_row_data(i, row);
+                    }
+                }
+            })
+        });
+    }
+
+
+    pub(in crate::gui) fn play_list(self: &Rc<Self>, i: usize) {
+        let Some(data) = self.list() else { return };
+        let Data::List(l) = &*data else { return };
+        if l.tracks.is_empty() {
+            return;
+        }
+        if self.ui().global::<App>().get_list_current() == i as i32 {
+            self.player.send(Cmd::PlayPause);
+            return;
+        }
+        let start = self.st.borrow().view.get(i).copied().unwrap_or(0);
+        let wave = match (&l.playlist, &l.album, &l.artist) {
+            (Some(p), _, _) => Source::Seed { station: p.seed(), header: "Моя волна по плейлисту".into(), title: p.title.clone() },
+            (_, Some(a), _) => Source::Seed { station: format!("album:{}", a.id), header: "Моя волна по альбому".into(), title: a.title.clone() },
+            (_, _, Some(a)) => Source::Seed { station: format!("artist:{}", a.id), header: "Моя волна по исполнителю".into(), title: a.name.clone() },
+            _ => Source::Wave,
+        };
+        self.player.send(Cmd::PlayList {
+            source: Source::List { kind: l.kind, id: self.shown_list_id(l), title: l.title.clone() },
+            tracks: l.tracks.clone(),
+            start,
+            after: After::Wave(wave),
+        });
+        self.start();
+    }
+
+
+    /// Цель закрепа открытого списка; «Мне нравится» — плейлист 3 владельца.
+    pub(in crate::gui) fn list_target(&self) -> Option<String> {
+        let st = self.st.borrow();
+        match st.list_key.as_deref()? {
+            "likes" => Some(format!("playlist:{}:3", st.uid)),
+            "vk:likes" => Some("vk:likes".into()),
+            k if k.starts_with("vk:") => Some(k.to_string()),
+            k => Some(
+                k.strip_prefix("artist-tracks:")
+                    .or_else(|| k.strip_prefix("familiar:"))
+                    .map_or_else(|| k.to_string(), |id| format!("artist:{id}")),
+            ),
+        }
+    }
+
+
+    pub(in crate::gui) fn is_pinned(&self, target: &str) -> bool {
+        let st = self.st.borrow();
+        if target.starts_with("vk:") {
+            st.cfg.vk_pins.iter().any(|p| p.target == target)
+        } else {
+            st.ym_pins.iter().any(|p| p.target == target)
+        }
+    }
+
+
+    /// Свой открытый плейлист: (uid, kind, название).
+    pub(in crate::gui) fn own_playlist(&self) -> Option<(String, String, String)> {
+        let data = self.list()?;
+        let Data::List(l) = &*data else { return None };
+        let p = l.playlist.as_ref()?;
+        (p.uid == self.st.borrow().uid).then(|| (p.uid.clone(), p.kind.clone(), p.title.clone()))
+    }
+
+
+    /// После правки на сервере: перечитать плейлист, список плейлистов и коллекцию.
+    pub(in crate::gui) fn refresh_playlist(net: &Net, uid: &str, kind: &str) {
+        net.refresh(&format!("playlist:{uid}:{kind}"));
+        net.refresh("playlists");
+        net.refresh("collection");
+    }
+
+
+    /// `field` — `name` или `description`.
+    pub(in crate::gui) fn list_save(self: &Rc<Self>, field: &'static str, text: String) {
+        let Some((uid, kind, _)) = self.own_playlist() else { return };
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let text = text.trim().to_string();
+        if field == "name" {
+            if text.is_empty() || text == app.get_list_title().as_str() {
+                return;
+            }
+            app.set_list_title(text.clone().into());
+            let target = format!("playlist:{uid}:{kind}");
+            let mut pins = self.st.borrow().pins.clone();
+            if let Some(p) = pins.iter_mut().find(|p| p.target == target) {
+                p.title = text.clone();
+                self.set_pins(pins);
+            }
+        } else {
+            if text == app.get_list_desc_raw().as_str() {
+                return;
+            }
+            app.set_list_desc_raw(text.clone().into());
+            let shown = if text.is_empty() { format!("{} ...", crate::i18n::tr("Добавить описание")) } else { text.clone() };
+            app.set_list_desc(shown.into());
+        }
+        std::thread::spawn(move || {
+            match net.api.set_playlist_field(&uid, &kind, field, &text) {
+                Ok(()) => {}
+                Err(e) => {
+                    let what = if field == "name" { "Не удалось изменить название плейлиста" } else { "Не удалось изменить описание плейлиста" };
+                    net.say(format!("{}: {e}", crate::i18n::tr(what)));
+                }
+            }
+            Self::refresh_playlist(&net, &uid, &kind);
+            Self::reload_pins(&net);
+        });
+    }
+
+
+    pub(in crate::gui) fn reload_pins(net: &Net) {
+        if let Ok(p) = net.api.pins() {
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    c.st.borrow_mut().ym_pins = p;
+                    c.sync_pins();
+                })
+            });
+        }
+    }
+
+
+    pub(in crate::gui) fn list_change_cover(self: &Rc<Self>) {
+        let Some((uid, kind, _)) = self.own_playlist() else { return };
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let ui = self.ui();
+        let Some(path) = sys::pick_image(ui.window(), &crate::i18n::tr("Изменить обложку")) else { return };
+        std::thread::spawn(move || {
+            let res = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| {
+                // Ограничение оригинала: файл до 20 МБ.
+                if bytes.len() > 20_000_000 {
+                    return Err("файл больше 20 МБ".to_string());
+                }
+                net.api.upload_playlist_cover(&uid, &kind, &path, bytes)
+            });
+            if let Err(e) = res {
+                net.say(format!("{}: {e}", crate::i18n::tr("Не удалось изменить обложку плейлиста")));
+            }
+            Self::refresh_playlist(&net, &uid, &kind);
+            Self::reload_pins(&net);
+        });
+    }
+
+
+    pub(in crate::gui) fn list_remove_track(self: &Rc<Self>, row: usize) {
+        let Some((uid, kind, title)) = self.own_playlist() else { return };
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let Some(at) = self.st.borrow().view.get(row).copied() else { return };
+        let Some(t) = self.list().and_then(|d| match &*d {
+            Data::List(l) => l.tracks.get(at).cloned(),
+            _ => None,
+        }) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            match net.api.remove_from_playlist(&uid, &kind, &t) {
+                Ok(()) => net.say(format!("Трек «{}» удален из плейлиста «{title}»", t.title)),
+                Err(e) => net.say(format!("{}: {e}", crate::i18n::tr("Не удалось удалить трек из плейлиста"))),
+            }
+            Self::refresh_playlist(&net, &uid, &kind);
+        });
+    }
+
+
+    pub(in crate::gui) fn list_delete(self: &Rc<Self>) {
+        let Some((uid, kind, _)) = self.own_playlist() else { return };
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let target = format!("playlist:{uid}:{kind}");
+        if self.is_pinned(&target) {
+            let p: Vec<_> = self.st.borrow().pins.iter().filter(|p| p.target != target).cloned().collect();
+            self.set_pins(p);
+        }
+        self.go_back();
+        std::thread::spawn(move || {
+            if let Err(e) = net.api.delete_playlist(&uid, &kind) {
+                net.say(format!("{}: {e}", crate::i18n::tr("Не удалось удалить плейлист")));
+            }
+            net.refresh("playlists");
+            net.refresh("collection");
+            if let Ok(p) = net.api.pins() {
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_pins(p)));
+            }
+        });
+    }
+
+
+    pub(in crate::gui) fn list_like(self: &Rc<Self>) {
+        let Some(data) = self.list() else { return };
+        let Data::List(l) = &*data else { return };
+        if let Some(p) = &l.playlist {
+            let key = format!("playlist:{}:{}", p.uid, p.kind);
+            self.toggle_playlist_like(&key, &l.title);
+            return;
+        }
+        let Some(a) = &l.album else { return };
+        self.toggle_album_like(&a.id, &a.kind, &l.title, a.cover.as_deref());
+    }
+
+
+    /// Ссылка на открытый список или код для вставки на сайт.
+    pub(in crate::gui) fn list_link(&self, html: bool) -> Option<String> {
+        let data = self.list()?;
+        let Data::List(l) = &*data else { return None };
+        let uid = self.st.borrow().uid.clone();
+        let (page, frame) = match (&l.playlist, &l.album) {
+            (Some(p), _) => {
+                let owner = if p.login.is_empty() { &p.uid } else { &p.login };
+                (format!("users/{owner}/playlists/{}", p.kind), format!("playlist/{owner}/{}", p.kind))
+            }
+            (_, Some(a)) => (format!("album/{}", a.id), format!("album/{}", a.id)),
+            _ => (format!("users/{uid}/playlists/3"), format!("playlist/{uid}/3")),
+        };
+        let url = format!("https://music.yandex.ru/{page}");
+        Some(if html { iframe_code(&frame, 614, 450, &format!("<a href=\"{url}\">{}</a>", l.title)) } else { url })
+    }
+
+}

@@ -4,7 +4,7 @@ use crate::api::{self, Api, Track};
 use crate::config::log;
 use crate::landing::{self, LBlock, LCard};
 use crate::player::{After, Cmd, ListKind, Player, Shared, Source};
-use crate::save::{list_dir, Naming};
+use crate::save::list_dir;
 use crate::vk_api::VkApi;
 use crate::{now, sys, toast, App, Icons, PBlock, PCard, PPage, PRow, Pages, IMAGES};
 use chrono::{Datelike, NaiveDate};
@@ -757,7 +757,7 @@ fn menu(b: usize, i: usize) {
 }
 
 fn menu_action(n: i32) {
-    let Some((t, player, api)) = with(|s| s.menu_track.clone().map(|t| (t, s.player.clone(), s.api.clone()))).flatten() else { return };
+    let Some((t, player, _api)) = with(|s| s.menu_track.clone().map(|t| (t, s.player.clone(), s.api.clone()))).flatten() else { return };
     let is_vk = crate::vk_api::is_vk_track(&t.id);
     match n {
         0 => {
@@ -778,7 +778,7 @@ fn menu_action(n: i32) {
                 }
             });
         }
-        2 | 3 => player.send(Cmd::Enqueue { track: t, next: n == 2 }),
+        2 | 3 => player.send(Cmd::Enqueue { tracks: vec![t], next: n == 2 }),
         4 => sys::share(&crate::track_link(&t)),
         6 => {
             if !is_vk {
@@ -788,7 +788,7 @@ fn menu_action(n: i32) {
             }
         }
         7 => open_artists(&t.artist_list),
-        8 => player.send(Cmd::DislikeTrack(t)),
+        8 => player.send(Cmd::DislikeTrack(t, None)),
         _ => {}
     }
 }

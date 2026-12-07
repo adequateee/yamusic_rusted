@@ -1,0 +1,26 @@
+//! Неофициальный API Яндекс Музыки.
+
+pub mod auth;
+pub mod catalog;
+pub mod client;
+pub mod collection;
+pub mod history;
+pub mod landing;
+pub mod links;
+pub mod target;
+pub mod types;
+pub mod wave;
+pub mod ynison;
+
+pub use client::{iso_now, set_lang, Api, StreamUrl, QUALITY, STOPPED};
+pub use collection::ADD_TO_END;
+pub use types::{
+    album_card, album_kind_word, artist_card, pic, pic_wide, playlist_card, Account, Album, AlbumAbout, Artist, ArtistFull, Batch, Card, ChartTrack, Collection,
+    Lyrics, Mood, Named, Pin, Playlist, Res, Search, SearchLanding, SyncLine, Track, TrackInfo, WaveSession, WaveSettingGroup, WheelItem,
+    WAVE,
+};
+pub use wave::{allow_explicit, session_event, wave_key, ALLOW_EXPLICIT, LESS_AI};
+
+pub(crate) use types::parse_artist;
+
+pub use types::parse_track;
