@@ -71,7 +71,7 @@ pub struct Net {
     pub toast: Toast,
 }
 
-fn plural(n: u64, one: &str, few: &str, many: &str) -> String {
+pub fn plural(n: u64, one: &str, few: &str, many: &str) -> String {
     let (m10, m100) = (n % 10, n % 100);
     let w = if m10 == 1 && m100 != 11 {
         one
@@ -166,6 +166,17 @@ fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &str) -> Res<Data> {
                 artist: None,
             }))
         }
+        "new-episodes" => api.new_episodes().map(|(title, tracks)| {
+            Data::List(ListData {
+                kind: ListKind::Tracks,
+                title: if title.is_empty() { "Новые выпуски".into() } else { title },
+                covers: Vec::new(),
+                tracks,
+                playlist: None,
+                album: None,
+                artist: None,
+            })
+        }),
         "artist-tracks" | "familiar" => {
             let info = api.get_raw(&format!("/artists/{arg}/info"))?;
             let a = info.get("artist").and_then(crate::api::parse_artist).ok_or("нет данных об исполнителе")?;

@@ -4,7 +4,7 @@ import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, Pic, Shimmer, ExplicitMark, NavCircle, ScrollBar } from "widgets.slint";
 import { T, App, LBlock, LCard, LTab, ChartRow, TrackItem } from "state.slint";
 import { TrackRow, ChartLine } from "rows.slint";
-import { CarouselArrow } from "shelf.slint";
+import { CarouselArrow, CardPlay, PlaylistCardActions } from "shelf.slint";
 
 // Заголовок блока: 24/26, стрелка «Смотреть всё», описание 14/20, обложка 58 слева (Премьера).
 component LHeader inherits Rectangle {
@@ -135,19 +135,6 @@ component LTile inherits Rectangle {
         round: card.round;
         radius: Theme.radius-size-l;
         source: card.cover;
-        if ta.has-hover: Rectangle {
-            background: #00000033;
-            Rectangle {
-                x: card.round ? (parent.width - 48px) / 2 : 12px;
-                y: parent.height - 60px;
-                width: 48px;
-                height: 48px;
-                border-radius: 24px;
-                background: play-ta.has-hover ? #ffffff3d : #ffffff29;
-                Icon { source: Icons.play-filled; size: 48px; colorize: #ffffff; }
-                play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.play(); } }
-            }
-        }
     }
     // Чарт книг: место и движение слева от названия.
     if chart: Text {
@@ -228,6 +215,14 @@ component LTile inherits Rectangle {
         height: root.size;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.open(); }
+        if ta.has-hover && !root.card.round && root.card.playlist-target != "": PlaylistCardActions {
+            target: root.card.playlist-target;
+            title: root.card.title;
+        }
+        if ta.has-hover && (root.card.round || root.card.playlist-target == ""): CardPlay {
+            round: root.card.round;
+            clicked => { root.play(); }
+        }
     }
     TouchArea {
         y: root.size;

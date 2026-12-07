@@ -2,9 +2,11 @@
 
 slint::include_modules!();
 
+mod album_about;
 mod history_ui;
 mod keys;
 mod landing_ui;
+mod playlist_cards;
 mod track_about;
 mod track_card;
 
@@ -53,6 +55,9 @@ struct State {
     wheel: Vec<crate::api::WheelItem>,
     liked_albums: std::collections::HashSet<String>,
     liked_playlists: std::collections::HashSet<String>,
+    pending_playlist_likes: HashMap<String, Arc<()>>,
+    playlist_card_menu: Option<(String, String)>,
+    play_target_request: u64,
     /// «Смотреть всё»: ключ страницы, её вкладки и выбранная вкладка.
     grid_key: Option<String>,
     grid_titles: HashMap<String, String>,
@@ -236,6 +241,7 @@ impl Ctx {
         let ui = self.ui();
         ui.global::<App>().set_toast_has_cover(false);
         ui.global::<App>().set_toast(crate::i18n::tr(&msg.into()).into());
+        ui.global::<App>().set_toast_link(SharedString::new());
         let t = Timer::default();
         let weak = self.ui.clone();
         t.start(TimerMode::SingleShot, Duration::from_secs(4), move || {
@@ -451,6 +457,7 @@ impl Ctx {
                         Ok(keys) => c.st.borrow_mut().liked_playlists = keys.into_iter().collect(),
                         Err(e) => log(format!("понравившиеся плейлисты: {e}")),
                     }
+                    c.update_playlist_cards();
                     if let Some(on) = less_ai {
                         crate::api::LESS_AI.store(on, std::sync::atomic::Ordering::Relaxed);
                         app.set_less_ai(on);
@@ -500,6 +507,7 @@ impl Ctx {
             }
         }
         self.st.borrow_mut().pins = pins;
+        self.update_playlist_cards();
     }
 
     fn navigate(self: &Rc<Self>, page: Page, key: Option<String>, remember: bool) {
@@ -548,6 +556,7 @@ impl Ctx {
                         st.view.clear();
                         drop(st);
                         self.tracks.set_vec(Vec::new());
+                        app.set_list_disks(ModelRc::default());
                         app.set_list_filter(SharedString::new());
                         app.set_list_edit(0);
                         app.set_list_desc_raw(SharedString::new());
@@ -555,6 +564,12 @@ impl Ctx {
                         app.set_list_desc(SharedString::new());
                         app.set_list_meta(SharedString::new());
                         app.set_list_cover(Image::default());
+                        app.set_list_label(SharedString::new());
+                        app.set_list_label_id(SharedString::new());
+                        // Другой подкаст открывается на вкладке «О подкасте», как у оригинала.
+                        app.set_list_tab(0);
+                        app.set_list_tabs(ModelRc::default());
+                        app.set_list_about(ModelRc::default());
                     }
                 }
                 self.refresh_list();
@@ -598,7 +613,10 @@ impl Ctx {
             Page::History => self.enter_history(),
             Page::Grid => {
                 if let Some(k) = key {
-                    self.st.borrow_mut().grid_key = Some(k);
+                    let previous = self.st.borrow_mut().grid_key.replace(k.clone());
+                    if previous.as_ref() != Some(&k) {
+                        app.set_grid_label_popular(false);
+                    }
                 }
                 self.refresh_grid();
             }
@@ -612,10 +630,17 @@ impl Ctx {
         let app = ui.global::<App>();
         let Some(key) = self.st.borrow().grid_key.clone() else { return };
         let title = self.st.borrow().grid_titles.get(&key).cloned().unwrap_or_default();
+        let label_overview = key.starts_with("label:");
+        let label_releases = key.starts_with("label-releases:");
+        let by_popularity = app.get_grid_label_popular();
         app.set_grid_title(title.into());
         app.set_grid_tabs(ModelRc::default());
         app.set_grid_cards(ModelRc::default());
         app.set_grid_create(false);
+        app.set_grid_label(label_overview);
+        app.set_grid_label_sortable(label_releases);
+        app.set_grid_label_releases(ModelRc::default());
+        app.set_grid_label_artists(ModelRc::default());
         {
             let mut st = self.st.borrow_mut();
             st.grid.clear();
@@ -627,6 +652,7 @@ impl Ctx {
         std::thread::spawn(move || {
             let (block, arg) = key.split_once(':').unwrap_or((key.as_str(), ""));
             let one = |r: Result<Vec<Card>, String>| r.map(|c| vec![(String::new(), c)]);
+            let mut title = None;
             let res = match block {
                 "playlists" if vk_mode => match net.vk() {
                     Some(vk) => vk.playlists_all().map(|pls| {
@@ -635,8 +661,21 @@ impl Ctx {
                     }),
                     None => Err("Войдите в VK Музыку".into()),
                 },
+                "nm-category" => one(net.api.nonmusic_category(arg).map(|(t, c)| {
+                    title = Some(t).filter(|t| !t.is_empty());
+                    c
+                })),
+                "shelf" => net.api.bookshelf(),
                 "playlists" => net.api.collection_tabs("playlists-liked-and-playlists-created"),
                 "albums" => net.api.collection_tabs("albums-liked-and-albums-presaved"),
+                "label" => (|| {
+                    Ok(vec![
+                        (String::new(), net.api.label_albums(arg, 12, false)?),
+                        (String::new(), net.api.label_artists(arg, 12)?),
+                    ])
+                })(),
+                "label-releases" => one(net.api.label_albums(arg, 100, by_popularity)),
+                "label-artists" => one(net.api.label_artists(arg, 100)),
                 // Как у оригинала: «Студийные альбомы» ведут на discography-albums, а не на все альбомы.
                 "ar-studio" => one(net.api.artist_albums(arg, "discography-albums")),
                 "ar-albums" => one(net.api.artist_albums(arg, "direct-albums")),
@@ -648,10 +687,22 @@ impl Ctx {
             };
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
-                    if c.ui().global::<App>().get_page() != Page::Grid || c.st.borrow().grid_key.as_deref() != Some(key.as_str()) {
+                    let ui = c.ui();
+                    let app = ui.global::<App>();
+                    if app.get_page() != Page::Grid || c.st.borrow().grid_key.as_deref() != Some(key.as_str())
+                        || (label_releases && app.get_grid_label_popular() != by_popularity) {
                         return;
                     }
+                    if let Some(title) = title {
+                        c.st.borrow_mut().grid_titles.insert(key.clone(), title.clone());
+                        app.set_grid_title(title.into());
+                    }
                     match res {
+                        Ok(tabs) if label_overview => {
+                            let mut cards = tabs.into_iter().map(|(_, cards)| cards);
+                            app.set_grid_label_releases(c.card_model("label-releases", &cards.next().unwrap_or_default(), 191.0));
+                            app.set_grid_label_artists(c.card_model("label-artists", &cards.next().unwrap_or_default(), 191.0));
+                        }
                         Ok(tabs) => {
                             c.st.borrow_mut().grid = tabs;
                             c.show_grid_tab();
@@ -709,6 +760,7 @@ impl Ctx {
                                 round: true,
                                 explicit: false,
                                 target: format!("artist:{}", a.id),
+                                kind: String::new(),
                             })
                             .collect();
                         let model = c.card_model("my-artists", &cards, 178.0);
@@ -907,7 +959,11 @@ impl Ctx {
         app.set_playlist_tab(tab as i32);
         let model = Rc::new(VecModel::from(
             pls.iter()
-                .map(|p| CardItem { title: p.title.clone().into(), ..Default::default() })
+                .map(|p| CardItem {
+                    title: p.title.clone().into(),
+                    playlist_target: playlist_cards::card_target(&format!("playlist:{}:{}", p.uid, p.kind), ""),
+                    ..Default::default()
+                })
                 .collect::<Vec<_>>(),
         ));
         app.set_playlists(ModelRc::from(model.clone()));
@@ -952,6 +1008,10 @@ impl Ctx {
             artist_names: ModelRc::from(Rc::new(VecModel::from(
                 t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect::<Vec<_>>(),
             ))),
+            shift: 0,
+            num: 0,
+            date: SharedString::new(),
+            soon: false,
         }
     }
 
@@ -1001,6 +1061,7 @@ impl Ctx {
         app.set_list_year(SharedString::new());
         app.set_list_likes(SharedString::new());
         app.set_list_label(SharedString::new());
+        app.set_list_label_id(SharedString::new());
         app.set_list_own(false);
         app.set_list_artist_cover(Image::default());
         app.set_list_tint(Color::from_argb_u8(0, 0, 0, 0));
@@ -1029,6 +1090,7 @@ impl Ctx {
                 app.set_list_year(a.and_then(|a| a.year).map(|y| y.to_string()).unwrap_or_default().into());
                 app.set_list_likes(a.map(|a| group_digits(a.likes)).unwrap_or_default().into());
                 app.set_list_label(a.map(|a| a.label.clone()).unwrap_or_default().into());
+                app.set_list_label_id(a.and_then(|a| a.label_id).map(|id| id.to_string()).unwrap_or_default().into());
                 app.set_list_liked(a.is_some_and(|a| self.st.borrow().liked_albums.contains(&a.id)));
                 if let Some(c) = l.tracks.first().and_then(|t| t.color) {
                     app.set_list_tint(soft(c));
@@ -1083,6 +1145,7 @@ impl Ctx {
             Some("new-episodes") => app.set_list_kind("plain".into()),
             _ => {}
         }
+        self.show_album_about(l);
         app.set_list_vk(self.st.borrow().list_key.as_deref().is_some_and(|k| k.starts_with("vk:")));
         if l.playlist.is_some() && self.st.borrow().rename_key.is_some() && self.st.borrow().rename_key == self.st.borrow().list_key {
             self.st.borrow_mut().rename_key = None;
@@ -1153,7 +1216,7 @@ impl Ctx {
             .filter(|r| r.cover.size().width > 0)
             .map(|r| (r.id, r.cover))
             .collect();
-        let items: Vec<TrackItem> = view
+        let mut items: Vec<TrackItem> = view
             .iter()
             .map(|&i| {
                 let mut item = self.track_item(&l.tracks[i]);
@@ -1163,6 +1226,28 @@ impl Ctx {
                 item
             })
             .collect();
+        // «Диск N» — строка той же высоты, что и трек, поэтому строка трека сдвигается на число
+        // заголовков над ней, а счёт треков после заголовка идёт снова с 1. Только когда видны
+        // все треки: поиска по альбому нет.
+        let mut heads: Vec<DiskRow> = Vec::new();
+        if l.kind == ListKind::Album && view.len() == l.tracks.len() {
+            // «Сезон N» у подкаста и книги (`isNonMusic` оригинала).
+            let season = l.album.as_ref().is_some_and(|a| matches!(a.kind.as_str(), "podcast" | "audiobook" | "fairy-tale"));
+            let word = crate::i18n::tr(if season { "Сезон {number}" } else { "Диск {number}" });
+            let mut start = 0;
+            for (row, (item, t)) in items.iter_mut().zip(&l.tracks).enumerate() {
+                if let Some(n) = t.disk {
+                    heads.push(DiskRow { slot: (row + heads.len()) as i32, text: word.replace("{number}", &n.to_string()).into() });
+                    start = row;
+                }
+                if !heads.is_empty() {
+                    item.shift = heads.len() as i32;
+                    item.num = (row - start + 1) as i32;
+                }
+            }
+        }
+        album_about::set_episode_dates(l, &view, &mut items);
+        self.ui().global::<App>().set_list_disks(ModelRc::from(Rc::new(VecModel::from(heads))));
         self.st.borrow_mut().view = view;
         self.tracks.set_vec(items);
         self.update_list_current();
@@ -2084,6 +2169,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             wheel: Vec::new(),
             liked_albums: Default::default(),
             liked_playlists: Default::default(),
+            pending_playlist_likes: HashMap::new(),
+            playlist_card_menu: None,
+            play_target_request: 0,
             grid_key: None,
             grid_titles: HashMap::new(),
             grid: Vec::new(),
@@ -2343,6 +2431,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 
     register_extra(&app);
     landing_ui::register(&app);
+    playlist_cards::register(&app);
     history_ui::register(&app);
     track_about::register(&app);
     landing_ui::load_concert_assets(&app);
@@ -2831,6 +2920,7 @@ fn card_from_artist(a: &crate::api::Artist) -> Card {
         round: true,
         explicit: false,
         target: format!("artist:{}", a.id),
+        kind: String::new(),
     }
 }
 
@@ -2844,6 +2934,7 @@ fn card_from_album(a: &Album) -> Card {
         round: false,
         explicit: false,
         target: format!("album:{}", a.id),
+        kind: a.kind.clone(),
     }
 }
 
@@ -2857,6 +2948,7 @@ fn card_from_playlist(p: &Playlist) -> Card {
         round: false,
         explicit: false,
         target: format!("playlist:{}:{}", p.uid, p.kind),
+        kind: String::new(),
     }
 }
 
@@ -2991,6 +3083,10 @@ impl Ctx {
             st.started = false;
             st.uid.clear();
             st.pins.clear();
+            st.liked_playlists.clear();
+            st.pending_playlist_likes.clear();
+            st.playlist_card_menu = None;
+            st.play_target_request = st.play_target_request.wrapping_add(1);
             st.history.clear();
             st.forward.clear();
         }
@@ -3365,7 +3461,7 @@ impl Ctx {
     }
 
     fn menu_entry(&self, id: &str, text: &str, icon: Image, submenu: bool) -> MenuEntry {
-        MenuEntry { id: id.into(), text: crate::i18n::tr(text).into(), icon, submenu }
+        MenuEntry { id: id.into(), text: crate::i18n::tr(text).into(), icon, submenu, checked: false }
     }
 
     // ---------- карточки ----------
@@ -3375,6 +3471,7 @@ impl Ctx {
             .iter()
             .map(|c| CardItem {
                 title: c.title.clone().into(),
+                playlist_target: playlist_cards::card_target(&c.target, &c.kind),
                 subtitle: c.subtitle.clone().into(),
                 round: c.round,
                 year: c.year.clone().into(),
@@ -3403,15 +3500,19 @@ impl Ctx {
     }
 
     fn open_target(self: &Rc<Self>, target: &str, title: &str) {
-        let (kind, _) = target.split_once(':').unwrap_or(("", ""));
+        let (kind, _) = target.split_once(':').unwrap_or((target, ""));
         match kind {
-            "album" | "playlist" => {
+            "album" | "playlist" | "new-episodes" => {
                 let key = if target.starts_with("playlist:vk_") {
                     format!("vk:{target}")
                 } else {
                     target.to_string()
                 };
                 self.navigate(Page::List, Some(key), true);
+            }
+            "shelf" | "nm-category" => {
+                self.st.borrow_mut().grid_titles.entry(target.to_string()).or_insert_with(|| title.to_string());
+                self.navigate(Page::Grid, Some(target.to_string()), true);
             }
             "artist" => self.navigate(Page::Artist, Some(target.to_string()), true),
             "tag" => {
@@ -3653,7 +3754,10 @@ impl Ctx {
         if tracks.is_empty() {
             return;
         }
-        if self.player.state().track.as_ref().map(|t| t.id.as_str()) == tracks.get(start).map(|t| t.id.as_str()) {
+        let playing = self.player.state();
+        let same_playlist = matches!(&playing.source, Source::List { kind: ListKind::Playlist, id: current, .. } if current == id);
+        if playing.track.as_ref().map(|t| t.id.as_str()) == tracks.get(start).map(|t| t.id.as_str())
+            && (kind != ListKind::Playlist || same_playlist) {
             self.player.send(Cmd::PlayPause);
             return;
         }
@@ -3923,7 +4027,7 @@ impl Ctx {
         if !is_vk && !likes && !app.get_list_own() {
             items.push(self.menu_entry(
                 "list-like",
-                if liked { "Удалить из коллекции" } else { "Нравится" },
+                playlist_cards::like_label(l.album.as_ref().map(|a| a.kind.as_str()), liked),
                 if liked { icons.get_m_liked() } else { icons.get_m_like() },
                 false,
             ));
@@ -4231,38 +4335,44 @@ impl Ctx {
     fn list_like(self: &Rc<Self>) {
         let Some(data) = self.list() else { return };
         let Data::List(l) = &*data else { return };
-        let Some(net) = self.st.borrow().net.clone() else { return };
-        let uid = self.st.borrow().uid.clone();
+        if let Some(p) = &l.playlist {
+            let key = format!("playlist:{}:{}", p.uid, p.kind);
+            self.toggle_playlist_like(&key, &l.title);
+            return;
+        }
+        let Some(a) = &l.album else { return };
+        self.toggle_album_like(&a.id, &a.kind, &l.title, a.cover.as_deref());
+    }
+
+    /// Тост подписки на подкаст, книгу или сказку, как BaseNotificationLike: «Подкаст {название}
+    /// добавлен в Коллекцию»; название ведёт на страницу, «Коллекцию» — в коллекцию.
+    fn subscribe_toast(self: &Rc<Self>, kind: &str, title: &str, id: &str, cover: Option<&str>, liked: bool) {
+        let (pre, mid) = match (kind, liked) {
+            ("audiobook", true) => ("Аудиокнига", "добавлена в"),
+            ("audiobook", false) => ("Аудиокнига", "удалена из"),
+            ("fairy-tale", true) => ("Сказка", "добавлена в"),
+            ("fairy-tale", false) => ("Сказка", "удалена из"),
+            (_, true) => ("Подкаст", "добавлен в"),
+            (_, false) => ("Подкаст", "удален из"),
+        };
+        self.toast(pre);
         let ui = self.ui();
         let app = ui.global::<App>();
-        let (kind, id, key) = match (&l.playlist, &l.album) {
-            (Some(p), _) => ("playlists", format!("{}:{}", p.uid, p.kind), format!("playlist:{}:{}", p.uid, p.kind)),
-            (_, Some(a)) => ("albums", a.id.clone(), a.id.clone()),
-            _ => return,
-        };
-        let liked = !app.get_list_liked();
-        app.set_list_liked(liked);
-        {
-            let st = &mut *self.st.borrow_mut();
-            let set = if kind == "albums" { &mut st.liked_albums } else { &mut st.liked_playlists };
-            if liked {
-                set.insert(key);
-            } else {
-                set.remove(&key);
-            }
-        }
-        let title = l.title.clone();
-        std::thread::spawn(move || {
-            let saved = net.api.like_entity(&uid, kind, &id, !liked);
-            if saved.is_ok() && kind == "albums" {
-                net.refresh("collection");
-            }
-            net.say(match saved {
-                Ok(()) if liked => format!("«{title}» в коллекции"),
-                Ok(()) => format!("«{title}» удалён из коллекции"),
-                Err(e) => format!("Не удалось сохранить: {e}"),
+        app.set_toast_title(title.into());
+        app.set_toast_mid(crate::i18n::tr(mid).into());
+        app.set_toast_link(crate::i18n::tr(if liked { "Коллекцию" } else { "Коллекции" }).into());
+        app.set_toast_target(format!("album:{id}").into());
+        app.set_toast_cover(Image::default());
+        app.set_toast_has_cover(true);
+        let size = self.size_for(40.0);
+        if let Some(url) = cover.map(|c| crate::api::pic(c, size)) {
+            let w = self.ui.clone();
+            self.images.get(&url, size, move |img| {
+                if let Some(ui) = w.upgrade() {
+                    ui.global::<App>().set_toast_cover(img.clone());
+                }
             });
-        });
+        }
     }
 
     /// Ссылка на открытый список или код для вставки на сайт.
@@ -4386,6 +4496,21 @@ impl Ctx {
     }
 
     fn menu_action(self: &Rc<Self>, id: &str) {
+        if let Some(action) = id.strip_prefix("playlist-card-") {
+            self.playlist_card_menu_action(action);
+            return;
+        }
+        if matches!(id, "label-sort-popular" | "label-sort-date") {
+            let ui = self.ui();
+            let app = ui.global::<App>();
+            let by_popularity = id == "label-sort-popular";
+            if app.get_page() == Page::Grid && app.get_grid_label_sortable()
+                && app.get_grid_label_popular() != by_popularity {
+                app.set_grid_label_popular(by_popularity);
+                self.refresh_grid();
+            }
+            return;
+        }
         if let Some(rest) = id.strip_prefix("vkpin:") {
             if let Some((block, idx)) = rest.rsplit_once(':') {
                 if let Ok(i) = idx.parse::<usize>() {
@@ -4883,6 +5008,7 @@ impl Ctx {
                 st.view.clear();
                 drop(st);
                 self.tracks.set_vec(Vec::new());
+                app.set_list_disks(ModelRc::default());
                 app.set_list_cover(Image::default());
                 app.set_list_artist_cover(Image::default());
             }
@@ -4917,6 +5043,13 @@ impl Ctx {
             Page::Trends | Page::Concerts | Page::Nonmusic => {
                 drop(st);
                 self.release_landing();
+            }
+            Page::Grid => {
+                st.cards.remove("label-releases");
+                st.cards.remove("label-artists");
+                drop(st);
+                app.set_grid_label_releases(ModelRc::default());
+                app.set_grid_label_artists(ModelRc::default());
             }
             Page::Chart => {
                 drop(st);
@@ -5175,8 +5308,29 @@ fn register_extra(app: &App) {
     app.on_list_remove_track(|i| with_ctx(|c| c.list_remove_track(i.max(0) as usize)));
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));
+    app.on_toast_open(|collection| {
+        with_ctx(|c| {
+            if collection {
+                c.navigate(Page::Collection, None, true);
+            } else {
+                let target = c.ui().global::<App>().get_toast_target().to_string();
+                c.navigate(Page::List, Some(target), true);
+            }
+        })
+    });
     app.on_open_grid(|block, title| {
         with_ctx(|c| {
+            if matches!(block.as_str(), "label-releases" | "label-artists") {
+                let key = {
+                    let st = c.st.borrow();
+                    let Some(id) = st.grid_key.as_deref().and_then(|key| key.strip_prefix("label:")) else { return };
+                    format!("{block}:{id}")
+                };
+                let label = c.ui().global::<App>().get_grid_title();
+                c.st.borrow_mut().grid_titles.insert(key.clone(), format!("{title} {label}"));
+                c.navigate(Page::Grid, Some(key), true);
+                return;
+            }
             // Полки исполнителя запоминают его id: страница должна открываться и из истории.
             let key = match c.current_artist() {
                 Some((id, _)) if block.starts_with("ar-") => format!("{block}:{id}"),
@@ -5185,6 +5339,29 @@ fn register_extra(app: &App) {
             c.st.borrow_mut().grid_titles.insert(key.clone(), title.to_string());
             c.navigate(Page::Grid, Some(key), true);
         })
+    });
+    app.on_share_label(|| {
+        with_ctx(|c| {
+            let url = {
+                let st = c.st.borrow();
+                let Some(id) = st.grid_key.as_deref().and_then(|key| key.strip_prefix("label:")) else { return };
+                format!("https://music.yandex.ru/label/{id}")
+            };
+            sys::copy_text(&url);
+            c.toast("Ссылка скопирована");
+        });
+    });
+    app.on_open_label_sort(|x, y| {
+        with_ctx(|c| {
+            let ui = c.ui();
+            let app = ui.global::<App>();
+            let by_popularity = app.get_grid_label_popular();
+            let mut popular = c.menu_entry("label-sort-popular", "По популярности", Image::default(), false);
+            popular.checked = by_popularity;
+            let mut date = c.menu_entry("label-sort-date", "По дате выхода", Image::default(), false);
+            date.checked = !by_popularity;
+            c.show_menu(vec![popular, date], x, y, true);
+        });
     });
     app.on_select_grid_tab(|i| {
         with_ctx(|c| {

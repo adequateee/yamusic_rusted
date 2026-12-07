@@ -7,6 +7,7 @@ use crate::player::{After, Cmd, ListKind, Player, Shared, Source};
 use crate::save::{list_dir, Naming};
 use crate::vk_api::VkApi;
 use crate::{now, sys, toast, App, Icons, PBlock, PCard, PPage, PRow, Pages, IMAGES};
+use chrono::{Datelike, NaiveDate};
 use serde_json::Value;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -107,6 +108,8 @@ struct Block {
     bg: Option<[u8; 3]>,
     liked: bool,
     disliked: bool,
+    /// Выпуски подкаста: под названием дата.
+    dates: bool,
 }
 
 impl Block {
@@ -1044,11 +1047,53 @@ fn prow(t: &Track, pos: Option<&String>) -> PRow {
     }
 }
 
+/// «Сегодня», «Вчера», «24 ноября», у прошлых лет с годом.
+fn episode_day(day: NaiveDate, today: NaiveDate) -> String {
+    if day == today {
+        return "Сегодня".into();
+    }
+    if today.pred_opt() == Some(day) {
+        return "Вчера".into();
+    }
+    let text = format!("{} {}", day.day(), landing::MONTHS[day.month0() as usize]);
+    if day.year() == today.year() { text } else { format!("{text} {} г.", day.year()) }
+}
+
+/// Текст вкладки «О подкасте», «О книге», «О сказке».
+fn about_text(a: &api::Album, about: &api::AlbumAbout) -> String {
+    let mut out = vec![about.description.clone()];
+    let names = a.artist_list.iter().map(|x| x.name.as_str()).collect::<Vec<_>>();
+    if !names.is_empty() {
+        out.push(format!("{}: {}", if names.len() > 1 { "Чтецы" } else { "Чтец" }, names.join(", ")));
+    }
+    let labels = about.labels.iter().map(|l| l.1.as_str()).collect::<Vec<_>>();
+    if !labels.is_empty() {
+        let title = match (a.kind.as_str(), labels.len() > 1) {
+            ("podcast", false) => "Издатель",
+            ("podcast", true) => "Издатели",
+            (_, false) => "Лейбл",
+            (_, true) => "Лейблы",
+        };
+        out.push(format!("{title}: {}", labels.join(", ")));
+    }
+    if about.explicit {
+        out.push("Возрастное ограничение: 18+".into());
+    }
+    out.retain(|s| !s.is_empty());
+    out.join("\n\n")
+}
+
 /// Блок на экране с треками `rows`; у продолжения длинного списка нет заголовка.
 fn pblock(b: &Block, rows: Range<usize>, icons: &Icons) -> PBlock {
-    let first = rows.start == 0;
+    let first = rows.start;
     let cards: Vec<PCard> = b.shown_cards().iter().map(|c| pcard(c, icons)).collect();
     let mut rows: Vec<PRow> = rows.map(|i| prow(&b.tracks[i], b.pos.get(i))).collect();
+    if b.dates {
+        let today = chrono::Local::now().date_naive();
+        for (row, t) in rows.iter_mut().zip(&b.tracks[first..]) {
+            row.subtitle = t.pub_date.map(|day| episode_day(day, today)).unwrap_or_default().into();
+        }
+    }
     // В альбоме оригинал подписывает только треки с другим составом исполнителей.
     if b.kind == NUMBERED {
         rows.iter_mut().filter(|r| r.subtitle.as_str() == b.subtitle).for_each(|r| r.subtitle = "".into());
@@ -1056,9 +1101,9 @@ fn pblock(b: &Block, rows: Range<usize>, icons: &Icons) -> PBlock {
     let chips: Vec<SharedString> = b.tabs.iter().map(|t| SharedString::from(t.0.as_str())).collect();
     PBlock {
         kind: b.kind,
-        title: if first { b.title.clone().into() } else { SharedString::default() },
+        title: if first == 0 { b.title.clone().into() } else { SharedString::default() },
         subtitle: b.subtitle.clone().into(),
-        more: first && b.more.is_some(),
+        more: first == 0 && b.more.is_some(),
         cards: ModelRc::from(Rc::new(VecModel::from(cards))),
         rows: ModelRc::from(Rc::new(VecModel::from(rows))),
         chips: ModelRc::from(Rc::new(VecModel::from(chips))),
@@ -1345,10 +1390,27 @@ fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &Key) -> Result<PageData
                 ..Block::new(ALBUM_HEAD, &a.title)
             };
             let pos = (1..=tracks.len()).map(|n| n.to_string()).collect();
-            let list = Block { kind: NUMBERED, pos, subtitle: a.artists.clone(), ..Block::tracks("", tracks) };
+            let podcast = a.kind == "podcast";
+            let episodes = if podcast { crate::net::plural(tracks.len() as u64, "выпуск", "выпуска", "выпусков") } else { "Оглавление".into() };
+            let list = Block { kind: NUMBERED, pos, subtitle: a.artists.clone(), dates: podcast, ..Block::tracks("", tracks) };
             let cover = LCard { covers: a.cover.iter().cloned().collect(), ..Default::default() };
             let wave = Block { subtitle: a.title.clone(), bg, cards: vec![cover], ..Block::new(WAVE, "Моя волна по альбому") };
-            PageData { overlay: true, has_search: true, entity: Entity::Album(a.id.clone()), ..PageData::new(&a.title, vec![head, list, wave]) }
+            let mut d = PageData { overlay: true, has_search: true, entity: Entity::Album(a.id.clone()), ..PageData::new(&a.title, vec![head]) };
+            match &a.about {
+                Some(about) => {
+                    let title = match a.kind.as_str() {
+                        "podcast" => "О подкасте",
+                        "audiobook" => "О книге",
+                        _ => "О сказке",
+                    };
+                    let text = Block { text: about_text(&a, about), ..Block::new(TEXT, "") };
+                    let tabs = vec![(episodes, vec![list, wave]), (title.to_string(), vec![text])];
+                    d.head.push(Block { tabs: tabs.iter().map(|t| (t.0.clone(), Vec::new())).collect(), ..Block::new(CHIPS, "") });
+                    d.tabs = tabs;
+                }
+                None => d.head.extend([list, wave].into_iter().filter(|b| !b.is_empty())),
+            }
+            d
         }
         Key::Playlist(u, k) => {
             let (p, tracks) = api.playlist(u, k)?;

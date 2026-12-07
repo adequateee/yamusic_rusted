@@ -2,6 +2,14 @@
 // Rust пишет сюда данные и подписывается на колбэки.
 
 export enum Page { wave, search, trends, concerts, nonmusic, collection, list, artist, artists, settings, grid, chart, history }
+export enum PlaylistCardAction { play, pin, like, trailer, menu }
+
+export struct PlaylistCardState {
+    pinned: bool,
+    liked: bool,
+    can-like: bool,
+    trailer: bool,
+}
 
 // Строка окна «Горячие клавиши»: подпись и клавиши по ячейкам («—» — пусто).
 export struct ShortcutItem {
@@ -20,6 +28,27 @@ export struct TrackItem {
     best: bool,
     available: bool,
     artist-names: [string],
+    // Альбом из нескольких дисков: сколько заголовков «Диск N» выше строки (на столько строк
+    // она ниже) и номер трека внутри диска; 0 — номер по порядку списка.
+    shift: int,
+    num: int,
+    // Дата выпуска на странице подкаста — вместо исполнителей; «Сегодня» и «Вчера» подсвечены.
+    date: string,
+    soon: bool,
+}
+
+// Заголовок «Диск N» («Сезон N» у подкаста) в списке альбома: место среди строк и текст.
+export struct DiskRow {
+    slot: int,
+    text: string,
+}
+
+// Строка сведений на вкладке «О подкасте» / «О книге»: подпись и значения; значение с id —
+// ссылка на страницу лейбла.
+export struct AboutLine {
+    title: string,
+    items: [string],
+    ids: [string],
 }
 
 export struct PinItem {
@@ -31,6 +60,8 @@ export struct PinItem {
 
 export struct CardItem {
     title: string,
+    // Действия при наведении: playlist:UID:KIND или album:ID:тип, у исполнителя artist:ID.
+    playlist-target: string,
     subtitle: string,
     cover: image,
     round: bool,
@@ -81,6 +112,8 @@ export struct LTab {
 // Карточка блока лендинга; блоку нужны только свои поля.
 export struct LCard {
     title: string,
+    // Действия при наведении: playlist:UID:KIND или album:ID:тип, у исполнителя artist:ID.
+    playlist-target: string,
     subtitle: string,
     sub2: string,
     extra: string,
@@ -133,6 +166,7 @@ export struct MenuEntry {
     text: string,
     icon: image,
     submenu: bool,
+    checked: bool,
 }
 
 export struct WaveOption {
@@ -190,6 +224,13 @@ export global App {
     // так окно рисуется целиком после переноса на другой монитор.
     in property <bool> repaint;
     in property <string> toast;
+    // Тост подписки (BaseNotificationLike): `toast` — начало, дальше название (ссылка на
+    // `toast-target`), середина и ссылка на коллекцию. Пустая `toast-link` — обычный тост.
+    in property <string> toast-title;
+    in property <string> toast-mid;
+    in property <string> toast-link;
+    in property <string> toast-target;
+    callback toast-open(bool);
     in property <image> toast-cover;
     in property <bool> toast-has-cover;
     // Новая версия на GitHub (src/update.rs): пусто — обновлений нет.
@@ -290,6 +331,7 @@ export global App {
     in property <string> list-year;
     in property <string> list-likes;
     in property <string> list-label;
+    in property <string> list-label-id;
     in property <bool> list-own;
     // Правка своего плейлиста: 0 — нет, 1 — название, 2 — описание (поле названия тоже открыто).
     in-out property <int> list-edit;
@@ -306,9 +348,17 @@ export global App {
     in property <image> list-artist-cover;
     in property <color> list-tint: #00000000;
     in property <[TrackItem]> tracks;
+    in property <[DiskRow]> list-disks;
     in property <bool> list-loading;
     in property <int> list-current: -1;
     in-out property <string> list-filter;
+    // Подкаст, книга, сказка: подписи вкладок «О …» и списка (у музыки пусто), открытая вкладка
+    // (0 — «О …», по умолчанию, как у оригинала), сведения и «Последние выпуски» у подкаста.
+    // Описание — в list-desc.
+    in property <[string]> list-tabs;
+    in-out property <int> list-tab;
+    in property <[AboutLine]> list-about;
+    in property <bool> list-podcast;
 
     // Коллекция
     in property <bool> coll-loading: true;
@@ -470,7 +520,14 @@ export global App {
     in property <int> grid-tab;
     in property <[CardItem]> grid-cards;
     in property <bool> grid-create;
+    in property <bool> grid-label;
+    in property <bool> grid-label-sortable;
+    in property <bool> grid-label-popular;
+    in property <[CardItem]> grid-label-releases;
+    in property <[CardItem]> grid-label-artists;
     callback open-grid(string, string);
+    callback share-label();
+    callback open-label-sort(length, length);
     callback select-grid-tab(int);
 
     // Обложка на всё окно (ImageSliderModal оригинала).
@@ -585,6 +642,9 @@ export global App {
     callback open-suggest(int);
     callback open-card(string, int);
     callback open-card-menu(string, int, length, length);
+    in property <int> playlist-card-revision;
+    pure callback playlist-card-state(string, int) -> PlaylistCardState;
+    callback playlist-card-action(PlaylistCardAction, string, string, length, length);
     callback play-chart(int);
     callback like-chart(int);
     callback play-result(int);
