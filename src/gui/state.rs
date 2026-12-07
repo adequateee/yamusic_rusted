@@ -1,0 +1,117 @@
+//! Состояние интерфейса окна десктопа.
+
+use super::*;
+
+pub(super) const SEARCH_TRACK_KIND: &str = "track";
+
+pub(super) struct ListDownload {
+    pub(super) uid: String,
+    pub(super) list_key: String,
+    pub(super) stop: Arc<AtomicBool>,
+}
+
+impl ListDownload {
+    pub(super) fn stop_for(&self, uid: &str, list_key: Option<&str>) -> Option<&AtomicBool> {
+        let key = list_key?;
+        (self.uid == uid && self.list_key == Self::key(uid, key)).then_some(&self.stop)
+    }
+
+    pub(super) fn key(uid: &str, key: &str) -> String {
+        if key == "likes" { format!("playlist:{uid}:3") } else { key.to_string() }
+    }
+}
+
+pub(super) struct State {
+    pub(super) cfg: Config,
+    pub(super) dark: bool,
+    pub(super) uid: String,
+    /// Пока пользователь ничего не включил, плеер показывается пустым — как в официальном приложении.
+    pub(super) started: bool,
+    pub(super) wheel: Vec<crate::api::WheelItem>,
+    pub(super) liked_albums: std::collections::HashSet<String>,
+    pub(super) liked_playlists: std::collections::HashSet<String>,
+    pub(super) pending_playlist_likes: HashMap<String, Arc<()>>,
+    pub(super) playlist_card_menu: Option<(String, String)>,
+    pub(super) play_target_request: u64,
+    /// «Смотреть всё»: ключ страницы, её вкладки и выбранная вкладка.
+    pub(super) grid_key: Option<String>,
+    pub(super) grid_titles: HashMap<String, String>,
+    pub(super) grid: Vec<(String, Vec<Card>)>,
+    pub(super) grid_tab: usize,
+    pub(super) net: Option<Net>,
+    pub(super) ym_pins: Vec<Pin>,
+    pub(super) pins: Vec<Pin>,
+    pub(super) playlists: Vec<Playlist>,
+    pub(super) albums: Vec<Album>,
+    pub(super) coll_shown: Option<Arc<Data>>,
+    pub(super) pl_tab: usize,
+    pub(super) album_tab: usize,
+    pub(super) list_key: Option<String>,
+    pub(super) list_shown: Option<Arc<Data>>,
+    pub(super) view: Vec<usize>,
+    pub(super) history: Vec<scroll_memory::Visit>,
+    pub(super) forward: Vec<scroll_memory::Visit>,
+    pub(super) track_id: Option<String>,
+    pub(super) toast_timer: Option<Timer>,
+    pub(super) cards: HashMap<String, Vec<Card>>,
+    pub(super) search_shown: Option<Arc<Data>>,
+    pub(super) results_key: Option<String>,
+    pub(super) results_shown: Option<Arc<Data>>,
+    pub(super) results: Vec<Track>,
+    pub(super) search_timer: Option<Timer>,
+    pub(super) chart: Vec<Track>,
+    pub(super) artist_key: Option<String>,
+    pub(super) artist_shown: Option<Arc<Data>>,
+    pub(super) artist_tracks: Vec<Track>,
+    pub(super) liked_artists: std::collections::HashSet<String>,
+    /// None, пока список не пришёл с сервера.
+    pub(super) disliked_artists: Option<std::collections::HashSet<String>>,
+    pub(super) menu_track: Option<Track>,
+    /// Только что созданный плейлист: когда откроется, сразу править название.
+    pub(super) rename_key: Option<String>,
+    pub(super) menu_playlists: Vec<Playlist>,
+    pub(super) lyrics_for: Option<String>,
+    pub(super) lyrics_track: Option<String>,
+    pub(super) lyrics: Vec<crate::api::SyncLine>,
+    /// Текст без меток времени: все строки видны, прокрутка свободная.
+    pub(super) lyrics_static: bool,
+    pub(super) lyric_target: i32,
+    pub(super) lyrics_wheel_timer: Option<Timer>,
+    pub(super) lyrics_mouse_timer: Option<Timer>,
+    pub(super) queue_ids: Vec<String>,
+    pub(super) blob_src: Option<SharedPixelBuffer<Rgba8Pixel>>,
+    pub(super) blob_requested: bool,
+    pub(super) vibe_key: Option<(bool, Option<[u8; 3]>)>,
+    /// Анимация пятна: таймер есть, только пока волна играет на экране.
+    pub(super) trailer: Option<Trailer>,
+    /// Настройки «Моей волны» с сервера, выбранный вариант в каждой группе и картинки вариантов.
+    pub(super) wave_tune: Vec<(crate::api::WaveSettingGroup, usize, Vec<Image>)>,
+    /// Аккаунт и ключ списка, для которого можно отменить загрузку.
+    pub(super) download: Option<ListDownload>,
+    /// Текущая QR-сессия VK для ввода 6-значного кода, если включится `status == 5` (`NEED_OTP`).
+    pub(super) vk_qr_session: Option<crate::vk_auth::QrSession>,
+    /// Кэш уже отправленного в UI анализа трека и формата, чтобы не обновлять модель каждые 200 мс.
+    pub(super) analysis_shown: Option<(Option<crate::analyze::TrackAnalysis>, String)>,
+}
+
+impl State {
+    pub(super) fn download_stop(&self) -> Option<&AtomicBool> {
+        self.list_shown.as_ref()?;
+        self.download.as_ref()?.stop_for(&self.uid, self.list_key.as_deref())
+    }
+}
+
+/// Трейлер: треки звучат по 12,5 с с середины, потом следующий.
+pub(super) struct Trailer {
+    pub(super) ids: Vec<String>,
+    pub(super) seeked: Option<String>,
+    pub(super) start: f32,
+    pub(super) seek_at: Option<Instant>,
+    pub(super) done: Option<String>,
+    /// Плеер уже переключился на трейлер; до этого чужой трек — не повод его сбрасывать.
+    pub(super) began: bool,
+}
+
+pub(super) const TRAILER_PART: f32 = 12.5;
+
+

@@ -11,7 +11,6 @@ pub use yamusic_core::{player, vk_api, vk_auth};
 
 mod gui;
 mod i18n;
-mod images;
 mod platform;
 mod sprites;
 mod yandex_id;

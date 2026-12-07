@@ -1,7 +1,7 @@
 //! Страница «История»: дни, группы и треки лежат одной моделью строк, а рисуются только
 //! те, что попали на экран.
 
-use super::*;
+use super::super::*;
 use crate::history::{Day, Kind};
 
 #[derive(Clone, Copy)]
@@ -38,7 +38,7 @@ fn days(data: &Data) -> &[Day] {
 }
 
 impl Ctx {
-    pub(super) fn enter_history(self: &Rc<Self>) {
+    pub(in crate::gui) fn enter_history(self: &Rc<Self>) {
         if let Some(net) = self.st.borrow().net.clone() {
             if net.peek("history").is_some() {
                 net.refresh("history");
@@ -47,7 +47,7 @@ impl Ctx {
         self.refresh_history();
     }
 
-    pub(super) fn refresh_history(self: &Rc<Self>) {
+    pub(in crate::gui) fn refresh_history(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
         let Some(net) = self.st.borrow().net.clone() else { return };
@@ -67,7 +67,7 @@ impl Ctx {
         }
     }
 
-    fn show_history(self: &Rc<Self>, data: Arc<Data>) {
+    pub(in crate::gui) fn show_history(self: &Rc<Self>, data: Arc<Data>) {
         let today = chrono::Local::now().date_naive();
         let (mut items, mut rows, mut ys, mut ends, mut tabs, mut tab_titles) = (vec![], vec![], vec![], vec![], vec![], vec![]);
         let mut push = |r: HistRow, row: Row, h: f32| {
@@ -142,7 +142,7 @@ impl Ctx {
         self.hist_window();
     }
 
-    pub(super) fn release_history(&self) {
+    pub(in crate::gui) fn release_history(&self) {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_hist_count(0);
@@ -155,7 +155,7 @@ impl Ctx {
     }
 
     /// Какие строки на экране и какой день выбран во вкладках.
-    fn hist_window(&self) {
+    pub(in crate::gui) fn hist_window(&self) {
         let (first, count, tab) = HS.with(|h| {
             let h = h.borrow();
             let (top, height) = h.view;
@@ -180,12 +180,12 @@ impl Ctx {
         })
     }
 
-    pub(super) fn history_track(&self, i: usize) -> Option<Track> {
+    pub(in crate::gui) fn history_track(&self, i: usize) -> Option<Track> {
         let (data, Row::Track(d, g, t)) = self.hist_row(i)? else { return None };
         days(&data).get(d)?.groups.get(g)?.tracks.get(t).cloned()
     }
 
-    fn hist_cover(self: &Rc<Self>, i: usize) {
+    pub(in crate::gui) fn hist_cover(self: &Rc<Self>, i: usize) {
         let Some((data, row)) = self.hist_row(i) else { return };
         let Some(model) = HS.with(|h| h.borrow().model.clone()) else { return };
         let has = |r: &HistRow| if r.kind == 1 { r.cover.size().width > 0 } else { r.item.cover.size().width > 0 };
@@ -210,7 +210,7 @@ impl Ctx {
         });
     }
 
-    fn hist_play(self: &Rc<Self>, i: usize) {
+    pub(in crate::gui) fn hist_play(self: &Rc<Self>, i: usize) {
         let Some((data, Row::Track(d, g, t))) = self.hist_row(i) else { return };
         let g = &days(&data)[d].groups[g];
         let Some(track) = g.tracks.get(t).cloned() else { return };
@@ -221,12 +221,12 @@ impl Ctx {
         }
     }
 
-    fn hist_like(self: &Rc<Self>, i: usize) {
+    pub(in crate::gui) fn hist_like(self: &Rc<Self>, i: usize) {
         let Some(t) = self.history_track(i) else { return };
         self.like(t);
     }
 
-    fn hist_open(self: &Rc<Self>, i: usize) {
+    pub(in crate::gui) fn hist_open(self: &Rc<Self>, i: usize) {
         let Some((data, Row::Group(d, g))) = self.hist_row(i) else { return };
         let g = &days(&data)[d].groups[g];
         if g.kind == Kind::Wave {
@@ -243,7 +243,7 @@ impl Ctx {
     }
 }
 
-pub(super) fn register(app: &App) {
+pub(in crate::gui) fn register(app: &App) {
     app.on_hist_scrolled(|top, height| {
         with_ctx(|c| {
             HS.with(|h| h.borrow_mut().view = (top, height));

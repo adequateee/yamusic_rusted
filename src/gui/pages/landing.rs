@@ -1,7 +1,7 @@
 //! «Для вас и Тренды», «Концерты», «Книги и подкасты» и чарт: блоки из скелета
 //! складываются в одну модель, каждый блок заполняется, когда приходят его данные.
 
-use super::*;
+use super::super::*;
 use crate::landing::{BlockDef, LBlock as Block, LCard as Card2};
 use crate::net::group_digits;
 
@@ -49,12 +49,12 @@ fn is_empty(b: &Block) -> bool {
 }
 
 /// Скрытые блоки для строки в настройках. Пусто — строка не показывается.
-pub(super) fn hidden_titles(cfg: &crate::config::Config) -> String {
+pub(in crate::gui) fn hidden_titles(cfg: &crate::config::Config) -> String {
     cfg.hidden_blocks.iter().map(|h| h.title.as_str()).collect::<Vec<_>>().join(", ")
 }
 
 /// Обложка карточки на открытом лендинге — для тоста подписки с карточки.
-pub(super) fn card_cover(target: &str) -> Option<String> {
+pub(in crate::gui) fn card_cover(target: &str) -> Option<String> {
     LS.with(|l| l.borrow().cards.iter().flatten().find(|c| c.target == target).and_then(|c| c.covers.first().cloned()))
 }
 
@@ -64,12 +64,12 @@ fn afisha_size(px: u32) -> u32 {
 }
 
 impl Ctx {
-    fn landing_key(def: &BlockDef) -> Option<String> {
+    pub(in crate::gui) fn landing_key(def: &BlockDef) -> Option<String> {
         def.uri.as_ref().map(|u| format!("lblock:{}|{}", def.kind, u))
     }
 
     /// Блоки текущей вкладки: «шапка» скелета, полоса вкладок, блоки вкладки.
-    fn landing_defs(&self, page: Page, sk: Option<&crate::landing::Skeleton>) -> Vec<BlockDef> {
+    pub(in crate::gui) fn landing_defs(&self, page: Page, sk: Option<&crate::landing::Skeleton>) -> Vec<BlockDef> {
         let def = |kind: &str, title: &str, uri: Option<&str>| BlockDef {
             id: kind.to_string(),
             kind: kind.to_string(),
@@ -97,7 +97,7 @@ impl Ctx {
         out
     }
 
-    fn landing_hide(self: &Rc<Self>, b: usize) {
+    pub(in crate::gui) fn landing_hide(self: &Rc<Self>, b: usize) {
         let Some(def) = LS.with(|l| l.borrow().defs.get(b).cloned()) else { return };
         let ui = self.ui();
         let app = ui.global::<App>();
@@ -115,7 +115,7 @@ impl Ctx {
         self.toast(format!("Блок «{}» скрыт. Вернуть его можно в настройках", row.title));
     }
 
-    pub(super) fn refresh_landing(self: &Rc<Self>) {
+    pub(in crate::gui) fn refresh_landing(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
         let page = app.get_page();
@@ -242,7 +242,7 @@ impl Ctx {
     }
 
     /// Строка модели для блока `i`. `None` — блок не загрузился, он прячется.
-    fn landing_set(self: &Rc<Self>, i: usize, def: &BlockDef, b: Option<&Block>) {
+    pub(in crate::gui) fn landing_set(self: &Rc<Self>, i: usize, def: &BlockDef, b: Option<&Block>) {
         let Some(model) = LS.with(|l| l.borrow().model.clone()) else { return };
         let empty = || LBlock { kind: SharedString::new(), ..Default::default() };
         let Some(b) = b.filter(|b| !is_empty(b)) else {
@@ -436,7 +436,7 @@ impl Ctx {
         }
     }
 
-    pub(super) fn release_landing(&self) {
+    pub(in crate::gui) fn release_landing(&self) {
         LS.with(|l| {
             let mut l = l.borrow_mut();
             l.model = None;
@@ -451,7 +451,7 @@ impl Ctx {
         app.set_landing_tabs(ModelRc::default());
     }
 
-    fn landing_select_tab(self: &Rc<Self>, k: usize) {
+    pub(in crate::gui) fn landing_select_tab(self: &Rc<Self>, k: usize) {
         let page = self.ui().global::<App>().get_page();
         LS.with(|l| {
             l.borrow_mut().tab.insert(format!("{page:?}"), k);
@@ -459,7 +459,7 @@ impl Ctx {
         self.refresh_landing();
     }
 
-    fn landing_subtab(self: &Rc<Self>, b: usize, k: usize) {
+    pub(in crate::gui) fn landing_subtab(self: &Rc<Self>, b: usize, k: usize) {
         let Some((def, data)) = LS.with(|l| {
             let l = l.borrow();
             Some((l.defs.get(b)?.clone(), l.shown.get(b)?.clone()?))
@@ -472,11 +472,11 @@ impl Ctx {
         }
     }
 
-    fn landing_card(&self, b: usize, i: usize) -> Option<Card2> {
+    pub(in crate::gui) fn landing_card(&self, b: usize, i: usize) -> Option<Card2> {
         LS.with(|l| l.borrow().cards.get(b)?.get(i).cloned())
     }
 
-    pub(super) fn open_landing_target(self: &Rc<Self>, target: &str, title: &str, play: bool) {
+    pub(in crate::gui) fn open_landing_target(self: &Rc<Self>, target: &str, title: &str, play: bool) {
         let (kind, arg) = target.split_once(':').unwrap_or((target, ""));
         match kind {
             "likes" => self.navigate(Page::List, Some("likes".into()), true),
@@ -503,7 +503,7 @@ impl Ctx {
     }
 
     /// Альбом или плейлист целиком с трека `from`, без него — с первого.
-    pub(super) fn play_target(self: &Rc<Self>, target: &str, title: &str, from: Option<Track>) {
+    pub(in crate::gui) fn play_target(self: &Rc<Self>, target: &str, title: &str, from: Option<Track>) {
         let (net, request) = {
             let mut st = self.st.borrow_mut();
             let Some(net) = st.net.clone() else { return };
@@ -538,7 +538,7 @@ impl Ctx {
         });
     }
 
-    fn landing_open(self: &Rc<Self>, b: usize, i: usize, play: bool) {
+    pub(in crate::gui) fn landing_open(self: &Rc<Self>, b: usize, i: usize, play: bool) {
         let kind = LS.with(|l| l.borrow().defs.get(b).map(|d| d.kind.clone())).unwrap_or_default();
         // Треки в колонках: клик — играть с этого трека.
         if matches!(kind.as_str(), "SMART_OPEN_PLAYLIST" | "OPEN_PLAYLIST" | "NON_MUSIC_OPEN_PLAYLIST" | "CHART_TRACKS") {
@@ -577,7 +577,7 @@ impl Ctx {
         self.open_landing_target(&c.target, &c.title, play);
     }
 
-    fn landing_header(self: &Rc<Self>, b: usize) {
+    pub(in crate::gui) fn landing_header(self: &Rc<Self>, b: usize) {
         let Some((def, data)) = LS.with(|l| {
             let l = l.borrow();
             Some((l.defs.get(b)?.clone(), l.shown.get(b)?.clone()?))
@@ -613,7 +613,7 @@ impl Ctx {
         self.navigate(Page::Grid, Some(key), true);
     }
 
-    pub(super) fn landing_track(&self, block: &str, i: usize) -> Option<Track> {
+    pub(in crate::gui) fn landing_track(&self, block: &str, i: usize) -> Option<Track> {
         if block == "chart-page" {
             return LS.with(|l| l.borrow().chart_tracks.get(i).cloned());
         }
@@ -621,14 +621,14 @@ impl Ctx {
         LS.with(|l| l.borrow().tracks.get(b)?.get(i).cloned())
     }
 
-    fn landing_like(self: &Rc<Self>, b: usize, i: usize) {
+    pub(in crate::gui) fn landing_like(self: &Rc<Self>, b: usize, i: usize) {
         let Some(t) = self.landing_track(&format!("L{b}"), i) else { return };
         self.like(t);
     }
 
     // ---------- чарт ----------
 
-    pub(super) fn refresh_chart(self: &Rc<Self>) {
+    pub(in crate::gui) fn refresh_chart(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
         let Some(net) = self.st.borrow().net.clone() else { return };
@@ -672,7 +672,7 @@ impl Ctx {
         }
     }
 
-    pub(super) fn release_chart(&self) {
+    pub(in crate::gui) fn release_chart(&self) {
         LS.with(|l| {
             let mut l = l.borrow_mut();
             l.chart_shown = None;
@@ -682,7 +682,7 @@ impl Ctx {
 }
 
 /// Маски «билета» у карточек концертов и жёлтое пятно под датой — из установленного приложения.
-pub(super) fn load_concert_assets(app: &App) {
+pub(in crate::gui) fn load_concert_assets(app: &App) {
     let mut asar = crate::assets::Source::open();
     let dir = "app/_next/static/media";
     let path_of = |svg: &str| -> Option<String> {
@@ -714,7 +714,7 @@ pub(super) fn load_concert_assets(app: &App) {
     }
 }
 
-pub(super) fn register(app: &App) {
+pub(in crate::gui) fn register(app: &App) {
     app.on_landing_select_tab(|k| with_ctx(|c| c.landing_select_tab(k.max(0) as usize)));
     app.on_landing_subtab(|b, k| with_ctx(|c| c.landing_subtab(b.max(0) as usize, k.max(0) as usize)));
     app.on_landing_open(|b, i| with_ctx(|c| c.landing_open(b.max(0) as usize, i.max(0) as usize, false)));
