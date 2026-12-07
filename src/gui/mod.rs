@@ -351,7 +351,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let tracks = Rc::new(VecModel::<TrackItem>::default());
     let app = ui.global::<App>();
     app.set_tracks(ModelRc::from(tracks.clone()));
-    app.set_version("v1.1.0 (Kitsune)".into());
+    app.set_version("v1.1.1 (Kitsune)".into());
     app.set_app_name(env!("APP_NAME").into());
     app.set_theme_mode(cfg.theme.clone().into());
     app.set_lang(cfg.lang.clone().into());
