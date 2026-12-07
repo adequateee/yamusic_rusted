@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Длина кроссфейда, когда его включают в настройках.
 pub const CROSSFADE_SECS: u32 = 6;
@@ -155,32 +156,71 @@ impl Default for Config {
     }
 }
 
-/// %APPDATA%\yamusic_rusted или ~/.config/yamusic_rusted. Папка прежнего названия (yamusic-lite, ещё раньше yawave) переносится
-/// молча, вместе с токеном и настройками. Если её держит запущенная старая версия, этот запуск
-/// работает со старой папкой, а перенос повторится в следующий раз.
-pub fn dir() -> PathBuf {
-    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let base = crate::sys::config_base();
-        let dir = base.join("yamusic_rusted");
-        if !dir.exists() {
-            if let Some(old) = ["yamusic-lite", "yawave"].iter().map(|n| base.join(n)).find(|p| p.exists()) {
-                if std::fs::rename(&old, &dir).is_err() {
-                    return old;
-                }
-            }
-        }
-        dir
-    })
-    .clone()
+/// Платформенный адаптер хранилища секретов.
+#[derive(Clone, Copy)]
+pub struct Secrets {
+    pub open: fn(&str) -> Option<String>,
+    pub seal: fn(&str, &str) -> Option<String>,
+    pub forget: fn(&str),
 }
 
-/// Скачанные шрифты и значки. На Windows лежат рядом с настройками, на Linux — в ~/.cache.
+struct Env {
+    dir: PathBuf,
+    cache_dir: PathBuf,
+    secrets: Secrets,
+}
+
+static ENV: OnceLock<Env> = OnceLock::new();
+
+fn noop_open(_: &str) -> Option<String> {
+    None
+}
+
+fn noop_seal(_: &str, _: &str) -> Option<String> {
+    None
+}
+
+fn noop_forget(_: &str) {}
+
+const NOOP_SECRETS: Secrets = Secrets { open: noop_open, seal: noop_seal, forget: noop_forget };
+
+impl Secrets {
+    /// Заглушка хранилища секретов для платформ с изолированной папкой данных.
+    pub const fn noop() -> Self {
+        NOOP_SECRETS
+    }
+}
+
+/// Задать папки настроек, кэша и хранилище секретов до первого обращения к конфигу.
+pub fn init(dir: PathBuf, cache_dir: PathBuf, secrets: Secrets) {
+    let _ = ENV.set(Env { dir, cache_dir, secrets });
+}
+
+fn secrets() -> Secrets {
+    ENV.get().map_or(NOOP_SECRETS, |e| e.secrets)
+}
+
+/// Папка настроек внутри `base` с тихим переносом старых имён (`yamusic-lite`, `yawave`).
+pub fn resolve_app_dir(base: &Path) -> PathBuf {
+    let dir = base.join("yamusic_rusted");
+    if !dir.exists() {
+        if let Some(old) = ["yamusic-lite", "yawave"].iter().map(|n| base.join(n)).find(|p| p.exists()) {
+            if std::fs::rename(&old, &dir).is_err() {
+                return old;
+            }
+        }
+    }
+    dir
+}
+
+/// Папка данных приложения (%APPDATA%\yamusic_rusted или ~/.config/yamusic_rusted).
+pub fn dir() -> PathBuf {
+    ENV.get().map(|e| e.dir.clone()).unwrap_or_else(|| std::env::temp_dir().join("yamusic_rusted"))
+}
+
+/// Папка кэша скачанных шрифтов и значков.
 pub fn cache_dir() -> PathBuf {
-    #[cfg(windows)]
-    return dir();
-    #[cfg(not(windows))]
-    return crate::sys::cache_base().join("yamusic_rusted");
+    ENV.get().map(|e| e.cache_dir.clone()).unwrap_or_else(|| std::env::temp_dir().join("yamusic_rusted"))
 }
 
 impl Config {
@@ -201,9 +241,10 @@ impl Config {
             }),
             Err(_) => Config::default(),
         };
-        c.token = c.token_sealed.as_deref().and_then(crate::secret::open);
-        c.refresh_token = c.refresh_sealed.as_deref().and_then(crate::secret::open);
-        c.vk_token = c.vk_token_sealed.as_deref().and_then(crate::secret::open);
+        let sec = secrets();
+        c.token = c.token_sealed.as_deref().and_then(sec.open);
+        c.refresh_token = c.refresh_sealed.as_deref().and_then(sec.open);
+        c.vk_token = c.vk_token_sealed.as_deref().and_then(sec.open);
         #[cfg(target_os = "android")]
         if c.vk_token.is_none() {
             c.vk_token = c.vk_token_plain.clone().filter(|t| !t.trim().is_empty());
@@ -250,14 +291,15 @@ impl Config {
         let mut disk = self.clone();
         // Токен не прочитался (связка ключей заперта) — запись о нём не трогаем, иначе после
         // разблокировки входить придётся заново. Стирают её только forget_token и forget_refresh.
+        let sec = secrets();
         if let Some(t) = &self.token {
-            disk.token_sealed = crate::secret::seal("token", t);
+            disk.token_sealed = (sec.seal)("token", t);
         }
         if let Some(t) = &self.refresh_token {
-            disk.refresh_sealed = crate::secret::seal("refresh", t);
+            disk.refresh_sealed = (sec.seal)("refresh", t);
         }
         if let Some(t) = &self.vk_token {
-            disk.vk_token_sealed = crate::secret::seal("vk_token", t);
+            disk.vk_token_sealed = (sec.seal)("vk_token", t);
         }
         #[cfg(target_os = "android")]
         {
@@ -278,13 +320,13 @@ impl Config {
     pub fn forget_token(&mut self) {
         self.token = None;
         self.token_sealed = None;
-        crate::secret::forget("token");
+        (secrets().forget)("token");
     }
 
     pub fn forget_refresh(&mut self) {
         self.refresh_token = None;
         self.refresh_sealed = None;
-        crate::secret::forget("refresh");
+        (secrets().forget)("refresh");
     }
 
     pub fn forget_vk_token(&mut self) {
@@ -294,7 +336,7 @@ impl Config {
         { self.vk_token_plain = None; }
         self.vk_user_id = None;
         self.vk_name = None;
-        crate::secret::forget("vk_token");
+        (secrets().forget)("vk_token");
     }
 }
 

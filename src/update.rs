@@ -1,119 +1,43 @@
-//! Обновления через релизы GitHub, как у оригинала: проверка раз в полчаса, тост
-//! «Доступна версия …» с кнопкой «Обновить». Приложение — один exe, поэтому кнопка
-//! скачивает `yamusic_rusted.exe` нового релиза, сверяет SHA-256 с тем, что показывает GitHub,
-//! и подменяет собой запущенный файл: Windows не даёт перезаписать работающий exe, но даёт
-//! его переименовать. Старый файл (`*.old.exe`) удаляется при следующем запуске.
-//! Если папка недоступна для записи, кнопка открывает страницу релиза. На Linux — всегда её.
+//! Самообновление exe на Windows поверх `yamusic_core::update`.
 
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-/// Как часто спрашивать GitHub. У оригинала UPDATE_POLL_INTERVAL_MS — те же 30 минут.
-pub const POLL: Duration = Duration::from_secs(30 * 60);
-
-/// Имя exe в релизе.
-const ASSET: &str = "yamusic_rusted.exe";
-/// APK в релизе. На Android «Обновить» ведёт прямо на него: браузер скачает и предложит установить.
-const APK: &str = "yamusic_rusted-arm64-v8a.apk";
-
-/// Проверка включена в настройках («Проверять обновления»).
-pub static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-/// Страница GitHub со всеми изменениями между запущенной версией и новой.
-pub fn changes_url(version: &str) -> String {
-    format!("{}/compare/v{}...v{version}", env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION"))
-}
+pub use yamusic_core::update::{http_client, AppInfo, Release, ENABLED, POLL};
 
 /// Аргумент, с которым обновлённый exe ждёт, пока закроется старый.
 pub const AFTER_UPDATE: &str = "--after-update";
 
-#[derive(Clone, Debug)]
-pub struct Release {
-    pub version: String,
-    /// Страница релиза на GitHub.
-    pub page: String,
-    /// Exe: адрес, размер и SHA-256. Нет — обновить можно только руками.
-    pub exe: Option<(String, u64, String)>,
-}
+/// Сведения о десктопном пакете для проверки релизов и загрузки обновлений.
+pub const APP: AppInfo<'static> = AppInfo {
+    name: env!("CARGO_PKG_NAME"),
+    version: env!("CARGO_PKG_VERSION"),
+    repository: env!("CARGO_PKG_REPOSITORY"),
+};
 
-fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        // GitHub API без User-Agent отвечает 403.
-        .user_agent(concat!("yamusic_rusted/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())
-}
-
-/// «v1.2.3» / «1.2.3» → (1, 2, 3). Пре-релизы (`/releases/latest` их и так не отдаёт) не нужны.
-fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
-    let mut it = s.trim().trim_start_matches('v').split(['.', '-']).map(|p| p.parse::<u32>());
-    Some((it.next()?.ok()?, it.next()?.ok()?, it.next().unwrap_or(Ok(0)).ok()?))
-}
-
-/// Последний релиз, если он новее запущенной версии.
 pub fn check() -> Result<Option<Release>, String> {
-    let api = env!("CARGO_PKG_REPOSITORY").replace("https://github.com/", "https://api.github.com/repos/");
-    let resp = client()?.get(format!("{api}/releases/latest")).send().map_err(|e| crate::config::chain(&e))?;
-    // 404 — релизов ещё нет.
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    if !resp.status().is_success() {
-        return Err(format!("GitHub: HTTP {}", resp.status()));
-    }
-    let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
-    let tag = v.get("tag_name").and_then(|t| t.as_str()).ok_or("в релизе нет версии")?;
-    let (Some(latest), Some(current)) = (parse_version(tag), parse_version(env!("CARGO_PKG_VERSION"))) else {
-        return Err(format!("непонятная версия {tag}"));
-    };
-    if latest <= current {
-        return Ok(None);
-    }
-    // На Linux exe не нужен: новый пакет ставится со страницы релиза.
-    let assets = v.get("assets").and_then(|a| a.as_array()).filter(|_| cfg!(windows));
-    let exe = assets.and_then(|assets| {
-        let a = assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(ASSET))?;
-        let url = a.get("browser_download_url")?.as_str()?.to_string();
-        let size = a.get("size")?.as_u64()?;
-        let sha = a.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
-        Some((url, size, sha))
-    });
-    let apk = v
-        .get("assets")
-        .and_then(|a| a.as_array())
-        .filter(|_| cfg!(target_os = "android"))
-        .and_then(|assets| assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(APK)))
-        .and_then(|a| a.get("browser_download_url")?.as_str());
-    Ok(Some(Release {
-        version: tag.trim_start_matches('v').to_string(),
-        // Страницу откроет браузер системы: адрес из ответа берём, только если это https.
-        page: apk
-            .or_else(|| v.get("html_url").and_then(|u| u.as_str()))
-            .and_then(crate::client::browser_url)
-            .unwrap_or_else(|| env!("CARGO_PKG_REPOSITORY").to_string()),
-        exe,
-    }))
+    yamusic_core::update::check(APP)
+}
+
+pub fn changes_url(version: &str) -> String {
+    yamusic_core::update::changes_url(APP, version)
 }
 
 fn old_path(exe: &Path) -> PathBuf {
     exe.with_extension("old.exe")
 }
 
-/// Скачать новый exe, проверить и поставить на место запущенного. Долго: звать из фонового
-/// потока. После успеха нужно запустить [`relaunch`] и закрыться.
+/// Скачать новый exe, проверить SHA-256 и подменить запущенный файл.
 pub fn install(r: &Release) -> Result<PathBuf, String> {
     let (url, size, sha) = r.exe.as_ref().ok_or("у релиза нет exe")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bytes = client()?
+    let bytes = http_client(APP)?
         .get(url)
         .timeout(Duration::from_secs(600))
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.bytes())
-        .map_err(|e| format!("загрузка: {}", crate::config::chain(&e)))?;
+        .map_err(|e| format!("загрузка: {}", yamusic_core::config::chain(&e)))?;
     if bytes.len() as u64 != *size {
         return Err("файл скачался не целиком".into());
     }
@@ -145,8 +69,7 @@ pub fn relaunch(exe: &Path) -> Result<(), String> {
         .map_err(|e| format!("новая версия не запустилась: {e}"))
 }
 
-/// Убрать exe прошлой версии, оставшийся после обновления. Старый процесс может ещё
-/// завершаться и держать файл, поэтому пробуем несколько раз в фоне.
+/// Убрать exe прошлой версии, оставшийся после обновления.
 pub fn cleanup() {
     let Ok(exe) = std::env::current_exe() else { return };
     let old = old_path(&exe);
@@ -168,16 +91,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions() {
-        assert_eq!(parse_version("v0.2.0"), Some((0, 2, 0)));
-        assert_eq!(parse_version("1.10"), Some((1, 10, 0)));
-        assert!(parse_version("v0.10.0") > parse_version("0.9.9"));
-        assert_eq!(parse_version("latest"), None);
-    }
-
-    #[test]
     fn paths() {
         assert_eq!(old_path(Path::new(r"C:\a\yamusic_rusted.exe")), Path::new(r"C:\a\yamusic_rusted.old.exe"));
-        assert_eq!(ASSET, "yamusic_rusted.exe");
+        assert_eq!(APP.name, "yamusic_rusted");
     }
 }

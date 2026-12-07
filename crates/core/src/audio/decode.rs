@@ -186,9 +186,9 @@ impl Source for Decoded {
 #[test]
 fn declared_flac_requires_a_flac_audio_track() {
     use std::io::Cursor;
-    let mp3 = include_bytes!("../tests/fixtures/silence.mp3");
-    let flac = include_bytes!("../tests/fixtures/native.flac");
-    let mp4 = include_bytes!("../tests/fixtures/flac24.m4a");
+    let mp3 = include_bytes!("../../tests/fixtures/silence.mp3");
+    let flac = include_bytes!("../../tests/fixtures/native.flac");
+    let mp4 = include_bytes!("../../tests/fixtures/flac24.m4a");
     assert!(Decoded::open_stream(Cursor::new(&mp4[..]), true).is_ok());
     assert!(Decoded::open_stream(Cursor::new(&mp3[..]), false).is_ok());
     assert!(Decoded::open_stream(Cursor::new(&flac[..]), true).is_ok());

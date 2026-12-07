@@ -1,7 +1,7 @@
 //! Вход в аккаунт Яндекса по коду устройства: приложение показывает код,
 //! пользователь вводит его на ya.ru/device в любом браузере, приложение получает токен.
 
-use crate::client::{OAUTH_BASE, OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET};
+use super::client::{OAUTH_BASE, OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -48,11 +48,11 @@ pub fn device_id() -> String {
     let path = crate::config::dir().join("device");
     if let Ok(id) = std::fs::read_to_string(&path) {
         let id = id.trim().to_string();
-        if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if id.len() == 32 {
             return id;
         }
     }
-    let seed = format!("{:?}{}{}", std::time::SystemTime::now(), std::process::id(), crate::sys::hostname().unwrap_or_default());
+    let seed = format!("{:?}{}{}", std::time::SystemTime::now(), std::process::id(), crate::config::dir().display());
     let id: String = {
         use md5::{Digest, Md5};
         Md5::digest(seed.as_bytes()).iter().map(|x| format!("{x:02x}")).collect()
@@ -62,11 +62,11 @@ pub fn device_id() -> String {
     id
 }
 
-pub fn device_code() -> Result<DeviceCode, String> {
+pub fn device_code(app_name: &str, hostname: Option<&str>) -> Result<DeviceCode, String> {
     let id = device_id();
-    let host = crate::sys::hostname().unwrap_or_else(|| "PC".into());
+    let host = hostname.filter(|h| !h.is_empty()).unwrap_or("PC");
     // Это имя Яндекс показывает при вводе кода и в списке устройств аккаунта.
-    let name = format!("{} ({host})", env!("APP_NAME"));
+    let name = format!("{app_name} ({host})");
     let v = post(
         &[("client_id", OAUTH_CLIENT_ID), ("device_id", &id), ("device_name", &name), ("scope", SCOPE)],
         "/device/code",

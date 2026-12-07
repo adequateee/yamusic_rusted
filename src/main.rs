@@ -1,52 +1,42 @@
-//! Яндекс Музыка RS — неофициальный клиент Яндекс Музыки. Точка входа: один экземпляр
-//! на пользователя, выбор рендерера, запуск окна.
+//! yamusic_rusted — неофициальный клиент Яндекс Музыки и VK Музыки.
+//! Точка входа: один экземпляр на пользователя, выбор рендерера, запуск окна.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod ahead;
-mod analyze;
-mod api;
-mod assets;
-mod auth;
-mod client;
-mod config;
-mod covers;
-mod decode;
+pub use yamusic_core::api::{self, auth, client, history, landing, ynison};
+pub use yamusic_core::audio::{ahead, analyze, decode, eq, fade, flac, output, stream};
+pub use yamusic_core::config;
+pub use yamusic_core::data::{assets, covers, net_store as net, palette, save, tags};
+pub use yamusic_core::{player, vk_api, vk_auth};
+
 mod discord;
-mod eq;
-mod fade;
-mod flac;
 mod gui;
-mod history;
 mod i18n;
 mod images;
-mod landing;
 #[cfg(target_os = "linux")]
 mod mpris;
-mod net;
-mod output;
-mod palette;
-mod player;
-mod save;
 mod secret;
 #[cfg(windows)]
 mod smtc;
-mod stream;
+mod sprites;
 #[cfg_attr(windows, path = "sys/windows.rs")]
 #[cfg_attr(target_os = "linux", path = "sys/linux.rs")]
 mod sys;
-mod tags;
 #[cfg(windows)]
 mod thumbbar;
 #[cfg(windows)]
 mod tray;
 mod update;
-mod vk_api;
-mod vk_auth;
 mod yandex_id;
-mod ynison;
 
 fn main() -> Result<(), slint::PlatformError> {
+    let dir = config::resolve_app_dir(&sys::config_base());
+    #[cfg(windows)]
+    let cache_dir = dir.clone();
+    #[cfg(not(windows))]
+    let cache_dir = sys::cache_base().join("yamusic_rusted");
+    config::init(dir, cache_dir, config::Secrets { open: secret::open, seal: secret::seal, forget: secret::forget });
+
     #[cfg(windows)]
     smtc::register_app_id();
     #[cfg(target_os = "linux")]

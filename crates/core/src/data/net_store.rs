@@ -29,9 +29,9 @@ pub enum Data {
     Playlists(Vec<Playlist>),
     Lyrics(Lyrics),
     Collection(Collection),
-    Skeleton(crate::landing::Skeleton),
-    Block(crate::landing::LBlock),
-    History(Vec<crate::history::Day>),
+    Skeleton(crate::api::landing::Skeleton),
+    Block(crate::api::landing::LBlock),
+    History(Vec<crate::api::history::Day>),
 }
 
 struct Slot {
@@ -194,7 +194,7 @@ fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &str) -> Res<Data> {
         "playlists" => api.playlists(uid).map(Data::Playlists),
         "lyrics" => api.lyrics(arg).map(Data::Lyrics),
         "collection" => api.collection(uid).map(Data::Collection),
-        "history" => crate::history::load(api).map(Data::History),
+        "history" => crate::api::history::load(api).map(Data::History),
         "skeleton" => {
             let v = api.get_raw(&format!("/landing/skeleton/{arg}?showWizard=false"))?;
             let tabs = v
@@ -202,11 +202,11 @@ fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &str) -> Res<Data> {
                 .and_then(|b| b.as_array())
                 .and_then(|a| a.iter().find_map(|b| b.pointer("/data/source/uri").and_then(|u| u.as_str()).filter(|u| u.ends_with("/tabs"))))
                 .and_then(|u| api.get_raw(u).ok());
-            Ok(Data::Skeleton(crate::landing::parse_skeleton(&v, tabs.as_ref())))
+            Ok(Data::Skeleton(crate::api::landing::parse_skeleton(&v, tabs.as_ref())))
         }
         "lblock" => {
             let (kind, uri) = arg.split_once('|').ok_or("плохой ключ блока")?;
-            api.get_raw(uri).map(|v| Data::Block(crate::landing::parse_block(kind, &v)))
+            api.get_raw(uri).map(|v| Data::Block(crate::api::landing::parse_block(kind, &v)))
         }
         _ => Err(format!("неизвестный ключ {key}")),
     }
@@ -410,7 +410,7 @@ impl Net {
         self.store.lock().unwrap().remove(key);
     }
 
-    pub(crate) fn dislike_saved(&self, track: &Track) {
+    pub fn dislike_saved(&self, track: &Track) {
         self.forget("dislikes");
         // Дизлайк мог относиться к треку, у которого вообще не было лайка.
         self.update_likes(track, false, false);

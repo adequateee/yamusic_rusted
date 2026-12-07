@@ -6791,6 +6791,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
+name = "yamusic-core"
+version = "1.0.2"
+dependencies = [
+ "aes 0.8.4",
+ "base64 0.22.1",
+ "cbc 0.1.2",
+ "chrono",
+ "hmac 0.12.1",
+ "image",
+ "md-5",
+ "miniz_oxide 0.8.9",
+ "qrcodegen",
+ "reqwest",
+ "rodio",
+ "rubato",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "symphonia",
+ "tungstenite",
+]
+
+[[package]]
 name = "yamusic_rusted"
 version = "1.0.2"
 dependencies = [
@@ -6821,6 +6844,7 @@ dependencies = [
  "tungstenite",
  "windows 0.62.2",
  "windows-sys 0.59.0",
+ "yamusic-core",
 ]
 
 [[package]]

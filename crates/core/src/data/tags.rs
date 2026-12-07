@@ -76,7 +76,7 @@ fn mime(img: &[u8]) -> &'static [u8] {
 }
 
 /// Блоки метаданных FLAC: теги (тип 4) и обложка (тип 6).
-pub fn flac_blocks(t: &Tags) -> Vec<crate::flac::Block> {
+pub fn flac_blocks(t: &Tags) -> Vec<crate::audio::flac::Block> {
     fn put(out: &mut Vec<u8>, s: &[u8]) {
         out.extend_from_slice(&(s.len() as u32).to_le_bytes());
         out.extend_from_slice(s);

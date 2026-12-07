@@ -9,7 +9,7 @@ use reqwest::blocking::Client;
 use serde::Deserialize;
 
 use crate::api::{Lyrics, Named, Playlist, SyncLine, Track};
-use crate::stream::Buf;
+use crate::audio::stream::Buf;
 use crate::vk_auth::VK_ANDROID_UA;
 
 const VK_WEB_UA: &str =
@@ -582,7 +582,7 @@ fn into_track(a: VkAudio) -> Track {
     let push_name = |list: &mut Vec<Named>, name: &str| {
         let name = name.trim();
         if !name.is_empty() && !list.iter().any(|x| x.name.eq_ignore_ascii_case(name)) {
-            list.push(Named { id: String::new(), name: name.to_string(), cover: None, cutout: None });
+            list.push(Named { id: String::new(), name: name.to_string(), cover: None, cutout: None, decomposed: Vec::new(), various: false });
         }
     };
     if let Some(main) = a.main_artists {
@@ -653,7 +653,7 @@ fn into_playlist(p: VkPlaylist) -> Playlist {
 
 /// Скачивает HLS `.m3u8` (мастер или медиа), расшифровывает AES-128 при наличии `#EXT-X-KEY`
 /// и вынимает элементарный аудиопоток из MPEG-TS сегментов прямо во время воспроизведения.
-fn stream_hls(http: &Client, url: &str, sink: &mut crate::stream::ProduceSink<'_>) -> Res<()> {
+fn stream_hls(http: &Client, url: &str, sink: &mut crate::audio::stream::ProduceSink<'_>) -> Res<()> {
     let mut cur_url = url.to_string();
     let mut body = fetch_text(http, &cur_url)?;
     // Если отдали мастер-плейлист, переходим к первому варианту потока.

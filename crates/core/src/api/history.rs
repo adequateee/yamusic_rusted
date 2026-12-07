@@ -1,7 +1,9 @@
 //! История прослушиваний: дни, в каждом — откуда слушали и какие треки.
 
-use crate::api::{hex_color, parse_album, parse_artist, parse_playlist, parse_track, str_of, Api, Res, Track};
-use crate::landing::MONTHS;
+use super::target;
+use super::types::{hex_color, parse_album, parse_artist, parse_playlist, parse_track, str_of, Res, Track};
+use super::Api;
+use crate::fmt::MONTHS;
 use chrono::{Datelike, NaiveDate};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -148,7 +150,7 @@ fn group(it: &Value) -> Group {
         "album" => {
             if let Some(a) = fm.get("album").and_then(parse_album) {
                 g.kind = Kind::Album;
-                g.target = format!("album:{}", a.id);
+                g.target = target::album(&a.id);
                 g.title = a.title;
                 g.cover = a.cover;
                 g.subtitle = arr(fm, "artists").map(|a| str_of(a, "name")).collect::<Vec<_>>().join(", ");
@@ -157,16 +159,16 @@ fn group(it: &Value) -> Group {
         "playlist" => {
             if let Some(p) = fm.get("playlist").and_then(parse_playlist) {
                 g.kind = Kind::Playlist;
-                g.target = format!("playlist:{}:{}", p.uid, p.kind);
+                g.target = target::playlist(&p.uid, &p.kind);
                 g.title = p.title;
                 g.cover = p.covers.into_iter().next();
-                g.subtitle = fm.get("tracksCount").and_then(|n| n.as_u64()).map(crate::net::tracks_word).unwrap_or_default();
+                g.subtitle = fm.get("tracksCount").and_then(|n| n.as_u64()).map(crate::fmt::tracks_word).unwrap_or_default();
             }
         }
         "artist" => {
             if let Some(a) = fm.get("artist").and_then(parse_artist) {
                 g.kind = Kind::Artist;
-                g.target = format!("artist:{}", a.id);
+                g.target = target::artist(&a.id);
                 g.title = a.name;
                 g.cover = a.cover;
             }

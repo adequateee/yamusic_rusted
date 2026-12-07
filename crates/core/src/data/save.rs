@@ -131,11 +131,11 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
         let remux = flac && ext == "m4a";
         let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
         let cover = if ext == "mp3" || remux { t.cover_url(400).and_then(|u| api.fetch_bytes(&u).ok()) } else { None };
-        let tags = crate::tags::Tags { title: &title, artist: &t.artists, album: &t.album_title, year: t.year, track: t.position, cover: cover.as_deref() };
+        let tags = crate::data::tags::Tags { title: &title, artist: &t.artists, album: &t.album_title, year: t.year, track: t.position, cover: cover.as_deref() };
         if remux {
             let path = dir.join(format!("{stem}.flac"));
             let tmp = dir.join(format!("{stem}.flac.part"));
-            match crate::flac::from_mp4(&part, &tmp, crate::tags::flac_blocks(&tags)) {
+            match crate::audio::flac::from_mp4(&part, &tmp, crate::data::tags::flac_blocks(&tags)) {
                 Ok(()) => {
                     let _ = std::fs::remove_file(&part);
                     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
@@ -149,14 +149,14 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
             }
         }
         if ext == "mp3" {
-            let tag = crate::tags::id3(&tags);
+            let tag = crate::data::tags::id3(&tags);
             let tagged = dir.join(format!("{stem}.tagged.part"));
             {
                 use std::io::{Read as _, Seek as _, Write as _};
                 let mut src = std::fs::File::open(&part).map_err(|e| e.to_string())?;
                 let mut probe = vec![0u8; 10];
                 let _ = src.read(&mut probe);
-                let skip = crate::tags::existing_id3_len(&probe) as u64;
+                let skip = crate::data::tags::existing_id3_len(&probe) as u64;
                 src.seek(std::io::SeekFrom::Start(skip)).map_err(|e| e.to_string())?;
                 let mut out = std::fs::File::create(&tagged).map_err(|e| e.to_string())?;
                 out.write_all(&tag).map_err(|e| e.to_string())?;

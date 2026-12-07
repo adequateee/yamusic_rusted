@@ -13,7 +13,7 @@ mod track_card;
 
 use crate::save::{list_dir, save_track, saved_already, Naming};
 use crate::api::{album_kind_word, Album, Api, Card, Collection, Pin, Playlist, Track};
-use crate::assets::Sprite;
+use crate::sprites::Sprite;
 use crate::config::{log, Config};
 use crate::images::Images;
 use crate::net::{tracks_word, Data, ListData, Net};
@@ -118,7 +118,6 @@ struct State {
     vk_qr_session: Option<crate::vk_auth::QrSession>,
     /// Кэш уже отправленного в UI анализа трека и формата, чтобы не обновлять модель каждые 200 мс.
     analysis_shown: Option<(Option<crate::analyze::TrackAnalysis>, String)>,
-    plays_sent: u64,
 }
 
 impl State {
@@ -316,12 +315,6 @@ impl Ctx {
 
         self.sync_trailer(&s);
         self.sync_queue(&s);
-        let plays_sent = std::mem::replace(&mut self.st.borrow_mut().plays_sent, s.plays_sent) != s.plays_sent;
-        if plays_sent && app.get_page() == Page::History {
-            if let Some(net) = self.st.borrow().net.clone() {
-                net.refresh("history");
-            }
-        }
         let tid = s.track.as_ref().map(|t| t.id.clone());
         if self.st.borrow().lyrics_track != tid {
             self.st.borrow_mut().lyrics_track = tid;
@@ -424,7 +417,7 @@ impl Ctx {
         std::thread::spawn(move || {
             let about = api.about();
             let pins = api.pins();
-            let wheel = api.wheel();
+            let wheel = api.wheel(&[]);
             let liked_albums = api.liked_album_ids(&uid);
             let liked_playlists = api.liked_playlist_keys(&uid);
             let less_ai = api.account_settings().ok().and_then(|v| v.get("aiContentReductionEnabled").and_then(|b| b.as_bool()));
@@ -1831,7 +1824,7 @@ fn load_assets() -> Option<Sprite> {
     if matches!(src, crate::assets::Source::Web(_)) {
         log("официальное приложение не найдено — шрифты и иконки из веб-версии");
     }
-    if !crate::assets::register_fonts(&mut src) {
+    if !crate::sprites::register_fonts(&mut src) {
         log("шрифты YS Text не найдены — будет системный шрифт");
     }
     Sprite::load(&mut src)
@@ -2264,7 +2257,6 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             download: None,
             vk_qr_session: None,
             analysis_shown: None,
-            plays_sent: 0,
         }),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
@@ -3037,7 +3029,7 @@ impl Ctx {
                     }
                 });
             };
-            let dc = match crate::auth::device_code() {
+            let dc = match crate::auth::device_code(env!("APP_NAME"), sys::hostname().as_deref()) {
                 Ok(dc) => dc,
                 Err(e) => return set(String::new(), format!("Не удалось получить код: {e}")),
             };
@@ -4667,11 +4659,11 @@ impl Ctx {
                 });
             }
             "next" => {
-                self.player.send(Cmd::Enqueue { track: t, next: true });
+                self.player.send(Cmd::Enqueue { tracks: vec![t], next: true });
                 self.toast("Трек будет следующим");
             }
             "last" => {
-                self.player.send(Cmd::Enqueue { track: t, next: false });
+                self.player.send(Cmd::Enqueue { tracks: vec![t], next: false });
                 self.toast("Трек добавлен в конец очереди");
             }
             "dislike" => self.dislike(),

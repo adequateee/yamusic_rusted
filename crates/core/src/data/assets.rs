@@ -202,7 +202,7 @@ pub fn woff_to_sfnt(w: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-const FONTS: &[&str] = &[
+pub const FONTS: &[&str] = &[
     "YSText-Regular",
     "YSText-Medium",
     "YSText-Bold",
@@ -211,21 +211,6 @@ const FONTS: &[&str] = &[
     "YSText-Light",
     "YSMusic-HeadlineBold",
 ];
-
-pub fn register_fonts(asar: &mut Source) -> bool {
-    use slint::fontique_011::fontique;
-    let mut collection = slint::fontique_011::shared_collection();
-    let mut ok = false;
-    for name in FONTS {
-        let Some(sfnt) = asar.read(&format!("app/fonts/{name}.woff")).and_then(|w| woff_to_sfnt(&w)) else {
-            log(format!("шрифт {name} не найден"));
-            continue;
-        };
-        collection.register_fonts(fontique::Blob::new(std::sync::Arc::new(sfnt)), None);
-        ok = true;
-    }
-    ok
-}
 
 /// Символы спрайта как отдельные SVG. `currentColor` становится белым, цвет задаёт `colorize` в Slint.
 pub struct Sprite {
@@ -257,7 +242,7 @@ impl Sprite {
         let head_end = sym.find('>')?;
         let head = &sym[..head_end];
         let view_box = head.split("viewBox=\"").nth(1)?.split('"').next()?;
-        let body = sym.get(head_end + 1..)?.strip_suffix("</symbol>")?;
+        let body = &sym[head_end + 1..sym.len() - "</symbol>".len()];
         let mut defs = String::new();
         for part in body.split("url(#").skip(1) {
             let rid = part.split(')').next().unwrap_or("");
@@ -280,15 +265,6 @@ impl Sprite {
         Some(format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{view_box}\"{fill}><defs>{defs}</defs>{body}</svg>"
         ))
-    }
-
-    pub fn image(&self, id: &str, vars: &HashMap<&str, &str>) -> slint::Image {
-        self.svg(id, vars)
-            .and_then(|s| slint::Image::load_from_svg_data(s.as_bytes()).ok())
-            .unwrap_or_else(|| {
-                log(format!("иконка {id} не найдена"));
-                slint::Image::default()
-            })
     }
 }
 

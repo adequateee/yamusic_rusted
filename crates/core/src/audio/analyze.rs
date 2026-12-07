@@ -2,8 +2,8 @@
 //! огибающей и автокорреляции, по мотивам `not-jan/bpm-analyzer`) и тональность по алгоритму
 //! Крумхансла–Шмуклера (Krumhansl–Schmuckler) поверх хромаграммы из STFT.
 
-use crate::decode::Decoded;
-use crate::stream::Buf;
+use crate::audio::decode::Decoded;
+use crate::audio::stream::Buf;
 use rodio::Source;
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};

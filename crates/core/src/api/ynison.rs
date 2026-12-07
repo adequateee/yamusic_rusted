@@ -10,7 +10,7 @@ use tungstenite::http::HeaderValue;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
-use crate::api::Res;
+use super::Res;
 
 const REDIRECT: &str = "wss://ynison.music.yandex.ru/redirector.YnisonRedirectService/GetRedirectToYnison";
 
@@ -144,12 +144,9 @@ pub fn publish(token: &str, device_id: &str, now: &Now) -> Res<()> {
     });
     ws.send(Message::text(update.to_string())).map_err(|e| format!("ynison: {e}"))?;
     // Сервер отвечает новым общим состоянием; без ответа обновление могло не дойти.
-    let reply = read_json(&mut ws)?;
+    read_json(&mut ws)?;
     let _ = ws.close(None);
-    match reply.get("error") {
-        Some(e) => Err(format!("ynison отклонил состояние: {e}")),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 /// Соединение с Ynison и текущее состояние, которое сервер присылает первым.
@@ -216,7 +213,7 @@ fn shadow_hello(device_id: &str) -> Value {
             },
             "device": {
                 "capabilities": { "can_be_player": false, "can_be_remote_controller": false, "volume_granularity": 0 },
-                "info": { "device_id": device_id, "type": "WEB", "title": "Яндекс Музыка", "app_name": "Chrome" },
+                "info": { "device_id": device_id, "type": "WEB", "title": "Яндекс Музыка RS", "app_name": "Chrome" },
                 "volume_info": { "volume": 0 },
                 "is_shadow": true,
             },

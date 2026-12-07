@@ -519,7 +519,12 @@ fn apply_theme(ui: &App) {
 
 fn check_updates(ui: &App) {
     let weak = ui.as_weak();
-    std::thread::spawn(move || match update::check() {
+    const APP: update::AppInfo<'static> = update::AppInfo {
+        name: "yamusic_rusted",
+        version: env!("CARGO_PKG_VERSION"),
+        repository: env!("CARGO_PKG_REPOSITORY"),
+    };
+    std::thread::spawn(move || match update::check(APP) {
         Ok(Some(r)) => {
             let _ = slint::invoke_from_event_loop(move || {
                 RELEASE_PAGE.with(|p| *p.borrow_mut() = r.page);

@@ -78,6 +78,8 @@ impl Ctx {
             uri: uri.map(String::from),
             more: false,
             more_target: None,
+            lines: 0,
+            text: String::new(),
         };
         if page == Page::Concerts {
             return vec![def("CONCERTS_BIG", "Топ для вас", Some(FEED)), def("CONCERTS_GRID", "Концерты для вас", Some(FEED))];
