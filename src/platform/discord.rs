@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Приложение Discord, под которым все пользователи показывают статус «Слушает».
-/// Его имя видно в профиле («Слушает …»), картинка `logo` — значок в углу обложки.
-pub const APP_ID: &str = "1570815647133474856";
-/// Ссылка второй кнопки статуса.
+/// Приложение Discord «Яндекс Музыка Rusted», под которым показывается статус «Слушает».
+/// Его имя видно в профиле («Слушает …»), ассеты `logo` (Кицунэ) и `vk` — значок источника.
+pub const APP_ID: &str = "1578493406139777155";
+/// Ссылка на страницу проекта и релизы форка.
 const PROJECT_URL: &str = env!("CARGO_PKG_REPOSITORY");
+const RELEASES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest");
 /// Discord принимает не больше 5 обновлений статуса за 20 секунд.
 const RATE_MAX: usize = 5;
 const RATE_WINDOW: Duration = Duration::from_secs(20);
@@ -25,9 +26,9 @@ const PAUSE_MAX: Duration = Duration::from_secs(10 * 60);
 /// считает именно байты UTF-8. Если лимит превышен, он молча выбрасывает всю
 /// активность, хотя клиент отвечает «принято»: статус виден только себе.
 const TEXT_MAX: usize = 128;
-/// Ссылка первой кнопки статуса: страница релизов форка.
-const RELEASES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest");
+const BUTTON_MAX: usize = 32;
 const DISCORD_NAME: &str = "Яндекс Музыка Rusted"; // 32 байта
+const VK_DISCORD_NAME: &str = "VK Музыка · Rusted";
 
 #[derive(Clone, Default)]
 pub struct DiscordCfg {
@@ -185,21 +186,72 @@ fn fit(s: &str, max: usize, fallback: &str) -> String {
     out.trim_end().to_string()
 }
 
-fn activity(t: &Track, start: i64, end: Option<i64>, playing: bool, listening: bool, with_display_type: bool) -> Value {
+fn is_ascii_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Публичная ссылка на трек в своём источнике (Яндекс Музыка или VK Музыка).
+/// Для загруженных пользовательских треков без публичной страницы возвращает `None`.
+fn track_url(t: &Track) -> Option<String> {
+    if let Some(raw) = t.id.strip_prefix("vk:") {
+        let mut parts = raw.split('_');
+        let owner: i64 = parts.next()?.parse().ok()?;
+        let audio: u64 = parts.next()?.parse().ok()?;
+        return Some(format!("https://vk.com/audio{owner}_{audio}"));
+    }
+    if !is_ascii_digits(&t.id) {
+        return None;
+    }
+    match t.album_id.as_deref() {
+        Some(a) if is_ascii_digits(a) => Some(format!("https://music.yandex.ru/album/{a}/track/{}", t.id)),
+        _ => Some(format!("https://music.yandex.ru/track/{}", t.id)),
+    }
+}
+
+/// Внешний HTTPS-адрес обложки для Discord (с учётом кэша автодобора обложек VK).
+/// Внутренние URI `cover-lookup://` отбрасываются — Discord их не понимает.
+fn resolve_cover(t: &Track) -> String {
+    let is_vk = yamusic_core::vk_api::is_vk_track(&t.id);
+    if let Some(url) = yamusic_core::data::covers::track_url(t, 400) {
+        if url.starts_with("https://") || url.starts_with("http://") {
+            return url;
+        }
+    }
+    if is_vk { "vk".into() } else { "logo".into() }
+}
+
+fn activity(
+    t: &Track,
+    cover: &str,
+    start: i64,
+    end: Option<i64>,
+    playing: bool,
+    listening: bool,
+    with_display_type: bool,
+) -> Value {
+    let is_vk = yamusic_core::vk_api::is_vk_track(&t.id);
     let kind = if listening { 2 } else { 0 };
-    let url = match &t.album_id {
-        Some(a) => format!("https://music.yandex.ru/album/{a}/track/{}", t.id),
-        None => format!("https://music.yandex.ru/track/{}", t.id),
+    let url = track_url(t);
+    let buttons = match &url {
+        Some(u) if is_vk => json!([
+            { "label": fit("Открыть в VK", BUTTON_MAX, "VK"), "url": u },
+            { "label": fit("Скачать клиент", BUTTON_MAX, "GitHub"), "url": PROJECT_URL },
+        ]),
+        Some(u) => json!([
+            { "label": fit("Открыть в Яндексе", BUTTON_MAX, "Открыть"), "url": u },
+            { "label": fit("Скачать клиент", BUTTON_MAX, "GitHub"), "url": PROJECT_URL },
+        ]),
+        None => json!([
+            { "label": fit("Скачать клиент", BUTTON_MAX, "Скачать"), "url": RELEASES_URL },
+            { "label": fit("Исходный код", BUTTON_MAX, "GitHub"), "url": PROJECT_URL },
+        ]),
     };
     let mut a = json!({
         // 2 — «Слушает», 0 — «Играет»: так показываем, если клиент не принял «Слушает».
         "type": kind,
         "details": fit(&t.title, TEXT_MAX, "Без названия"),
-        "state": fit(&t.artists, TEXT_MAX, "Моя волна"),
-        "buttons": [
-            { "label": "Скачать", "url": RELEASES_URL },
-            { "label": "Исходный код", "url": PROJECT_URL },
-        ],
+        "state": fit(&t.artists, TEXT_MAX, if is_vk { "VK Микс" } else { "Моя волна" }),
+        "buttons": buttons,
     });
     if playing {
         // На паузе меток нет: иначе прогресс в профиле продолжал бы идти.
@@ -212,14 +264,24 @@ fn activity(t: &Track, start: i64, end: Option<i64>, playing: bool, listening: b
         // В списке участников: «Слушает <название трека>», а не имя приложения.
         a["status_display_type"] = json!(2);
     }
-    let album = fit(&t.album_title, TEXT_MAX, DISCORD_NAME);
-    a["assets"] = json!({
-        "large_image": t.cover_url(400).unwrap_or_else(|| "logo".into()),
+    let source_name = if is_vk { VK_DISCORD_NAME } else { DISCORD_NAME };
+    let album = fit(&t.album_title, TEXT_MAX, source_name);
+    let small_text = match (is_vk, playing) {
+        (true, true) => VK_DISCORD_NAME,
+        (true, false) => "На паузе · VK Музыка",
+        (false, true) => DISCORD_NAME,
+        (false, false) => "На паузе · Яндекс Музыка Rusted",
+    };
+    let mut assets = json!({
+        "large_image": cover,
         "large_text": album,
-        "large_url": url,
-        "small_image": "logo",
-        "small_text": fit(DISCORD_NAME, TEXT_MAX, "yamusic_rusted"),
+        "small_image": if is_vk { "vk" } else { "logo" },
+        "small_text": fit(small_text, TEXT_MAX, "yamusic_rusted"),
     });
+    if let Some(u) = url {
+        assets["large_url"] = json!(u);
+    }
+    a["assets"] = assets;
     a
 }
 
@@ -246,8 +308,8 @@ impl Discord {
         let mut conn: Option<Conn> = None;
         let mut conn_app = String::new();
         let mut next_try = Instant::now();
-        // Что сейчас показано: (id трека, время старта, играет). None — ничего.
-        let mut shown: Option<(String, i64, bool)> = None;
+        // Что сейчас показано: (id трека, время старта, играет, url обложки). None — ничего.
+        let mut shown: Option<(String, i64, bool, String)> = None;
         let mut display_type_ok = true;
         // Клиент может не знать «Слушает» (type 2) — тогда показываем статус как «Играет».
         let mut listening_ok = true;
@@ -312,11 +374,14 @@ impl Discord {
                 Some(_) if s.loading => Ok(()), // дождёмся трека, показанное оставляем как есть
                 Some(t) => {
                     let playing = s.playing;
+                    let cover = resolve_cover(&t);
                     let start = now_ms() - (s.position * 1000.0) as i64;
                     let end = (s.duration > 1.0).then(|| start + (s.duration * 1000.0) as i64);
                     let changed = match &shown {
-                        // Новый трек, пауза/возобновление или перемотка.
-                        Some((id, st, was)) => *id != t.id || *was != playing || (playing && (st - start).abs() > 3000),
+                        // Новый трек, пауза/возобновление, перемотка или подгрузилась обложка VK.
+                        Some((id, st, was, cov)) => {
+                            *id != t.id || *was != playing || *cov != cover || (playing && (st - start).abs() > 3000)
+                        }
                         None => true,
                     };
                     // Лимит Discord исчерпан или прошлый отказ: подождём следующий круг,
@@ -324,22 +389,22 @@ impl Discord {
                     if !changed || Instant::now() < retry_at || !take_slot(&mut sends) {
                         Ok(())
                     } else {
-                        let mut r = c.set_activity(activity(&t, start, end, playing, listening_ok, display_type_ok));
+                        let mut r = c.set_activity(activity(&t, &cover, start, end, playing, listening_ok, display_type_ok));
                         if matches!(&r, Ok(Some(_))) {
                             // Старый клиент Discord не знает status_display_type — повторим без него.
                             if display_type_ok {
                                 display_type_ok = false;
-                                r = c.set_activity(activity(&t, start, end, playing, listening_ok, false));
+                                r = c.set_activity(activity(&t, &cover, start, end, playing, listening_ok, false));
                             }
                             // Совсем старый клиент не знает «Слушает» — покажем как «Играет».
                             if listening_ok && matches!(&r, Ok(Some(_))) {
                                 listening_ok = false;
-                                r = c.set_activity(activity(&t, start, end, playing, false, false));
+                                r = c.set_activity(activity(&t, &cover, start, end, playing, false, false));
                             }
                         }
                         match r {
                             Ok(None) => {
-                                shown = Some((t.id.clone(), start, playing));
+                                shown = Some((t.id.clone(), start, playing, cover));
                                 self.set_status("Подключено, статус отправлен");
                                 Ok(())
                             }
@@ -401,5 +466,67 @@ mod tests {
         let long = "я".repeat(200);
         assert!(fit(&long, TEXT_MAX, "").len() <= TEXT_MAX);
         assert_eq!(fit(&long, TEXT_MAX, "").chars().count(), TEXT_MAX / 2);
+    }
+
+    #[test]
+    fn vk_and_yandex_links_and_buttons_are_valid() {
+        let vk = Track::external(
+            "vk:-2001331254_153331254_0e85d7273fd293d1e5".into(),
+            "Nightfall".into(),
+            "Artist".into(),
+            vec![],
+            180_000,
+            None,
+            false,
+            false,
+            String::new(),
+        );
+        assert_eq!(track_url(&vk).as_deref(), Some("https://vk.com/audio-2001331254_153331254"));
+        let vk_act = activity(&vk, "vk", 1000, Some(181_000), true, true, true);
+        assert_eq!(vk_act["assets"]["small_image"], "vk");
+        assert_eq!(vk_act["assets"]["large_url"], "https://vk.com/audio-2001331254_153331254");
+        assert_eq!(vk_act["buttons"][0]["url"], "https://vk.com/audio-2001331254_153331254");
+        for b in vk_act["buttons"].as_array().unwrap() {
+            let lbl = b["label"].as_str().unwrap();
+            assert!(lbl.len() <= BUTTON_MAX, "VK button label too long: {lbl:?} ({} bytes)", lbl.len());
+        }
+
+        let mut ya = Track::external(
+            "12345678".into(),
+            "Track".into(),
+            "Singer".into(),
+            vec![],
+            200_000,
+            Some("avatars.yandex.net/get-music-content/1/2/%%".into()),
+            false,
+            false,
+            "Album".into(),
+        );
+        ya.album_id = Some("98765".into());
+        assert_eq!(track_url(&ya).as_deref(), Some("https://music.yandex.ru/album/98765/track/12345678"));
+        let ya_act = activity(&ya, &resolve_cover(&ya), 1000, Some(201_000), true, true, true);
+        assert_eq!(ya_act["assets"]["small_image"], "logo");
+        assert_eq!(ya_act["assets"]["large_url"], "https://music.yandex.ru/album/98765/track/12345678");
+        assert_eq!(ya_act["buttons"][0]["label"], "Открыть в Яндексе");
+        for b in ya_act["buttons"].as_array().unwrap() {
+            let lbl = b["label"].as_str().unwrap();
+            assert!(lbl.len() <= BUTTON_MAX, "Yandex button label too long: {lbl:?} ({} bytes)", lbl.len());
+        }
+
+        let ugc = Track::external(
+            "ugc-uuid-42".into(),
+            "My Demo".into(),
+            "Me".into(),
+            vec![],
+            60_000,
+            None,
+            false,
+            false,
+            String::new(),
+        );
+        assert_eq!(track_url(&ugc), None);
+        let ugc_act = activity(&ugc, "logo", 1000, None, false, true, true);
+        assert!(ugc_act["assets"].get("large_url").is_none());
+        assert_eq!(ugc_act["buttons"][0]["url"], RELEASES_URL);
     }
 }
