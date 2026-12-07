@@ -7,7 +7,7 @@ body:
     attributes:
       label: Версия Rusted
       description: «Настройки → О приложении»
-      placeholder: "v1.0.0 (Suzuki)"
+      placeholder: "v1.1.0 (Kitsune)"
     validations:
       required: true
   - type: input

@@ -2,7 +2,7 @@
 
 <img src="icons/logo.png" width="88" height="88" alt="Яндекс Музыка">&nbsp;&nbsp;&nbsp;<img src="icons/vk-logo.png" width="88" height="88" alt="VK Музыка">
 
-# Яндекс Музыка Rusted · Suzuki Edition
+# Яндекс Музыка Rusted · Kitsune Edition
 
 **Неофициальный клиент Яндекс Музыки и VK Музыки на Rust: нативный интерфейс без Electron (~65 МБ памяти в простое против ~850 МБ), VK Микс, автопоиск обложек и локальный анализатор BPM/тональности.**
 
@@ -22,7 +22,7 @@
 
 <br>
 
-**Яндекс Музыка Rusted** (`v1.0.2 (Suzuki)`) — самостоятельная сборка на Rust (форк [yamusic-rs](https://github.com/SpolzerMod/yamusic-rs)) с использованием [Slint](https://slint.dev) и [Skia](https://skia.org) (программный рендер на CPU без Chromium и видеокарты). В отличие от официального Electron-клиента (7 процессов и ~850 МБ ОЗУ), десктопное приложение собирается в один исполняемый файл (`~28,2 МБ` на Windows) и работает в одном процессе.
+**Яндекс Музыка Rusted** (`v1.1.0 (Kitsune)`) — самостоятельная сборка на Rust (форк [yamusic-rs](https://github.com/SpolzerMod/yamusic-rs)) с использованием [Slint](https://slint.dev) и [Skia](https://skia.org) (программный рендер на CPU без Chromium и видеокарты). В отличие от официального Electron-клиента (7 процессов и ~850 МБ ОЗУ), десктопное приложение собирается в один исполняемый файл (`~28,2 МБ` на Windows) и работает в одном процессе.
 
 > [!IMPORTANT]
 > Это неофициальный клиент. Проект не связан с Яндексом и ВКонтакте и не поддерживается ими. Все права на названия и товарные знаки принадлежат их владельцам.
@@ -47,7 +47,7 @@
   - при старте воспроизведения фоновый поток декодирует до 75 с трека в моно 22,05 кГц (результат кэшируется в памяти до 128 треков) и считает темп (**BPM**: 4-уровневый DWT Daubechies D4 + огибающие полос + автокорреляция), **тональность** по алгоритму **Крумхансла–Шмуклера (Krumhansl–Schmuckler)** и 12-полосную **хромаграмму** (`C..B`);
   - клик по формату звука в нижней панели (`FLAC`, `MP3 320`, `AAC`) открывает карточку **«Анализ аудио»** с параметрами потока, BPM, тональностью и диаграммой хромаграммы.
 - **Громкость колесом мыши:** прокрутка колеса меняет громкость при наведении на кнопку динамика в нижней панели, в мини-плеере (а также над всей его плашкой) и на экране «Моей волны / VK Микс».
-- **Версия сборки (`v1.0.2 (Suzuki)`):** выводится в овальной плашке в правом нижнем углу и в пункте «Настройки → О приложении».
+- **Версия сборки (`v1.1.0 (Kitsune)`):** выводится в овальной плашке в правом нижнем углу и в пункте «Настройки → О приложении».
 
 ---
 
@@ -153,7 +153,7 @@ cargo build --release
 
 ## English
 
-**Yandex Music Rusted · Suzuki Edition** is a lightweight unofficial **Yandex Music + VK Music** desktop client written in Rust (Slint + CPU Skia), originally forked from [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs). It builds as a single ~28.2 MB Windows executable without Chromium/Electron overhead.
+**Yandex Music Rusted · Kitsune Edition** is a lightweight unofficial **Yandex Music + VK Music** desktop client written in Rust (Slint + CPU Skia), originally forked from [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs). It builds as a single ~28.2 MB Windows executable without Chromium/Electron overhead.
 
 - **Requirements:** a Yandex account is required for the initial login (Yandex Plus for full Yandex tracks); VK Music can be connected on top as a second source. Prebuilt binaries target Windows (`yamusic_rusted.exe`), while Linux builds from source (`cargo build --release`).
 - **VK Music integration:** Yandex / VK source switcher, VK QR login (+ 6-digit OTP), endless **VK Mix**, sidebar VK playlist pins, VK/Yandex lyrics, artist lookup on Yandex Music, and missing VK cover resolution via `Yandex → Deezer → iTunes` (`vk-covers.json` URL cache).
