@@ -9,38 +9,22 @@ pub use yamusic_core::config;
 pub use yamusic_core::data::{assets, covers, net_store as net, palette, save, tags};
 pub use yamusic_core::{player, vk_api, vk_auth};
 
-mod discord;
 mod gui;
 mod i18n;
 mod images;
-#[cfg(target_os = "linux")]
-mod mpris;
-mod secret;
-#[cfg(windows)]
-mod smtc;
+mod platform;
 mod sprites;
-#[cfg_attr(windows, path = "sys/windows.rs")]
-#[cfg_attr(target_os = "linux", path = "sys/linux.rs")]
-mod sys;
-#[cfg(windows)]
-mod thumbbar;
-#[cfg(windows)]
-mod tray;
-mod update;
 mod yandex_id;
 
-fn main() -> Result<(), slint::PlatformError> {
-    let dir = config::resolve_app_dir(&sys::config_base());
-    #[cfg(windows)]
-    let cache_dir = dir.clone();
-    #[cfg(not(windows))]
-    let cache_dir = sys::cache_base().join("yamusic_rusted");
-    config::init(dir, cache_dir, config::Secrets { open: secret::open, seal: secret::seal, forget: secret::forget });
+pub use platform::{discord, secret, sys, update};
+#[cfg(windows)]
+pub use platform::{smtc, thumbbar, tray};
+#[cfg(target_os = "linux")]
+pub use platform::mpris;
 
-    #[cfg(windows)]
-    smtc::register_app_id();
-    #[cfg(target_os = "linux")]
-    sys::audio_identity();
+fn main() -> Result<(), slint::PlatformError> {
+    platform::init_config();
+    platform::init_process();
     // После обновления старая версия ещё закрывается: ждём её до 15 секунд.
     let after_update = std::env::args().any(|a| a == update::AFTER_UPDATE);
     let mut claimed = sys::claim_instance();
