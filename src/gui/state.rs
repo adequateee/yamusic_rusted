@@ -70,6 +70,8 @@ pub(super) struct State {
     /// Только что созданный плейлист: когда откроется, сразу править название.
     pub(super) rename_key: Option<String>,
     pub(super) menu_playlists: Vec<Playlist>,
+    /// Картинка, у которой открыли меню «Скопировать изображение».
+    pub(super) menu_image: Option<Image>,
     pub(super) lyrics_for: Option<String>,
     pub(super) lyrics_track: Option<String>,
     pub(super) lyrics: Vec<crate::api::SyncLine>,

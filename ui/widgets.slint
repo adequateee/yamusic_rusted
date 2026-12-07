@@ -293,6 +293,7 @@ export component Shimmer inherits Rectangle {
 // без сглаживания: вид тот же, а билинейной выборки на каждом кадре нет. Иначе — сглаживание.
 export component Pic inherits Image {
     image-fit: cover;
+    right-clicked => { App.image-menu(self.source); }
     property <float> ratio: max(self.width / 1px * App.dpr / max(1, self.source.width), self.height / 1px * App.dpr / max(1, self.source.height));
     image-rendering: self.ratio > 0.98 && self.ratio < 1.02 ? pixelated : smooth;
 }
@@ -374,31 +375,42 @@ export component Field inherits TextInput {
     }
 }
 
+// Текст, который выделяется мышью и копируется, как в оригинале; с обработчиком clicked ведёт себя как ссылка.
+export component Label inherits StyledText {
+    in property <brush> color <=> self.default-color;
+    in property <length> font-size <=> self.default-font-size;
+    in property <string> font-family <=> self.default-font-family;
+    selectable: true;
+    wrap: no-wrap;
+    right-clicked => {
+        if self.has-selection {
+            App.text-menu();
+        }
+    }
+    selection-background-color: Theme.controls-color-primary-default-enabled;
+    selection-foreground-color: Theme.controls-color-primary-on-default-enabled;
+}
+
 // Исполнители через запятую, каждый открывается отдельно.
 export component ArtistLinks inherits Rectangle {
     in property <[string]> names;
     in property <length> font-size: Theme.font-size-label-m;
     in property <brush> ink: Theme.controls-color-primary-text-enabled;
     in property <brush> ink-hover: Theme.controls-color-primary-text-enabled-variant;
-    in property <bool> links: true;
     out property <length> content-width: row.preferred-width;
     callback clicked(int);
     clip: true;
     row := HorizontalLayout {
         alignment: start;
-        for n[i] in root.names: Text {
+        for n[i] in root.names: Label {
             text: i < root.names.length - 1 ? n + ", " : n;
             vertical-alignment: center;
             horizontal-stretch: 0;
             font-size: root.font-size;
             font-weight: 500;
-            color: ta.has-hover && root.links ? root.ink-hover : root.ink;
+            color: self.has-hover ? root.ink-hover : root.ink;
             animate color { duration: App.motion ? Theme.duration-transition : 0ms; }
-            ta := TouchArea {
-                enabled: root.links;
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { root.clicked(i); }
-            }
+            clicked => { root.clicked(i); }
         }
     }
 }

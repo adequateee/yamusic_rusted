@@ -315,8 +315,29 @@ pub(super) fn set_modifiers(m: ModifiersState) {
     MODS.set(m);
 }
 
+/// Латинская буква под клавишей при зажатом Ctrl: Slint узнаёт Ctrl+C, Ctrl+V и другие по тексту,
+/// а в русской раскладке текст кириллический.
+pub(super) fn ctrl_letter(code: KeyCode) -> Option<char> {
+    let mods = MODS.get();
+    if !mods.control_key() || mods.alt_key() || mods.super_key() {
+        return None;
+    }
+    let letters = [
+        KeyCode::KeyA, KeyCode::KeyB, KeyCode::KeyC, KeyCode::KeyD, KeyCode::KeyE, KeyCode::KeyF, KeyCode::KeyG,
+        KeyCode::KeyH, KeyCode::KeyI, KeyCode::KeyJ, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyM, KeyCode::KeyN,
+        KeyCode::KeyO, KeyCode::KeyP, KeyCode::KeyQ, KeyCode::KeyR, KeyCode::KeyS, KeyCode::KeyT, KeyCode::KeyU,
+        KeyCode::KeyV, KeyCode::KeyW, KeyCode::KeyX, KeyCode::KeyY, KeyCode::KeyZ,
+    ];
+    let i = letters.iter().position(|k| *k == code)?;
+    Some(char::from(b'a' + i as u8))
+}
+
 pub(super) fn set_cursor(at: slint::LogicalPosition) {
     CURSOR.set(at);
+}
+
+pub(super) fn cursor() -> slint::LogicalPosition {
+    CURSOR.get()
 }
 
 /// Нажата левая кнопка мыши. Если у поля ввода фокус, а клик пришёлся мимо него, фокус

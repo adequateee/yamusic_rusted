@@ -1,7 +1,7 @@
 // Карточки и горизонтальные полки с прокруткой стрелками.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Pic, ExplicitMark, CircleButton, CarouselMemory } from "widgets.slint";
+import { Icons, Icon, Cover, Pic, ExplicitMark, CircleButton, CarouselMemory, Label } from "widgets.slint";
 import { App, CardItem, PlaylistCardAction, PlaylistCardState } from "state.slint";
 import { BlockHeader } from "rows.slint";
 
@@ -106,7 +106,7 @@ export component CardTile inherits Rectangle {
             radius: Theme.radius-size-s;
             source: item.cover;
         }
-        Text {
+        Label {
             y: size * 0.74;
             width: parent.width;
             horizontal-alignment: center;
@@ -133,7 +133,7 @@ export component CardTile inherits Rectangle {
         height: 18px;
         alignment: item.round ? center : start;
         spacing: 4px;
-        Text {
+        Label {
             text: item.title;
             overflow: elide;
             horizontal-stretch: 1;
@@ -155,7 +155,7 @@ export component CardTile inherits Rectangle {
         }
         if item.explicit: ExplicitMark { y: -1px; }
     }
-    if !mix && item.subtitle != "": Text {
+    if !mix && item.subtitle != "": Label {
         y: size + 27px;
         width: size;
         text: item.subtitle;
@@ -164,7 +164,7 @@ export component CardTile inherits Rectangle {
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled;
     }
-    if !mix && item.year != "": Text {
+    if !mix && item.year != "": Label {
         y: size + (item.subtitle != "" ? 43px : 27px);
         width: size;
         text: item.year;
@@ -178,7 +178,7 @@ export component CardTile inherits Rectangle {
         spacing: 2px;
         alignment: start;
         Icon { source: Icons.like-small; size: 14px; y: 2px; colorize: Theme.controls-color-primary-text-enabled; }
-        Text {
+        Label {
             text: item.likes;
             vertical-alignment: center;
             font-size: Theme.font-size-label-s;

@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { App, T } from "state.slint";
-import { Icons, Icon, Pic, PillButton } from "widgets.slint";
+import { Icons, Icon, Pic, PillButton, Label } from "widgets.slint";
 
 // Клавиша: `ShortcutsModal_button` — рамка 1 px, скругление xs, не уже 32 px. Нажатие ждёт
 // новую клавишу для этой ячейки.
@@ -17,7 +17,7 @@ component KeyCap inherits Rectangle {
     border-width: 1px;
     border-color: root.waiting ? Theme.controls-color-primary-default-enabled : ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
     background: Theme.controls-color-secondary-default-hovered;
-    label := Text {
+    label := Label {
         text: root.waiting ? "…" : root.text;
         font-size: 14px;
         color: Theme.controls-color-primary-text-enabled-variant;
@@ -39,7 +39,7 @@ component ShortcutRow inherits Rectangle {
     in property <[string]> keys;
     in property <int> item;
     height: 24px;
-    Text {
+    Label {
         x: 0;
         width: parent.width - keys-row.preferred-width - 16px;
         height: parent.height;
@@ -56,7 +56,7 @@ component ShortcutRow inherits Rectangle {
         spacing: Theme.spacer-size-xs;
         for k[i] in root.keys: HorizontalLayout {
             spacing: Theme.spacer-size-xs;
-            if i > 0: Text {
+            if i > 0: Label {
                 text: T.t("или");
                 font-size: 14px;
                 vertical-alignment: center;
@@ -84,7 +84,7 @@ export component ShortcutsModal inherits Rectangle {
     init => { App.shortcut-row = -1; }
     TouchArea { }
 
-    Text {
+    Label {
         x: Theme.spacer-size-l;
         y: Theme.spacer-size-xl;
         height: 32px;
@@ -104,7 +104,7 @@ export component ShortcutsModal inherits Rectangle {
         border-radius: 16px;
         background: reset-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
         animate background { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
-        reset-label := Text {
+        reset-label := Label {
             text: T.t("Сбросить");
             font-size: 14px;
             color: Theme.controls-color-primary-text-enabled-variant;
@@ -162,7 +162,7 @@ export component VibeInviteModal inherits Rectangle {
             alignment: center;
             Pic { width: 174px; height: 174px; source: App.vibe-invite-pic; }
         }
-        Text {
+        Label {
             text: T.t("Моя волна на двоих");
             horizontal-alignment: center;
             font-family: "YS Music Headline";
@@ -170,7 +170,7 @@ export component VibeInviteModal inherits Rectangle {
             font-weight: 700;
             color: Theme.controls-color-primary-text-enabled-variant;
         }
-        Text {
+        Label {
             text: T.t("Поделитесь ссылкой и слушайте Мою волну, которая совместит ваши вкусы. Персональные рекомендации не изменятся");
             horizontal-alignment: center;
             wrap: word-wrap;

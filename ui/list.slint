@@ -1,7 +1,7 @@
 // Альбом, плейлист и «Мне нравится»: шапка, список треков, редактирование плейлиста.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ArtistLinks, ScrollBar } from "widgets.slint";
+import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ArtistLinks, ScrollBar, Label } from "widgets.slint";
 import { T, App, TrackItem } from "state.slint";
 import { TrackRow, AlbumTrackRow, Tab } from "rows.slint";
 
@@ -24,7 +24,7 @@ export component HeaderButton inherits Rectangle {
         size: 20px;
         colorize: ink;
     }
-    label := Text {
+    label := Label {
         x: 44px;
         text: root.text;
         font-size: Theme.font-size-label-s;
@@ -90,6 +90,7 @@ component ListContent inherits TouchArea {
         ? floor((self.mouse-y - flick.content-y - rows-y) / row-h) : -1;
 
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         content-height: about
             ? (last-count > 0 ? last-rows-y + last-count * row-h + 16px : rows-y + about-box.height) + 32px
             : rows-y + (App.tracks.length + disk-rows) * row-h + (album && App.list-label != "" ? 80px : 32px);
@@ -104,7 +105,7 @@ component ListContent inherits TouchArea {
             background: @linear-gradient(180deg, App.list-tint 0%, App.list-tint.with-alpha(0) 100%);
         }
 
-        if plain: Text {
+        if plain: Label {
             x: pad + 2 * 32px + 8px + 16px;
             y: 12px;
             text: App.list-title;
@@ -140,7 +141,7 @@ component ListContent inherits TouchArea {
                 height: 32px;
                 border-radius: 16px;
                 background: #1a1a1ae6;
-                poster := Text {
+                poster := Label {
                     text: App.list-cover.width > 0 ? T.t("Изменить обложку") : T.t("Добавить обложку");
                     font-size: Theme.font-size-label-m;
                     font-weight: 500;
@@ -158,7 +159,7 @@ component ListContent inherits TouchArea {
             }
         }
 
-        Text {
+        Label {
             visible: !plain;
             x: text-x;
             y: 85px;
@@ -167,7 +168,7 @@ component ListContent inherits TouchArea {
             font-weight: 500;
             color: Theme.controls-color-primary-text-enabled;
         }
-        title := Text {
+        title := Label {
             x: text-x;
             y: 100px;
             visible: App.list-edit == 0 && !plain;
@@ -256,7 +257,7 @@ component ListContent inherits TouchArea {
                 ink-hover: Theme.controls-color-primary-text-hovered;
                 clicked(i) => { App.list-open-artist(i); }
             }
-            if App.list-year != "": Text {
+            if App.list-year != "": Label {
                 text: "  •  " + App.list-year;
                 vertical-alignment: center;
                 font-size: Theme.font-size-label-m;
@@ -270,7 +271,7 @@ component ListContent inherits TouchArea {
             font-size: Theme.font-size-label-m;
             font-weight: 500;
         }
-        desc := Text {
+        desc := Label {
             visible: playlist && App.list-edit != 2;
             x: text-x;
             y: 162px + edit-shift;
@@ -296,7 +297,7 @@ component ListContent inherits TouchArea {
             border-radius: 2px;
             border-width: 1.6px;
             border-color: Theme.controls-color-primary-text-enabled;
-            if desc-field.text == "": Text {
+            if desc-field.text == "": Label {
                 x: 2px;
                 y: 2px;
                 text: T.t("Добавить описание") + "...";
@@ -331,7 +332,7 @@ component ListContent inherits TouchArea {
             height: 40px;
             border-radius: 20px;
             background: save-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
-            Text { text: T.t("Сохранить"); font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-secondary-on-default-enabled; }
+            Label { text: T.t("Сохранить"); font-size: Theme.font-size-label-s; font-weight: 500; color: Theme.controls-color-secondary-on-default-enabled; }
             save-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
@@ -348,7 +349,7 @@ component ListContent inherits TouchArea {
             y: 302px;
             width: 66px;
             height: 40px;
-            Text {
+            Label {
                 text: T.t("Отменить");
                 font-size: Theme.font-size-label-m;
                 font-weight: 500;
@@ -356,7 +357,7 @@ component ListContent inherits TouchArea {
             }
             cancel-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.list-edit = 0; } }
         }
-        if !album && !plain: Text {
+        if !album && !plain: Label {
             x: text-x;
             y: short-head ? 162px : App.list-edit == 2 ? 374px : 190px + desc-extra + edit-shift;
             width: parent.width - text-x - pad;
@@ -409,7 +410,7 @@ component ListContent inherits TouchArea {
                     border-radius: self.height / 2;
                     background: up-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
                     animate background { duration: App.motion ? 150ms : 0ms; }
-                    Text {
+                    Label {
                         visible: !actions.compact;
                         text: upload-label.text;
                         font-size: Theme.font-size-label-s;
@@ -431,7 +432,7 @@ component ListContent inherits TouchArea {
             border-width: 1px;
             border-color: field.has-focus ? Theme.controls-color-secondary-outline-hovered-stroke : Theme.controls-color-secondary-outline-enabled-stroke;
             Icon { x: 12px; source: Icons.search; size: 24px; colorize: Theme.controls-color-secondary-outline-enabled-stroke; }
-            if App.list-filter == "": Text {
+            if App.list-filter == "": Label {
                 x: 44px;
                 text: T.t("Поиск трека");
                 font-size: Theme.font-size-label-m;
@@ -490,7 +491,7 @@ component ListContent inherits TouchArea {
             height: about ? self.preferred-height : 0px;
             visible: about;
             padding-bottom: App.list-desc != "" || App.list-about.length > 0 ? 16px : 0px;
-            if App.list-desc != "": Text {
+            if App.list-desc != "": Label {
                 text: App.list-desc;
                 wrap: word-wrap;
                 font-size: Theme.font-size-label-m;
@@ -501,7 +502,7 @@ component ListContent inherits TouchArea {
                 padding-top: 8px;
                 spacing: 4px;
                 alignment: start;
-                Text {
+                Label {
                     text: line.title;
                     font-size: Theme.font-size-label-m;
                     font-weight: 500;
@@ -509,7 +510,7 @@ component ListContent inherits TouchArea {
                 }
                 // Издатели через запятую, с id — ссылки на страницу лейбла
                 // (`CommonAlbumPage_labelLink`: подчёркнуты при наведении).
-                for name[k] in line.items: Text {
+                for name[k] in line.items: Label {
                     text: name + (k < line.items.length - 1 ? "," : "");
                     overflow: elide;
                     font-size: Theme.font-size-label-m;
@@ -533,7 +534,7 @@ component ListContent inherits TouchArea {
 
         // «Последние выпуски» (`entity-names.podcast-last-episodes`): заголовок h2 с отступом 16 + 10
         // слева (у описания 24), строки — как во вкладке выпусков.
-        if last-count > 0: Text {
+        if last-count > 0: Label {
             x: pad + 2px;
             y: last-rows-y - 16px - 26px;
             height: 26px;
@@ -582,7 +583,7 @@ component ListContent inherits TouchArea {
         // «Диск N», как `TextVolume_root` оригинала: строка высотой с трек
         // (`--album-page-track-height`), текст прижат к низу с отступом 16 и сдвинут на 8 слева;
         // шрифт `CommonAlbumPage_text` — label-m, 500, цвет `primary-text-enabled_variant`.
-        for d in App.list-disks: Text {
+        for d in App.list-disks: Label {
             visible: !about;
             x: row-x + 8px;
             y: rows-y + d.slot * row-h + row-h - 16px - Theme.font-line-height-label-m;
@@ -644,8 +645,8 @@ component ListContent inherits TouchArea {
             y: rows-y + (App.tracks.length + disk-rows) * row-h + 24px;
             height: 21px;
             spacing: 3px;
-            Text { text: T.t("Лейбл:"); font-size: Theme.font-size-label-s; color: Theme.controls-color-primary-text-enabled; vertical-alignment: center; }
-            Text {
+            Label { text: T.t("Лейбл:"); font-size: Theme.font-size-label-s; color: Theme.controls-color-primary-text-enabled; vertical-alignment: center; }
+            Label {
                 text: App.list-label;
                 font-size: Theme.font-size-label-s;
                 font-weight: 500;

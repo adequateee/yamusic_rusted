@@ -18,8 +18,8 @@ path = "src/main.rs"
 
 [dependencies]
 yamusic-core = { path = "crates/core", features = ["socks"] }
-skia-safe = { version = "0.153.3", default-features = false }
-slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "unstable-fontique-011", "unstable-winit-030"] }
+skia-safe = { version = "0.157.0", default-features = false }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "unstable-fontique-012", "unstable-winit-030"] }
 rodio = { version = "0.20", default-features = false }
 # Оконный sinc для пересчёта частоты файла в частоту устройства. FFT-ресемплер не используем.
 rubato = { version = "5.1", default-features = false }
@@ -82,7 +82,7 @@ features = [
 ]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control", "image-data"] }
 # MPRIS на zbus 5, как у slint: второй копии zbus в сборке нет. async-io и futures-lite
 # приходят вместе с zbus и нужны для таймера и ожидания двух задач без tokio.
 mpris-server = "0.10"
@@ -92,7 +92,12 @@ futures-lite = "2"
 secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
 
 [build-dependencies]
-slint-build = "1.18"
+slint-build = "1.19"
+
+# Slint 1.19.1 с выделяемым текстом: вес шрифта, многоточие и клик у StyledText (вынесено в отдельный репо без vendor/).
+[patch.crates-io]
+i-slint-core = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "7342753e3b49f44ff54f77aa863b3080f7a8a653" }
+i-slint-compiler = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "7342753e3b49f44ff54f77aa863b3080f7a8a653" }
 
 [profile.release]
 opt-level = 3

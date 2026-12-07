@@ -1,7 +1,7 @@
 // Поиск: вкладки «Популярное» и «История», результаты по типам.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ScrollBar } from "widgets.slint";
+import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ScrollBar, Label } from "widgets.slint";
 import { T, App, ChartRow } from "state.slint";
 import { TrackRow, BlockHeader, Tab, ChartLine } from "rows.slint";
 import { Shelf, CarouselArrow } from "shelf.slint";
@@ -20,6 +20,7 @@ export component SearchPage inherits Rectangle {
     }
 
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         y: 0;
         height: root.height;
         content-height: content.preferred-height + header-h;
@@ -66,7 +67,7 @@ export component SearchPage inherits Rectangle {
 
             // История
             if !typing && App.search-tab == 1: VerticalLayout {
-                if App.search-history.length == 0: Text {
+                if App.search-history.length == 0: Label {
                     text: T.t("Здесь появится то, что вы искали");
                     font-size: Theme.font-size-label-m;
                     font-weight: 500;
@@ -88,7 +89,7 @@ export component SearchPage inherits Rectangle {
                         border-radius: Theme.radius-size-s;
                     }
                 }
-                if !App.results-loading && App.sr-tracks.length == 0 && App.sr-artists.length == 0 && App.sr-albums.length == 0 && App.sr-playlists.length == 0: Text {
+                if !App.results-loading && App.sr-tracks.length == 0 && App.sr-artists.length == 0 && App.sr-albums.length == 0 && App.sr-playlists.length == 0: Label {
                     text: T.t("Ничего не нашлось");
                     font-family: "YS Music Headline";
                     font-size: Theme.font-size-headline-s;
@@ -104,7 +105,7 @@ export component SearchPage inherits Rectangle {
                         text: T.t("Треки");
                         clicked => { App.open-search-tracks(); }
                     }
-                    if tracks-only: Text {
+                    if tracks-only: Label {
                         x: 0;
                         y: 0;
                         text: T.t("Треки");
@@ -155,7 +156,7 @@ export component SearchPage inherits Rectangle {
             drop-shadow-blur: field.has-focus ? 12px : 0px;
             drop-shadow-color: #a259ff40;
             Icon { x: 12px; source: Icons.search; size: 24px; colorize: Theme.controls-color-primary-text-enabled-variant; }
-            if App.search-text == "": Text {
+            if App.search-text == "": Label {
                 x: 48px;
                 text: T.t("Что вы чувствуете или ищете?");
                 font-size: Theme.font-size-label-m;

@@ -1,7 +1,7 @@
 // Нижний плеер.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark } from "widgets.slint";
+import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
 import { App } from "state.slint";
 import { VolumePopup } from "popups.slint";
 
@@ -112,7 +112,7 @@ export component PlayerBar inherits Rectangle {
                 HorizontalLayout {
                     alignment: start;
                     spacing: 4px;
-                    title := Text {
+                    title := Label {
                         text: App.title;
                         overflow: elide;
                         horizontal-stretch: 0;
@@ -120,19 +120,16 @@ export component PlayerBar inherits Rectangle {
                         font-size: Theme.font-size-label-m;
                         font-weight: 500;
                         color: #ffffff;
-            if title-ta.has-hover: Rectangle {
+                        clicked => { App.open-current-album(); }
+            if title.has-hover: Rectangle {
                 x: 0;
                 y: (parent.height + parent.font-size) / 2 + 1px;
                 width: min(parent.width, parent.preferred-width);
                 height: 1px;
                 background: parent.color;
             }
-                        title-ta := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { App.open-current-album(); }
-                        }
                     }
-                    if App.track-version != "": Text {
+                    if App.track-version != "": Label {
                         text: App.track-version;
                         overflow: elide;
                         horizontal-stretch: 0;
@@ -263,7 +260,7 @@ export component PlayerBar inherits Rectangle {
         height: 24px;
         border-radius: 12px;
         background: #000000b3;
-        time := Text {
+        time := Label {
             text: App.format-time(at * App.duration) + " / " + App.format-time(App.duration);
             font-size: Theme.font-size-label-xs;
             font-weight: 500;
