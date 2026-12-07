@@ -11,6 +11,15 @@ pub const WAVE: &str = "user:onyourwave";
 pub type Res<T> = Result<T, String>;
 
 /// Ссылка на картинку Яндекса: `uri` содержит `%%` вместо размера.
+/// Широкий баннер на Android: `m1000x1000` вписывает картинку в рамку, не обрезая.
+pub fn pic_wide(uri: &str) -> String {
+    if uri.contains("/get-music-feed-promotion/") {
+        format!("https://{}", uri.trim_start_matches("https://").trim_start_matches("http://").replace("%%", "m1000x1000"))
+    } else {
+        pic(uri, 1000)
+    }
+}
+
 pub fn pic(uri: &str, size: u32) -> String {
     let uri = uri.trim_start_matches("https://").trim_start_matches("http://");
     // get-music-misc отдаёт только эти размеры, на остальные — 404.

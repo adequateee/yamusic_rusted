@@ -55,7 +55,7 @@ pub fn toast(text: impl Into<String>) {
 
 thread_local! {
     // Бюджет обложек как у «Лёгкого» режима десктопа: экран телефона меньше.
-    static IMAGES: Images = Images::new(true);
+    static IMAGES: Images = Images::new();
 }
 
 /// Таймер сна: пауза в назначенное время или когда доиграет трек `after_track`.
