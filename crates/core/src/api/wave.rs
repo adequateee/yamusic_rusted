@@ -124,7 +124,8 @@ impl Api {
             }
             WaveSession::New | WaveSession::Tuned(_) => {}
         }
-        let mut seeds = vec![station.to_string()];
+        // У «Моей волны на двоих» два сида, они приходят через запятую.
+        let mut seeds: Vec<String> = station.split(',').map(String::from).collect();
         if station == WAVE {
             match session {
                 WaveSession::Tuned(settings) => seeds.extend(settings.into_iter().filter(|s| !s.is_empty())),
@@ -153,6 +154,27 @@ impl Api {
             .header("X-Yandex-Music-Multi-Auth-User-Id", uid)
             .query(&[("clientNow", now.as_str())])
             .json(&json!({ "plays": [play] }));
+        let (status, text) = self.send_text(rb)?;
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(format!("HTTP {status}: {}", short(&text)))
+        }
+    }
+
+    /// Место в выпуске подкаста или книги (`streams/progress/sync`), как у оригинала.
+    pub fn progress_sync(&self, track_id: &str, position_sec: u64, length_sec: u64) -> Res<()> {
+        let now = iso_now();
+        let stream = json!({
+            "trackId": track_id,
+            "positionSec": position_sec,
+            "trackLengthSec": length_sec,
+            "finished": position_sec >= length_sec,
+            "timestamp": now,
+        });
+        let rb = self
+            .desktop_req(Method::POST, "/streams/progress/sync")
+            .json(&json!({ "lastSyncTimestamp": now, "trackStreams": [stream] }));
         let (status, text) = self.send_text(rb)?;
         if status.is_success() {
             Ok(())

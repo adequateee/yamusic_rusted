@@ -14,7 +14,7 @@ import { GridPage } from "grid.slint";
 import { AccountMenu, SettingsPage, LoginScreen, VkLoginScreen } from "account.slint";
 import { FullscreenPlayer } from "fullscreen.slint";
 import { TrackMenu, SoundSettings, AudioInfoPopup } from "popups.slint";
-import { ShortcutsModal } from "modals.slint";
+import { ShortcutsModal, VibeInviteModal } from "modals.slint";
 import { TrackAboutModal } from "track_about.slint";
 import { TrackCard } from "track_card.slint";
 import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, DiskRow, AboutLine, PlaylistCardAction, PlaylistCardState } from "state.slint";
@@ -313,6 +313,20 @@ export component AppWindow inherits Window {
         height: shortcuts.height;
         rise: 8px;
         shortcuts := ShortcutsModal { }
+    }
+
+    // «Моя волна на двоих»: по центру на подложке.
+    if App.vibe-invite-open: Rectangle {
+        background: Theme.background-color-primary-enabled-overlay;
+        TouchArea { clicked => { App.vibe-invite-open = false; } }
+    }
+    if App.vibe-invite-open: Fade {
+        x: (parent.width - vibe-invite.width) / 2;
+        y: (parent.height - vibe-invite.height) / 2;
+        width: vibe-invite.width;
+        height: vibe-invite.height;
+        rise: 8px;
+        vibe-invite := VibeInviteModal { }
     }
 
     if App.menu-open: Fade {

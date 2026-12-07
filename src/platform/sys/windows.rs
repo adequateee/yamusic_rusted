@@ -375,6 +375,38 @@ pub fn pick_image(owner: &slint::Window, title: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..n]))
 }
 
+/// Системный диалог выбора аудиофайлов, можно несколько. Пусто — пользователь отказался.
+pub fn pick_audio(owner: &slint::Window, title: &str) -> Vec<String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+    let filter: Vec<u16> = format!("{}\0{AUDIO}\0\0", crate::i18n::tr("Аудиофайлы")).encode_utf16().collect();
+    let title = wide(title);
+    let mut buf = vec![0u16; 64 * 1024];
+    unsafe {
+        let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = h(handle(owner));
+        ofn.lpstrFilter = filter.as_ptr();
+        ofn.lpstrFile = buf.as_mut_ptr();
+        ofn.nMaxFile = buf.len() as u32;
+        ofn.lpstrTitle = title.as_ptr();
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+        if GetOpenFileNameW(&mut ofn) == 0 {
+            return Vec::new();
+        }
+    }
+    // Один файл — полный путь; несколько — папка, затем имена, всё через \0.
+    let parts: Vec<String> = buf.split(|&c| c == 0).take_while(|p| !p.is_empty()).map(String::from_utf16_lossy).collect();
+    match parts.split_first() {
+        Some((dir, names)) if !names.is_empty() => names.iter().map(|n| format!("{}\\{n}", dir.trim_end_matches('\\'))).collect(),
+        _ => parts,
+    }
+}
+
+/// Маски аудиофайлов для диалога, как `accept="audio/*"` у оригинала.
+const AUDIO: &str = "*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma";
+
 /// Системный диалог выбора папки, открывается на `start`. `None` — пользователь отказался.
 pub fn pick_folder(owner: &slint::Window, title: &str, start: &str) -> Option<String> {
     use windows::core::HSTRING;

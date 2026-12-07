@@ -650,6 +650,71 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             c.start();
         })
     });
+    app.on_open_stash(|| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            if let Some(t) = col.stash.as_ref().and_then(|b| b.target.clone()) {
+                c.open_target(&t, &crate::i18n::tr("Тайник"));
+            }
+        })
+    });
+    app.on_play_stash(|i| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            let Some(b) = col.stash.as_ref() else { return };
+            let id = b.target.as_deref().unwrap_or_default().trim_start_matches("playlist:").to_string();
+            c.play_tracks(b.tracks.clone(), i as usize, ListKind::Playlist, &id, &crate::i18n::tr("Тайник"));
+        })
+    });
+    app.on_like_stash(|i| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            if let Some(t) = col.stash.as_ref().and_then(|b| b.tracks.get(i as usize).cloned()) {
+                c.like(t);
+            }
+        })
+    });
+    app.on_play_vibe_room(|i| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            let Some(r) = col.vibe_rooms.get(i as usize) else { return };
+            if c.ui().global::<App>().get_vibe_room_current() == i {
+                c.player.send(Cmd::PlayPause);
+                return;
+            }
+            c.player.send(Cmd::Wave(Source::Seed { station: r.station(), header: "Моя волна на двоих".into(), title: r.name.clone() }));
+            c.start();
+        })
+    });
+    app.on_create_vibe_room(|| {
+        with_ctx(|c| {
+            let Some(net) = c.st.borrow().net.clone() else { return };
+            std::thread::spawn(move || match net.api.create_vibe_room() {
+                Ok(id) => {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        sys::copy_text(&format!("https://music.yandex.ru/multivibe/{id}"));
+                        with_ctx(|c| c.toast("Ссылка на Мою волну на двоих скопирована"));
+                    });
+                }
+                Err(e) => net.say(format!("Не удалось создать ссылку: {e}")),
+            });
+        })
+    });
+    app.on_open_vibe_room_menu(|i, x, y| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            let Some(r) = col.vibe_rooms.get(i as usize) else { return };
+            let item = c.menu_entry(&format!("vibe-room-exit:{}", r.id), "Покинуть Мою волну для двоих", c.ui().global::<Icons>().get_m_bucket(), false);
+            c.show_menu(vec![item], x, y, true);
+            // «Покинуть Мою волну для двоих» в 275 не влезает.
+            c.ui().global::<App>().set_menu_width(320.0);
+        })
+    });
     app.on_like_preview(|i| {
         with_ctx(|c| {
             let Some(data) = c.collection() else { return };
@@ -993,6 +1058,7 @@ fn register_extra(app: &App) {
     app.on_list_save_title(|t| with_ctx(|c| c.list_save("name", t.to_string())));
     app.on_list_save_desc(|t| with_ctx(|c| c.list_save("description", t.to_string())));
     app.on_list_change_cover(|| with_ctx(|c| c.list_change_cover()));
+    app.on_list_upload(|| with_ctx(|c| c.list_upload()));
     app.on_list_remove_track(|i| with_ctx(|c| c.list_remove_track(i.max(0) as usize)));
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));

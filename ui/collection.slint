@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, Shimmer, NavArrows, ScrollBar } from "widgets.slint";
-import { T, App, Page, CardItem, TopArtistItem } from "state.slint";
+import { T, App, Page, CardItem, TopArtistItem, VibeRoomItem } from "state.slint";
 import { TrackRow, BlockHeader, Tab } from "rows.slint";
 import { CardTile } from "shelf.slint";
 
@@ -46,6 +46,71 @@ component EntityCard inherits Rectangle {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
+        }
+    }
+}
+
+// Карточка «Моей волны на двоих» 210: два круглых аватара 148 со сдвигом 62, подпись под нижним.
+component VibeRoomCard inherits Rectangle {
+    in property <VibeRoomItem> item;
+    in property <bool> create;
+    in property <bool> current;
+    callback clicked;
+    callback menu(length, length);
+    property <bool> hot: !create && (ta.has-hover || play-ta.has-hover || more-ta.has-hover);
+    width: 210px;
+    height: 258px;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    for slot[i] in [{ x: 62px, y: 0px, pic: item.first }, { x: 0px, y: 62px, pic: item.second }]: Rectangle {
+        x: slot.x;
+        y: slot.y;
+        width: 148px;
+        height: 148px;
+        border-radius: 74px;
+        clip: true;
+        background: root.create ? #ffffff14 : #121212;
+        if !root.create: Cover { width: 148px; height: 148px; round: true; source: slot.pic; }
+    }
+    if create: Icon { x: 54px; y: 116px; source: Icons.add-large; size: 40px; colorize: Theme.controls-color-primary-text-enabled; }
+    Text {
+        x: 0;
+        y: 218px;
+        width: 148px;
+        height: 40px;
+        text: root.create ? T.t("Создать") : root.item.name;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+        font-size: Theme.font-size-label-m;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled-variant;
+    }
+    Rectangle {
+        x: 0;
+        y: 174px;
+        width: 48px;
+        height: 48px;
+        visible: root.hot || root.current;
+        border-radius: 24px;
+        background: play-ta.has-hover ? #ffffff3d : #ffffff29;
+        Icon { source: root.current && App.playing ? Icons.pause-filled : Icons.play-filled; size: 48px; colorize: #e6e6e6; }
+        play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    }
+    Rectangle {
+        visible: root.hot;
+        x: 108px;
+        y: 182px;
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+        background: more-ta.has-hover ? #333333e6 : #1a1a1ae6;
+        Icon { source: Icons.more-small; size: 20px; colorize: #e6e6e6; }
+        more-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
         }
     }
 }
@@ -252,6 +317,35 @@ component CollectionContent inherits TouchArea {
                 }
             }
 
+            // «Моя волна на двоих»: «Создать» и комнаты, шаг карточек 226.
+            if !App.vk-mode: Rectangle {
+                height: 60px + 258px + 40px;
+                Text {
+                    x: 0;
+                    y: 0;
+                    text: T.t("Моя волна на двоих");
+                    font-family: "YS Music Headline";
+                    font-size: Theme.font-size-headline-m;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                VibeRoomCard {
+                    x: 0;
+                    y: 60px;
+                    create: true;
+                    clicked => { App.vibe-invite-open = true; }
+                }
+                for r[i] in App.vibe-rooms: VibeRoomCard {
+                    x: (i + 1) * 226px;
+                    y: 60px;
+                    visible: (i + 2) * 226px - 16px <= root.width - 2 * root.pad;
+                    item: r;
+                    current: i == App.vibe-room-current;
+                    clicked => { App.play-vibe-room(i); }
+                    menu(x, y) => { App.open-vibe-room-menu(i, x, y); }
+                }
+            }
+
             // «Любимые альбомы».
             if App.albums.length > 0: Rectangle {
                 height: 420px;
@@ -275,6 +369,57 @@ component CollectionContent inherits TouchArea {
                     title: App.albums[i].title;
                     subtitle: App.albums[i].subtitle;
                     clicked => { App.open-album(i); }
+                }
+            }
+
+            // «Подкасты и книги»: подписки на подкасты и добавленные книги сеткой.
+            if !App.vk-mode: Rectangle {
+                height: 37px;
+                BlockHeader { x: 0; y: 0; text: T.t("Подкасты и книги"); clicked => { App.open-grid("liked-nonmusic", T.t("Подкасты и книги")); } }
+            }
+
+            // «Тайник»: забытые лайки в две колонки.
+            if !App.vk-mode && App.stash-tracks.length > 0: Rectangle {
+                height: 15px + 298px + 38px;
+                Rectangle {
+                    y: 15px;
+                    Cover {
+                        x: 0;
+                        y: 0;
+                        width: 58px;
+                        height: 58px;
+                        radius: Theme.radius-size-s;
+                        source: App.stash-cover;
+                    }
+                    BlockHeader {
+                        x: 70px;
+                        y: 6px;
+                        text: T.t("Тайник");
+                        clicked => { App.open-stash(); }
+                    }
+                    Text {
+                        x: 70px;
+                        y: 32px;
+                        text: T.t("Достает забытое из вашей коллекции");
+                        font-size: Theme.font-size-label-m;
+                        font-weight: 500;
+                        color: Theme.controls-color-primary-text-enabled;
+                    }
+                    for t[i] in App.stash-tracks: TrackRow {
+                        x: floor(i / 4) * (col-w + 24px);
+                        y: 82px + mod(i, 4) * 56px - 8px;
+                        width: col-w;
+                        visible: i < 8;
+                        property <length> pointer-x: root.mouse-x + root.absolute-position.x - self.absolute-position.x;
+                        property <length> pointer-y: root.mouse-y + root.absolute-position.y - self.absolute-position.y;
+                        hot: root.has-hover && pointer-x >= 0px && pointer-x < self.width && pointer-y >= 0px && pointer-y < self.height;
+                        item: t;
+                        current: i == App.stash-current;
+                        block: "stash";
+                        index: i;
+                        play => { App.play-stash(i); }
+                        like => { App.like-stash(i); }
+                    }
                 }
             }
 

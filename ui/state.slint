@@ -1,8 +1,8 @@
 // Общее состояние интерфейса (глобал App) и переводы (T).
 // Rust пишет сюда данные и подписывается на колбэки.
 
-import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine } from "models.slint";
-export { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine }
+import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem } from "models.slint";
+export { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem }
 
 // Перевод: русская строка → строка выбранного языка (словари оригинала, см. src/i18n.rs).
 // Чтение `lang` внутри t() привязывает текст к языку: при смене он пересчитывается.
@@ -110,6 +110,8 @@ export global App {
     in property <bool> shuffle;
     in property <float> volume: 0.6;
     in property <bool> is-wave;
+    // Играет выпуск подкаста или книга (`isNonMusic`): перемотка на 15 и 30 с вместо перемешивания и повтора.
+    in property <bool> nonmusic;
     in property <string> source-title;
     // Волна по треку, исполнителю, вайбу: над пятном «челка» с крестиком.
     in property <bool> wave-context;
@@ -152,6 +154,7 @@ export global App {
     callback list-save-title(string);
     callback list-save-desc(string);
     callback list-change-cover();
+    callback list-upload();
     callback list-remove-track(int);
     in property <bool> list-liked;
     in property <image> list-cover;
@@ -178,6 +181,13 @@ export global App {
     in property <image> likes-cover;
     in property <[TrackItem]> likes-preview;
     in property <int> likes-current: -1;
+    in property <image> stash-cover;
+    in property <[TrackItem]> stash-tracks;
+    in property <int> stash-current: -1;
+    in property <[VibeRoomItem]> vibe-rooms;
+    in property <int> vibe-room-current: -1;
+    in-out property <bool> vibe-invite-open;
+    in property <image> vibe-invite-pic;
     in property <[TopArtistItem]> top-artists;
     in property <[string]> playlist-tabs;
     in property <int> playlist-tab;
@@ -235,6 +245,7 @@ export global App {
     // Меню в теме приложения (кроме волны и плеера на весь экран) и под кнопкой, а не над ней.
     in property <bool> menu-themed;
     in property <bool> menu-below;
+    in property <length> menu-width: 275px;
 
     // Настройки звука: качество и эквалайзер.
     in-out property <bool> eq-open;
@@ -488,6 +499,12 @@ export global App {
     callback create-playlist();
     callback play-likes-preview(int);
     callback like-preview(int);
+    callback open-stash();
+    callback play-stash(int);
+    callback like-stash(int);
+    callback play-vibe-room(int);
+    callback create-vibe-room();
+    callback open-vibe-room-menu(int, length, length);
     callback go-back();
     callback play-wheel(int);
 
