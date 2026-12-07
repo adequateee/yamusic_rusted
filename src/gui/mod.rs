@@ -382,6 +382,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_glass(cfg.glass);
     app.set_glass_gradient(cfg.glass_gradient);
     app.set_crossfade(cfg.crossfade_secs > 0);
+    app.set_crossfade_secs(cfg.crossfade_len() as i32);
     app.set_hidden_blocks(landing_ui::hidden_titles(&cfg).into());
     let places = Rc::new(Places::default());
     places.mini.set(cfg.mini_pos.map(|[x, y]| slint::PhysicalPosition::new(x, y)));

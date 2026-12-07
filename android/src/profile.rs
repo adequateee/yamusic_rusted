@@ -1,7 +1,7 @@
 //! Профиль и настройки.
 
 use crate::api::{self, Api};
-use crate::config::{log, Config, CROSSFADE_SECS};
+use crate::config::{log, Config};
 use crate::player::{Cmd, Player};
 use crate::vk_api::VkApi;
 use crate::vk_auth::{qr_poll, qr_start, qr_svg, qr_validate_otp, QrPoll, QrSession, VkToken};
@@ -88,7 +88,7 @@ pub fn bind(ui: &App, player: &Player) {
         c.allow_explicit = allow;
         c.add_to_end = p.get_to_end();
         c.wave_motion = p.get_wave_motion();
-        let crossfade = if p.get_crossfade() { CROSSFADE_SECS } else { 0 };
+        let crossfade = if p.get_crossfade() { c.crossfade_len() } else { 0 };
         if crossfade != c.crossfade_secs {
             c.crossfade_secs = crossfade;
             pl.send(Cmd::Crossfade(c.crossfade()));

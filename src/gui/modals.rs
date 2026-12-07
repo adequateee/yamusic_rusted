@@ -608,7 +608,7 @@ impl Ctx {
                 let on = !app.get_crossfade();
                 app.set_crossfade(on);
                 let mut st = self.st.borrow_mut();
-                st.cfg.crossfade_secs = if on { crate::config::CROSSFADE_SECS } else { 0 };
+                st.cfg.crossfade_secs = if on { st.cfg.crossfade_len() } else { 0 };
                 self.player.send(Cmd::Crossfade(st.cfg.crossfade()));
                 st.cfg.save();
             }
@@ -712,7 +712,18 @@ impl Ctx {
             }
             "logout" => self.logout(),
             "vk-logout" => self.vk_logout(),
-            _ => {}
+            _ => {
+                let Some(secs) = id.strip_prefix("crossfade:").and_then(|n| n.parse::<u32>().ok()) else { return };
+                let mut st = self.st.borrow_mut();
+                st.cfg.crossfade_len = secs;
+                let secs = st.cfg.crossfade_len();
+                app.set_crossfade_secs(secs as i32);
+                if st.cfg.crossfade_secs > 0 {
+                    st.cfg.crossfade_secs = secs;
+                    self.player.send(Cmd::Crossfade(st.cfg.crossfade()));
+                }
+                st.cfg.save();
+            }
         }
     }
 
