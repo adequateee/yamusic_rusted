@@ -89,6 +89,15 @@ pub fn pick_image(_: &slint::Window, title: &str) -> Option<String> {
         .flatten()
 }
 
+pub fn pick_audio(_: &slint::Window, title: &str) -> Vec<String> {
+    let masks = "*.mp3 *.flac *.wav *.m4a *.aac *.ogg *.opus *.wma";
+    dialog("zenity", &["--file-selection", "--multiple", "--separator", "\n", "--title", title, "--file-filter", masks])
+        .or_else(|| dialog("kdialog", &["--title", title, "--getopenfilename", ".", masks, "--multiple", "--separate-output"]))
+        .flatten()
+        .map(|list| list.lines().map(String::from).collect())
+        .unwrap_or_default()
+}
+
 pub fn pick_folder(_: &slint::Window, title: &str, start: &str) -> Option<String> {
     let start = format!("{}/", start.trim_end_matches('/'));
     dialog("zenity", &["--file-selection", "--directory", "--title", title, "--filename", &start])
@@ -99,6 +108,13 @@ pub fn pick_folder(_: &slint::Window, title: &str, start: &str) -> Option<String
 pub fn open_url(url: &str) {
     if let Ok(mut child) = Command::new("xdg-open").arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         std::thread::spawn(move || child.wait());
+    }
+}
+
+/// Открыть папку файла в файловом менеджере.
+pub fn reveal_file(path: &str) {
+    if let Some(dir) = std::path::Path::new(path).parent() {
+        open_url(&dir.to_string_lossy());
     }
 }
 

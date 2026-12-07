@@ -221,11 +221,14 @@ impl Ctx {
         // «Диск N» — строка той же высоты, что и трек, поэтому строка трека сдвигается на число
         // заголовков над ней, а счёт треков после заголовка идёт снова с 1. Только когда видны
         // все треки: поиска по альбому нет.
+        let nonmusic = l.album.as_ref().is_some_and(|a| crate::gui::playlist_cards::is_nonmusic(&a.kind));
+        if nonmusic {
+            items.iter_mut().for_each(|item| item.best = false);
+        }
         let mut heads: Vec<DiskRow> = Vec::new();
         if l.kind == ListKind::Album && view.len() == l.tracks.len() {
             // «Сезон N» у подкаста и книги (`isNonMusic` оригинала).
-            let season = l.album.as_ref().is_some_and(|a| matches!(a.kind.as_str(), "podcast" | "audiobook" | "fairy-tale"));
-            let word = crate::i18n::tr(if season { "Сезон {number}" } else { "Диск {number}" });
+            let word = crate::i18n::tr(if nonmusic { "Сезон {number}" } else { "Диск {number}" });
             let mut start = 0;
             for (row, (item, t)) in items.iter_mut().zip(&l.tracks).enumerate() {
                 if let Some(n) = t.disk {
@@ -481,6 +484,46 @@ impl Ctx {
         });
     }
 
+
+    /// «Загрузить трек»: свои файлы по одному в плейлист, итог тостом, как у оригинала.
+    pub(in crate::gui) fn list_upload(self: &Rc<Self>) {
+        let Some((uid, kind, title)) = self.own_playlist() else { return };
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let ui = self.ui();
+        let files = sys::pick_audio(ui.window(), &crate::i18n::tr("Загрузить трек"));
+        if files.is_empty() {
+            return;
+        }
+        std::thread::spawn(move || {
+            let mut failed = false;
+            for path in files.iter().map(std::path::Path::new) {
+                if std::fs::metadata(path).is_ok_and(|m| m.len() > crate::api::UPLOAD_LIMIT) {
+                    net.say(crate::i18n::tr("Файл слишком большой для загрузки"));
+                    failed = true;
+                    continue;
+                }
+                match net.api.upload_track(&uid, &kind, path) {
+                    Ok(crate::api::Upload::Sent) => Self::refresh_playlist(&net, &uid, &kind),
+                    Ok(crate::api::Upload::TooManyFiles) => {
+                        net.say(crate::i18n::tr("Превышен лимит по количеству загруженных треков"));
+                        return;
+                    }
+                    Err(e) => {
+                        log(format!("загрузка {}: {e}", path.display()));
+                        failed = true;
+                    }
+                }
+            }
+            net.say(if failed {
+                format!("Ошибка при загрузке треков в плейлист «{title}»")
+            } else {
+                format!("Загрузили все треки в плейлист «{title}»")
+            });
+            // Сервер обрабатывает файл не сразу: дочитать плейлист, когда треки станут доступны.
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            Self::refresh_playlist(&net, &uid, &kind);
+        });
+    }
 
     pub(in crate::gui) fn list_remove_track(self: &Rc<Self>, row: usize) {
         let Some((uid, kind, title)) = self.own_playlist() else { return };

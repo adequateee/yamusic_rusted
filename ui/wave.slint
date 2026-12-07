@@ -146,7 +146,8 @@ component FitTitle inherits Rectangle {
     in property <string> text;
     in property <string> longest;
     in property <bool> link;
-    callback clicked;
+    // Середина и низ надписи в координатах окна.
+    callback clicked(length, length);
 
     property <length> w: root.width;
     property <length> h: root.height;
@@ -196,7 +197,7 @@ component FitTitle inherits Rectangle {
         x: (w - self.width) / 2;
         y: (h - self.height) / 2;
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        clicked => { root.clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
     }
 }
 
@@ -493,7 +494,7 @@ export component WavePage inherits Rectangle {
         }
     }
 
-    // Исполнитель крупно: клик открывает его страницу.
+    // Исполнитель крупно: клик открывает его страницу, а у нескольких — меню с выбором.
     if App.has-track && !paused: FitTitle {
         x: text-x;
         y: title-y;
@@ -502,7 +503,7 @@ export component WavePage inherits Rectangle {
         text: App.artists;
         longest: App.artists-longest;
         link: App.artist-list.length > 0;
-        clicked => { App.open-current-artist(0); }
+        clicked(x, y) => { App.open-current-artists(x, y); }
     }
 
     // Обложка открывает альбом трека, а не плеер на весь экран.

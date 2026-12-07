@@ -588,6 +588,11 @@ impl Ctx {
         if def.kind == "CHART_TRACKS" {
             return self.navigate(Page::Chart, None, true);
         }
+        // В блоке только начало чарта подкастов, весь он — на `/chart/podcasts`.
+        if def.kind == "PODCASTS_CHART_ALBUMS" {
+            self.st.borrow_mut().grid_titles.insert("podcasts-chart".into(), def.title.clone());
+            return self.navigate(Page::Grid, Some("podcasts-chart".into()), true);
+        }
         if let Some(t) = &blk.target {
             return self.open_target(t, &def.title);
         }

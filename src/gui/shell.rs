@@ -503,6 +503,8 @@ pub(super) fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_liked_m(get("liked_m"));
     icons.set_play_m(get("play_m"));
     icons.set_pause_m(get("pause_m"));
+    icons.set_rewind_back_small(get("rewindBackwards_xxs"));
+    icons.set_rewind_forward_small(get("rewindForward_xxs"));
     icons.set_repeat_small(get("repeat_xxs"));
     icons.set_repeat_one_small(get("repeat_one_xxs"));
     icons.set_users(get("users_xxxs"));
@@ -526,6 +528,7 @@ pub(super) fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_m_artist(get("artist_xxs"));
     icons.set_m_info(get("info_xxs"));
     icons.set_m_complain(get("complain_xxs"));
+    icons.set_m_bucket(get("bucket_xxs"));
     icons.set_link(get("link_rounded_xxs"));
     icons.set_check(get("check_xxs"));
     icons.set_history_m(get("history_m"));

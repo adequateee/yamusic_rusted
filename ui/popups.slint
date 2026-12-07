@@ -129,7 +129,7 @@ export component MenuRow inherits Rectangle {
 
 // Меню трека: тёмная плашка с размытием, пункты 36 px, подменю справа.
 export component TrackMenu inherits Rectangle {
-    property <length> w: 275px;
+    property <length> w: App.menu-width;
     property <length> h: App.menu-items.length * 36px + 16px;
     property <length> mx: max(8px, min(App.menu-x - w / 2, root.width - w - 8px));
     property <length> my: App.menu-below

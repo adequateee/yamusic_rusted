@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { App, T } from "state.slint";
-import { Icons, Icon } from "widgets.slint";
+import { Icons, Icon, Pic, PillButton } from "widgets.slint";
 
 // Клавиша: `ShortcutsModal_button` — рамка 1 px, скругление xs, не уже 32 px. Нажатие ждёт
 // новую клавишу для этой ячейки.
@@ -135,5 +135,69 @@ export component ShortcutsModal inherits Rectangle {
         width: parent.width - 2 * Theme.spacer-size-l;
         spacing: Theme.spacer-size-m;
         for item[i] in App.shortcuts: ShortcutRow { text: item.title; keys: item.keys; item: i; }
+    }
+}
+
+// «Моя волна на двоих» (`MultivibePromoModal`): картинка 174, заголовок, пояснение и «Скопировать ссылку».
+export component VibeInviteModal inherits Rectangle {
+    width: 430px;
+    height: col.preferred-height;
+    border-radius: 16px;
+    background: Theme.background-color-primary-enabled-popover;
+    border-width: 1px;
+    border-color: Theme.outline-color-primary-disabled;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.dark ? #0000007a : #0000003d;
+    clip: true;
+    TouchArea { }
+
+    col := VerticalLayout {
+        padding: Theme.spacer-size-l;
+        padding-top: Theme.spacer-size-xl;
+        padding-bottom: Theme.spacer-size-xl;
+        spacing: Theme.spacer-size-s;
+        alignment: start;
+        HorizontalLayout {
+            alignment: center;
+            Pic { width: 174px; height: 174px; source: App.vibe-invite-pic; }
+        }
+        Text {
+            text: T.t("Моя волна на двоих");
+            horizontal-alignment: center;
+            font-family: "YS Music Headline";
+            font-size: Theme.font-size-headline-xs;
+            font-weight: 700;
+            color: Theme.controls-color-primary-text-enabled-variant;
+        }
+        Text {
+            text: T.t("Поделитесь ссылкой и слушайте Мою волну, которая совместит ваши вкусы. Персональные рекомендации не изменятся");
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            font-size: Theme.font-size-label-l;
+            color: Theme.controls-color-primary-text-enabled;
+        }
+        Rectangle { height: Theme.spacer-size-s; }
+        PillButton {
+            text: T.t("Скопировать ссылку");
+            primary: true;
+            clicked => {
+                App.vibe-invite-open = false;
+                App.create-vibe-room();
+            }
+        }
+    }
+    Rectangle {
+        x: parent.width - Theme.spacer-size-l - 32px;
+        y: Theme.spacer-size-l;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: close-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+        Icon { source: Icons.close-small; size: 20px; colorize: Theme.controls-color-primary-text-enabled-variant; }
+        close-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { App.vibe-invite-open = false; }
+        }
     }
 }

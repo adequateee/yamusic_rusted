@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 
 /// Длина кроссфейда, когда его включают в настройках.
 pub const CROSSFADE_SECS: u32 = 6;
+/// Сколько секунд можно выбрать ползунком кроссфейда.
+pub const CROSSFADE_RANGE: std::ops::RangeInclusive<u32> = 1..=10;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -68,6 +70,8 @@ pub struct Config {
     pub glass_gradient: bool,
     /// Сколько секунд треки перетекают друг в друга; ноль — без кроссфейда.
     pub crossfade_secs: u32,
+    /// Длина кроссфейда с ползунка, запоминается и при выключенном.
+    pub crossfade_len: u32,
     /// Обычное окно при выходе, в пикселях экрана. На Wayland места окна не узнать.
     pub window_pos: Option<[i32; 2]>,
     pub window_size: Option<[u32; 2]>,
@@ -138,6 +142,7 @@ impl Default for Config {
             glass: true,
             glass_gradient: true,
             crossfade_secs: 0,
+            crossfade_len: CROSSFADE_SECS,
             window_pos: None,
             window_size: None,
             window_maximized: false,
@@ -227,6 +232,11 @@ impl Config {
     /// Длина кроссфейда.
     pub fn crossfade(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.crossfade_secs.into())
+    }
+
+    /// Длина кроссфейда с ползунка в допустимых пределах.
+    pub fn crossfade_len(&self) -> u32 {
+        self.crossfade_len.clamp(*CROSSFADE_RANGE.start(), *CROSSFADE_RANGE.end())
     }
 
     pub fn load() -> Self {

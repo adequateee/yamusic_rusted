@@ -102,6 +102,8 @@ pub struct Shared {
     pub format: String,
     /// Результат анализа BPM, тональности и хромаграммы текущего трека.
     pub analysis: Option<TrackAnalysis>,
+    /// Сколько прослушиваний принял сервер: по нему обновляется история.
+    pub plays_sent: u64,
 }
 
 /// Как положение ползунка громкости переводится в усиление.
@@ -191,6 +193,7 @@ enum Msg {
     Prefetch { request: u64, key: PrefetchKey, res: Res<Audio> },
     Analysis { id: String, res: Option<TrackAnalysis> },
     Resume(Res<Option<Resume>>),
+    PlaySent,
 }
 
 type Notify = Arc<dyn Fn() + Send + Sync>;

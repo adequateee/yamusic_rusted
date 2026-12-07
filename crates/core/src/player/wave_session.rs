@@ -58,6 +58,7 @@ pub(super) struct Listen {
     pub pause: bool,
     pub seek: bool,
     pub repeated: bool,
+    pub reported: bool,
 }
 
 impl Listen {
@@ -93,6 +94,17 @@ fn uuid4() -> String {
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+/// После стольких секунд прослушивания оригинал шлёт промежуточный `/plays`.
+const PARTIAL_AFTER: f64 = 30.1;
+
+fn send_play(api: Api, uid: &str, bg: &Sender<Job>, play: serde_json::Value, sent: impl FnOnce() + Send + 'static) {
+    let uid = uid.to_string();
+    let _ = bg.send(Box::new(move || match api.plays(&uid, &play) {
+        Ok(()) => sent(),
+        Err(e) => log(format!("plays: {e}")),
+    }));
 }
 
 fn round3(x: f64) -> f64 {
@@ -295,6 +307,7 @@ impl WaveTracker {
             // В волне оригинал всегда шлёт seek: при старте трека плеер ставит его на начало.
             seek: radio,
             repeated,
+            reported: false,
         });
     }
 
@@ -309,6 +322,7 @@ impl WaveTracker {
         fb: Option<&'static str>,
         defer: bool,
         reason: &'static str,
+        sent: impl FnOnce() + Send + 'static,
     ) {
         let Some(mut l) = self.listen.take() else { return };
         l.stop();
@@ -321,6 +335,22 @@ impl WaveTracker {
             self.send_feedback(source, api.clone(), bg, Feedback { kind, track: Some(&t), played: Some(played), defer });
         }
         let (Some(api), false) = (api, uid.is_empty()) else { return };
+        send_play(api, uid, bg, self.play_body(&l, played, end, reason), sent);
+    }
+
+    /// Промежуточный отчёт после 30 секунд, как у оригинала: трек попадает в историю, пока ещё играет.
+    pub fn report_partial(&mut self, api: Option<Api>, uid: &str, bg: &Sender<Job>, pos: f32, sent: impl FnOnce() + Send + 'static) {
+        let Some(l) = self.listen.as_mut() else { return };
+        if l.reported || l.played() < PARTIAL_AFTER {
+            return;
+        }
+        l.reported = true;
+        let (Some(api), false, Some(l)) = (api, uid.is_empty(), self.listen.as_ref()) else { return };
+        send_play(api, uid, bg, self.play_body(l, round3(l.played()), round3(pos as f64), "in_progress"), sent);
+    }
+
+    fn play_body(&self, l: &Listen, played: f64, end: f64, reason: &str) -> serde_json::Value {
+        let len = l.track.duration_ms as f64 / 1000.0;
         let t = &l.track;
         let mut play = serde_json::json!({
             "playId": l.play_id,
@@ -359,12 +389,7 @@ impl WaveTracker {
             play["isFromAutoflow"] = false.into();
             play["isFromPumpkin"] = false.into();
         }
-        let uid = uid.to_string();
-        let _ = bg.send(Box::new(move || {
-            if let Err(e) = api.plays(&uid, &play) {
-                log(format!("plays: {e}"));
-            }
-        }));
+        play
     }
 
     pub fn rotor_queue(history: &[Track], current: Option<&Track>) -> Vec<String> {

@@ -2,13 +2,25 @@
 
 use reqwest::Method;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use super::target;
 use super::client::{now, short, Api};
 use super::types::{
-    album_card, parse_album, parse_artist, parse_pin, parse_playlist, parse_top_artist, parse_track, playlist_card, playlist_entry_track,
-    playlist_remove_index, s, tabs, Artist, Card, Collection, Pin, Playlist, Res, Track,
+    album_card, parse_album, parse_artist, parse_pin, parse_playlist, parse_top_artist, parse_track, parse_vibe_room, playlist_card, playlist_entry_track,
+    playlist_remove_index, s, tabs, Artist, Card, Collection, Pin, Playlist, Res, Track, VibeRoom,
 };
+
+/// Предел оригинала на размер своего трека: 400 МБ.
+pub const UPLOAD_LIMIT: u64 = 400 << 20;
+
+/// Итог загрузки своего трека.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Upload {
+    Sent,
+    /// Превышен лимит загруженных треков на аккаунт.
+    TooManyFiles,
+}
 
 /// «Добавлять треки в конец плейлиста».
 pub static ADD_TO_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -33,6 +45,12 @@ impl Api {
         let pls = self.get_raw("/landing-blocks/collection/playlists-liked-and-playlists-created?count=8").unwrap_or_default();
         let albums = self.get_raw("/landing-blocks/collection/albums-liked-and-albums-presaved?count=8").unwrap_or_default();
         let likes_cover = self.likes_cover(uid);
+        let stash = self
+            .get_raw("/landing/block/STASH/smart-open-playlist/MISSED_LIKES")
+            .ok()
+            .map(|v| super::landing::parse_block("SMART_OPEN_PLAYLIST", &v))
+            .filter(|b| !b.tracks.is_empty())
+            .map(Arc::new);
         Ok(Collection {
             likes_count,
             likes_cover,
@@ -40,7 +58,31 @@ impl Api {
             top_artists: top.get("artists").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_top_artist).collect()).unwrap_or_default(),
             playlist_tabs: tabs(&pls, "playlist", parse_playlist).into(),
             album_tabs: tabs(&albums, "album", parse_album).into(),
+            stash,
+            vibe_rooms: self.vibe_rooms().unwrap_or_default().into(),
         })
+    }
+
+    /// Комнаты «Моей волны на двоих», где приглашение уже приняли.
+    pub fn vibe_rooms(&self) -> Res<Vec<VibeRoom>> {
+        let v = self.get_raw("/wave/rooms")?;
+        Ok(v.as_array().into_iter().flatten().filter_map(parse_vibe_room).collect())
+    }
+
+    /// Создать комнату и вернуть её id: ссылка-приглашение — `music.yandex.ru/multivibe/<id>`.
+    pub fn create_vibe_room(&self) -> Res<String> {
+        let v = self.send_raw(self.desktop_req(Method::POST, "/wave/rooms"))?;
+        s(v.get("id")).ok_or_else(|| "сервер не вернул комнату".into())
+    }
+
+    /// Покинуть комнату «Моей волны на двоих».
+    pub fn exit_vibe_room(&self, id: &str) -> Res<()> {
+        let (status, text) = self.send_text(self.desktop_req(Method::PUT, &format!("/wave/rooms/{id}/exit")))?;
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(format!("HTTP {status}: {}", short(&text)))
+        }
     }
 
     /// Вкладки «Смотреть всё» коллекции: playlists-liked-and-playlists-created или albums-liked-and-albums-presaved.
@@ -106,6 +148,25 @@ impl Api {
         for page in 0..10 {
             let v = self.get_raw(&format!("/users/{uid}/likes/artists/page?page={page}&pageSize=100"))?;
             let batch: Vec<Artist> = v.get("artists").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_artist).collect()).unwrap_or_default();
+            let n = batch.len();
+            out.extend(batch);
+            if n < 100 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Добавленные подкасты и книги (`likes/albums/page` с `metaType=podcast`), как у страницы оригинала.
+    pub fn liked_nonmusic(&self, uid: &str) -> Res<Vec<Card>> {
+        let mut out = Vec::new();
+        for page in 0..10 {
+            let v = self.get_raw(&format!("/users/{uid}/likes/albums/page?rich=true&page={page}&pageSize=100&metaType=podcast"))?;
+            let batch: Vec<Card> = v
+                .get("albums")
+                .and_then(|a| a.as_array())
+                .map(|a| a.iter().filter_map(|x| parse_album(x.get("album")?)).map(|a| album_card(&a)).collect())
+                .unwrap_or_default();
             let n = batch.len();
             out.extend(batch);
             if n < 100 {
@@ -306,5 +367,53 @@ impl Api {
                 .body(body),
         )?;
         Ok(v.pointer("/cover/uri").and_then(|u| u.as_str()).unwrap_or("").to_string())
+    }
+
+    /// Загружает свой трек в плейлист: адрес выдаёт `loader/upload-url`, файл уходит туда формой `file`.
+    pub fn upload_track(&self, uid: &str, kind: &str, path: &std::path::Path) -> Res<Upload> {
+        use std::io::{Cursor, Read};
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("track").replace('"', "");
+        let playlist = format!("{uid}:{kind}");
+        let v = self.send_raw(self.desktop_req(Method::POST, "/loader/upload-url").query(&[("uid", uid), ("playlist-id", &playlist), ("path", &name)]))?;
+        if v.as_str() == Some("TOO_MANY_FILES") || v.get("result").and_then(Value::as_str) == Some("TOO_MANY_FILES") {
+            return Ok(Upload::TooManyFiles);
+        }
+        let target = v.get("post-target").and_then(Value::as_str).ok_or_else(|| format!("нет адреса загрузки: {}", short(&v.to_string())))?;
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let len = file.metadata().map_err(|e| e.to_string())?.len();
+        let boundary = format!("----yml{:x}", now().as_nanos());
+        let head = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {}\r\n\r\n",
+            audio_mime(&name)
+        );
+        let tail = format!("\r\n--{boundary}--\r\n");
+        let size = head.len() as u64 + len + tail.len() as u64;
+        let body = Cursor::new(head.into_bytes()).chain(file).chain(Cursor::new(tail.into_bytes()));
+        // Заголовки API адресу загрузки не нужны, как и у оригинала.
+        let rb = self
+            .http
+            .post(target)
+            .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+            .timeout(std::time::Duration::from_secs(3600))
+            .body(reqwest::blocking::Body::sized(body, size));
+        let (status, text) = self.send_text(rb)?;
+        if !status.is_success() {
+            return Err(format!("HTTP {status}: {}", short(&text)));
+        }
+        Ok(Upload::Sent)
+    }
+}
+
+/// MIME по расширению: браузер оригинала шлёт тип файла.
+fn audio_mime(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "m4a" | "mp4" => "audio/mp4",
+        "aac" => "audio/aac",
+        "ogg" | "opus" => "audio/ogg",
+        "wma" => "audio/x-ms-wma",
+        _ => "application/octet-stream",
     }
 }

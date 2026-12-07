@@ -95,6 +95,24 @@ impl Ctx {
                 "ar-compilations" => one(net.api.artist_albums(arg, "also-albums")),
                 "ar-similar" => one(net.api.similar_artists(arg)),
                 "entities" => one(net.api.block_entities(arg)),
+                "podcasts-chart" => one(net.api.get_raw("/chart/podcasts").map(|v| {
+                    crate::landing::parse_block("PODCASTS_CHART_ALBUMS", &v)
+                        .cards
+                        .into_iter()
+                        .map(|c| Card {
+                            title: c.title,
+                            subtitle: c.subtitle,
+                            year: c.sub2,
+                            likes: c.likes,
+                            covers: c.covers,
+                            round: c.round,
+                            explicit: c.explicit,
+                            target: c.target,
+                            kind: c.kind,
+                        })
+                        .collect()
+                })),
+                "liked-nonmusic" => one(net.api.liked_nonmusic(&net.uid)),
                 "disliked-artists" => one(net.api.disliked_artists(&net.uid).map(|list| list.iter().map(crate::api::artist_card).collect())),
                 _ => Ok(vec![(String::new(), cached)]),
             };
@@ -248,6 +266,39 @@ impl Ctx {
             let uri = crate::covers::track_uri(t);
             self.load_cover(&preview, i, uri.as_deref(), 40.0, |r, img| r.cover = img);
         }
+        let stash_tracks = c.stash.as_ref().map(|b| &b.tracks[..b.tracks.len().min(8)]).unwrap_or_default();
+        let stash = Rc::new(VecModel::from(stash_tracks.iter().map(|t| self.track_item(t)).collect::<Vec<_>>()));
+        app.set_stash_tracks(ModelRc::from(stash.clone()));
+        for (i, t) in stash_tracks.iter().enumerate() {
+            self.load_cover(&stash, i, t.cover.as_deref(), 40.0, |r, img| r.cover = img);
+        }
+        if app.get_vibe_invite_pic().size().width == 0 {
+            let size = self.size_for(174.0);
+            let w = self.ui.clone();
+            let uri = "avatars.mds.yandex.net/get-music-misc/28052/img.6a58b7c30bdb737c087aeab4/%%";
+            self.images.get(&crate::api::pic(uri, size), size, move |img| {
+                if let Some(ui) = w.upgrade() {
+                    ui.global::<App>().set_vibe_invite_pic(img.clone());
+                }
+            });
+        }
+        let rooms = Rc::new(VecModel::from(
+            c.vibe_rooms.iter().map(|r| VibeRoomItem { name: r.name.as_str().into(), ..Default::default() }).collect::<Vec<_>>(),
+        ));
+        app.set_vibe_rooms(ModelRc::from(rooms.clone()));
+        for (i, r) in c.vibe_rooms.iter().enumerate() {
+            self.load_cover(&rooms, i, r.avatars.first().cloned().flatten().as_deref(), 148.0, |r, img| r.first = img);
+            self.load_cover(&rooms, i, r.avatars.get(1).cloned().flatten().as_deref(), 148.0, |r, img| r.second = img);
+        }
+        if let Some(uri) = c.stash.as_ref().and_then(|b| b.cover.as_deref()) {
+            let size = self.size_for(58.0);
+            let w = self.ui.clone();
+            self.images.get(&crate::api::pic(uri, size), size, move |img| {
+                if let Some(ui) = w.upgrade() {
+                    ui.global::<App>().set_stash_cover(img.clone());
+                }
+            });
+        }
         self.update_likes_current();
     }
 
@@ -258,9 +309,19 @@ impl Ctx {
             let data = self.st.borrow().coll_shown.clone()?;
             let Data::Collection(c) = &*data else { return None };
             let id = &s.track.as_ref()?.id;
-            c.likes_preview.iter().position(|x| x.id == *id)
+            Some((c.likes_preview.iter().position(|x| x.id == *id), c.stash.as_ref().and_then(|b| b.tracks.iter().position(|x| x.id == *id))))
         })();
-        self.ui().global::<App>().set_likes_current(cur.map(|i| i as i32).unwrap_or(-1));
+        let room = (|| {
+            let Source::Seed { station, .. } = &s.source else { return None };
+            let data = self.st.borrow().coll_shown.clone()?;
+            let Data::Collection(c) = &*data else { return None };
+            c.vibe_rooms.iter().position(|r| r.station() == *station)
+        })();
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_likes_current(cur.and_then(|(l, _)| l).map(|i| i as i32).unwrap_or(-1));
+        app.set_stash_current(cur.and_then(|(_, s)| s).map(|i| i as i32).unwrap_or(-1));
+        app.set_vibe_room_current(room.map(|i| i as i32).unwrap_or(-1));
     }
 
 

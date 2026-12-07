@@ -202,6 +202,7 @@ impl Ctx {
         ui.global::<App>().set_toast_has_cover(false);
         ui.global::<App>().set_toast(crate::i18n::tr(&msg.into()).into());
         ui.global::<App>().set_toast_link(SharedString::new());
+        ui.global::<App>().set_toast_path(SharedString::new());
         let t = Timer::default();
         let weak = self.ui.clone();
         t.start(TimerMode::SingleShot, Duration::from_secs(4), move || {
@@ -210,6 +211,12 @@ impl Ctx {
             }
         });
         self.st.borrow_mut().toast_timer = Some(t);
+    }
+
+    /// «Сохранено: путь»: клик по тосту показывает файл в папке.
+    fn toast_saved(self: &Rc<Self>, path: &std::path::Path) {
+        self.toast(format!("Сохранено: {}", path.display()));
+        self.ui().global::<App>().set_toast_path(path.to_string_lossy().as_ref().into());
     }
 
 
@@ -375,6 +382,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_glass(cfg.glass);
     app.set_glass_gradient(cfg.glass_gradient);
     app.set_crossfade(cfg.crossfade_secs > 0);
+    app.set_crossfade_secs(cfg.crossfade_len() as i32);
     app.set_hidden_blocks(landing_ui::hidden_titles(&cfg).into());
     let places = Rc::new(Places::default());
     places.mini.set(cfg.mini_pos.map(|[x, y]| slint::PhysicalPosition::new(x, y)));
@@ -458,6 +466,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             download: None,
             vk_qr_session: None,
             analysis_shown: None,
+            plays_sent: 0,
         }),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
@@ -640,6 +649,71 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 after: if vk_mode { After::Loop } else { After::Wave(Source::Wave) },
             });
             c.start();
+        })
+    });
+    app.on_open_stash(|| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            if let Some(t) = col.stash.as_ref().and_then(|b| b.target.clone()) {
+                c.open_target(&t, &crate::i18n::tr("Тайник"));
+            }
+        })
+    });
+    app.on_play_stash(|i| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            let Some(b) = col.stash.as_ref() else { return };
+            let id = b.target.as_deref().unwrap_or_default().trim_start_matches("playlist:").to_string();
+            c.play_tracks(b.tracks.clone(), i as usize, ListKind::Playlist, &id, &crate::i18n::tr("Тайник"));
+        })
+    });
+    app.on_like_stash(|i| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            if let Some(t) = col.stash.as_ref().and_then(|b| b.tracks.get(i as usize).cloned()) {
+                c.like(t);
+            }
+        })
+    });
+    app.on_play_vibe_room(|i| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            let Some(r) = col.vibe_rooms.get(i as usize) else { return };
+            if c.ui().global::<App>().get_vibe_room_current() == i {
+                c.player.send(Cmd::PlayPause);
+                return;
+            }
+            c.player.send(Cmd::Wave(Source::Seed { station: r.station(), header: "Моя волна на двоих".into(), title: r.name.clone() }));
+            c.start();
+        })
+    });
+    app.on_create_vibe_room(|| {
+        with_ctx(|c| {
+            let Some(net) = c.st.borrow().net.clone() else { return };
+            std::thread::spawn(move || match net.api.create_vibe_room() {
+                Ok(id) => {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        sys::copy_text(&format!("https://music.yandex.ru/multivibe/{id}"));
+                        with_ctx(|c| c.toast("Ссылка на Мою волну на двоих скопирована"));
+                    });
+                }
+                Err(e) => net.say(format!("Не удалось создать ссылку: {e}")),
+            });
+        })
+    });
+    app.on_open_vibe_room_menu(|i, x, y| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            let Some(r) = col.vibe_rooms.get(i as usize) else { return };
+            let item = c.menu_entry(&format!("vibe-room-exit:{}", r.id), "Покинуть Мою волну для двоих", c.ui().global::<Icons>().get_m_bucket(), false);
+            c.show_menu(vec![item], x, y, true);
+            // «Покинуть Мою волну для двоих» в 275 не влезает.
+            c.ui().global::<App>().set_menu_width(320.0);
         })
     });
     app.on_like_preview(|i| {
@@ -965,6 +1039,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 fn register_extra(app: &App) {
     app.on_open_fullscreen(|m| with_ctx(|c| c.open_fullscreen(m)));
     app.on_open_track_menu(|x, y| with_ctx(|c| c.open_track_menu(x, y)));
+    app.on_open_current_artists(|x, y| with_ctx(|c| c.open_current_artists(x, y)));
     app.on_open_list_menu(|x, y| with_ctx(|c| c.open_list_menu(x, y)));
     app.on_row_menu(|block, i, x, y| {
         with_ctx(|c| {
@@ -984,9 +1059,11 @@ fn register_extra(app: &App) {
     app.on_list_save_title(|t| with_ctx(|c| c.list_save("name", t.to_string())));
     app.on_list_save_desc(|t| with_ctx(|c| c.list_save("description", t.to_string())));
     app.on_list_change_cover(|| with_ctx(|c| c.list_change_cover()));
+    app.on_list_upload(|| with_ctx(|c| c.list_upload()));
     app.on_list_remove_track(|i| with_ctx(|c| c.list_remove_track(i.max(0) as usize)));
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));
+    app.on_toast_reveal(|| with_ctx(|c| sys::reveal_file(&c.ui().global::<App>().get_toast_path())));
     app.on_toast_open(|collection| {
         with_ctx(|c| {
             if collection {

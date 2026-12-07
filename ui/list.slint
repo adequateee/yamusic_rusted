@@ -417,7 +417,7 @@ component ListContent inherits TouchArea {
                         color: Theme.controls-color-secondary-on-default-enabled;
                     }
                     if actions.compact: Icon { source: Icons.upload; size: 20px; colorize: Theme.controls-color-secondary-on-default-enabled; }
-                    up-ta := TouchArea { mouse-cursor: MouseCursor.pointer; }
+                    up-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.list-upload(); } }
                 }
             }
         }

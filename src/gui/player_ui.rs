@@ -56,6 +56,7 @@ impl Ctx {
             Repeat::One => 2,
         });
         app.set_is_wave(s.source.station().is_some() || s.source == Source::VkMix);
+        app.set_nonmusic(s.track.as_ref().is_some_and(Track::is_nonmusic));
         // Обычная «Моя волна» / «VK Микс» подписаны просто; всё остальное — «челка» со сбросом.
         let (source_title, context) = match &s.source {
             Source::Wave => ("Моя волна".to_string(), false),
@@ -74,6 +75,12 @@ impl Ctx {
 
         self.sync_trailer(&s);
         self.sync_queue(&s);
+        let plays_sent = std::mem::replace(&mut self.st.borrow_mut().plays_sent, s.plays_sent) != s.plays_sent;
+        if plays_sent && app.get_page() == Page::History {
+            if let Some(net) = self.st.borrow().net.clone() {
+                net.refresh("history");
+            }
+        }
         let tid = s.track.as_ref().map(|t| t.id.clone());
         if self.st.borrow().lyrics_track != tid {
             self.st.borrow_mut().lyrics_track = tid;

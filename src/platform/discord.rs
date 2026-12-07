@@ -25,9 +25,8 @@ const PAUSE_MAX: Duration = Duration::from_secs(10 * 60);
 /// считает именно байты UTF-8. Если лимит превышен, он молча выбрасывает всю
 /// активность, хотя клиент отвечает «принято»: статус виден только себе.
 const TEXT_MAX: usize = 128;
-const LABEL_MAX: usize = 32;
-/// «Слушать в Яндекс Музыке» — 43 байта, и статус перестаёт уходить другим.
-const LISTEN_LABEL: &str = "Слушать в Музыке"; // 30 байт
+/// Ссылка первой кнопки статуса: страница релизов форка.
+const RELEASES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest");
 const DISCORD_NAME: &str = "Яндекс Музыка Rusted"; // 32 байта
 
 #[derive(Clone, Default)]
@@ -198,8 +197,8 @@ fn activity(t: &Track, start: i64, end: Option<i64>, playing: bool, listening: b
         "details": fit(&t.title, TEXT_MAX, "Без названия"),
         "state": fit(&t.artists, TEXT_MAX, "Моя волна"),
         "buttons": [
-            { "label": LISTEN_LABEL, "url": url },
-            { "label": fit(DISCORD_NAME, LABEL_MAX, "yamusic_rusted"), "url": PROJECT_URL },
+            { "label": "Скачать", "url": RELEASES_URL },
+            { "label": "Исходный код", "url": PROJECT_URL },
         ],
     });
     if playing {
@@ -217,6 +216,7 @@ fn activity(t: &Track, start: i64, end: Option<i64>, playing: bool, listening: b
     a["assets"] = json!({
         "large_image": t.cover_url(400).unwrap_or_else(|| "logo".into()),
         "large_text": album,
+        "large_url": url,
         "small_image": "logo",
         "small_text": fit(DISCORD_NAME, TEXT_MAX, "yamusic_rusted"),
     });
@@ -393,8 +393,8 @@ mod tests {
     /// уложиться в 32 байта, иначе сервер выбрасывает всю активность.
     #[test]
     fn fit_counts_utf8_bytes() {
-        let label = fit("Слушать в Яндекс Музыке", LABEL_MAX, "Слушать");
-        assert!(label.len() <= LABEL_MAX, "{label:?} — {} байт", label.len());
+        let label = fit("Слушать в Яндекс Музыке", 32, "Слушать");
+        assert!(label.len() <= 32, "{label:?} — {} байт", label.len());
         assert!(label.starts_with("Слушать"));
         assert_eq!(fit("  title  ", TEXT_MAX, ""), "title");
         assert_eq!(fit("", TEXT_MAX, "fallback"), "fallback");

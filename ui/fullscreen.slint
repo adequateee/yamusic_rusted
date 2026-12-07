@@ -149,7 +149,24 @@ component Poster inherits Rectangle {
                 play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.play-pause(); } }
             }
             RoundButton { x: 240px; y: 178px; size: 44px; icon: Icons.next-small; icon-size: 20px; clicked => { App.next(); } }
-            RoundButton {
+            // В оригинале перемотка размера m, как «назад» и «вперёд»: на месте перемешивания и повтора.
+            if App.nonmusic: RoundButton {
+                x: 58px;
+                y: 178px;
+                size: 44px;
+                icon: Icons.rewind-back-small;
+                icon-size: 20px;
+                clicked => { App.seek(max(0, App.position - 15)); }
+            }
+            if App.nonmusic: RoundButton {
+                x: 298px;
+                y: 178px;
+                size: 44px;
+                icon: Icons.rewind-forward-small;
+                icon-size: 20px;
+                clicked => { App.seek(min(App.duration, App.position + 30)); }
+            }
+            if !App.nonmusic: RoundButton {
                 x: 300px;
                 y: 180px;
                 size: 40px;

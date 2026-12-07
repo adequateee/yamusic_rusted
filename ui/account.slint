@@ -272,6 +272,74 @@ component SettingItem inherits Rectangle {
     }
 }
 
+// Ползунок длины кроссфейда в целых секундах.
+component SecondsSlider inherits Rectangle {
+    in property <int> value;
+    in property <int> min-value: 1;
+    in property <int> max-value: 10;
+    callback changed(int);
+    height: 24px;
+    property <length> track: root.width - 48px;
+    property <float> k: (value - min-value) / (max-value - min-value);
+    function pick(x: length) {
+        let v = round(min-value + clamp((x - 8px) / (track - 16px), 0, 1) * (max-value - min-value));
+        if v != root.value {
+            root.changed(v);
+        }
+    }
+    Rectangle {
+        x: 8px;
+        y: 10px;
+        width: track - 16px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.controls-color-primary-default-disabled;
+    }
+    Rectangle {
+        x: 8px;
+        y: 10px;
+        width: (track - 16px) * k;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.controls-color-primary-default-enabled;
+    }
+    Rectangle {
+        x: (track - 16px) * k;
+        y: 4px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        border-width: 1.5px;
+        border-color: Theme.controls-color-primary-default-enabled;
+        background: Theme.background-color-secondary-enabled-blur;
+    }
+    TouchArea {
+        width: track;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.pick(self.mouse-x);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.pick(self.mouse-x);
+            }
+        }
+    }
+    Text {
+        x: track;
+        width: 48px;
+        height: 24px;
+        text: value + " " + T.t("с");
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        font-size: 14px;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled-variant;
+    }
+}
+
 // Вариант режима работы: кружок выбора, название и подпись.
 component ModeOption inherits Rectangle {
     in property <string> title;
@@ -414,12 +482,19 @@ export component SettingsPage inherits Rectangle {
                 on: App.log-volume;
                 clicked => { App.setting("log-volume"); }
             }
-            SettingItem {
-                title: T.t("Плавный переход между треками");
-                desc: T.t("Конец трека затихает, а следующий звучит поверх него");
-                toggle: true;
-                on: App.crossfade;
-                clicked => { App.setting("crossfade"); }
+            VerticalLayout {
+                spacing: 8px;
+                SettingItem {
+                    title: T.t("Плавный переход между треками");
+                    desc: T.t("Конец трека затихает, а следующий звучит поверх него");
+                    toggle: true;
+                    on: App.crossfade;
+                    clicked => { App.setting("crossfade"); }
+                }
+                if App.crossfade: SecondsSlider {
+                    value: App.crossfade-secs;
+                    changed(v) => { App.setting("crossfade:" + v); }
+                }
             }
             SettingItem {
                 title: T.t("Папка для скачивания");

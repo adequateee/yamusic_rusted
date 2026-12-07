@@ -1,6 +1,7 @@
 //! Загрузка треков: скачивание, префетч следующего и запуск загруженного.
 
 use std::thread;
+use std::time::Instant;
 
 use crate::api::{Api, Res, StreamUrl, Track};
 use crate::audio::decode::Decoded;
@@ -140,10 +141,10 @@ impl Engine {
             l.go();
         }
         self.wave.remember_wave(&self.q.source, &self.uid, &t, &self.bg);
-        if let Some((id, pos)) = self.resume_at.take() {
-            if id == t.id && pos > 1.0 {
-                self.cmd(Cmd::Seek(pos));
-            }
+        self.progress_at = Instant::now();
+        let resume = self.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos);
+        if let Some(pos) = resume.or_else(|| self.progress_of(&t)) {
+            self.cmd(Cmd::Seek(pos));
         }
         self.publish_soon();
         self.prefetch_next();

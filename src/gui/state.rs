@@ -92,6 +92,7 @@ pub(super) struct State {
     pub(super) vk_qr_session: Option<crate::vk_auth::QrSession>,
     /// Кэш уже отправленного в UI анализа трека и формата, чтобы не обновлять модель каждые 200 мс.
     pub(super) analysis_shown: Option<(Option<crate::analyze::TrackAnalysis>, String)>,
+    pub(super) plays_sent: u64,
 }
 
 impl State {
