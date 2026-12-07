@@ -147,7 +147,7 @@ cargo build --release
 ## Лицензия и благодарности
 
 Проект основан на исходном коде [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) (Copyright © 2026 Spolzer).
-Код распространяется под лицензией [GNU GPL 3.0](LICENSE). Исходный векторный логотип `icons/app.svg` содержит элементы логотипа Rust ([CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+Код распространяется под лицензией [GNU GPL 3.0](LICENSE).
 
 ---
 
