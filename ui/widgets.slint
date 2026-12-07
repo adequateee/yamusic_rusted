@@ -29,6 +29,7 @@ export global Icons {
     in property <image> like;
     in property <image> liked;
     in property <image> dislike;
+    in property <image> disliked;
     in property <image> shuffle;
     in property <image> repeat;
     in property <image> repeat-one;
@@ -65,8 +66,10 @@ export global Icons {
     in property <image> play-filled;
     in property <image> pause-filled;
     in property <image> play-small;
+    in property <image> pause-small;
     in property <image> trailer-small;
     in property <image> like-small;
+    in property <image> best;
     in property <image> liked-small;
     in property <image> pin-small;
     in property <image> pin-filled-small;
@@ -107,6 +110,7 @@ export global Icons {
     in property <image> m-play-next;
     in property <image> m-play-last;
     in property <image> m-dislike;
+    in property <image> m-disliked;
     in property <image> m-add-playlist;
     in property <image> m-lyrics;
     in property <image> m-share;
@@ -467,6 +471,36 @@ export component Fade inherits Rectangle {
     }
 }
 
+// Карусель помнит первую карточку на виду: «Назад» и «Вперёд» возвращают её туда же,
+// другой переход — в начало (scroll_memory.rs). Ставится внутрь карусели, `first` — в обе стороны.
+export component CarouselMemory {
+    in property <string> key;
+    in-out property <int> first;
+    in property <int> count;
+    // Дальше этой карточки листать некуда.
+    in property <int> last;
+    // Листать с анимацией: поднимают стрелки, восстановление опускает — карусель сразу на месте.
+    in-out property <bool> animate;
+    property <int> seq: App.scroll-seq;
+    width: 0px;
+    height: 0px;
+    // Карточек стало меньше — к концу; пока их нет (блок грузится), не трогаем.
+    function clamp-first() {
+        if root.count > 0 && root.first > max(0, root.last) {
+            root.first = max(0, root.last);
+        }
+    }
+    function restore() {
+        root.animate = false;
+        root.first = App.carousel-first(root.key);
+        root.clamp-first();
+    }
+    init => { root.restore(); }
+    changed seq => { root.restore(); }
+    changed count => { root.clamp-first(); }
+    changed first => { App.carousel-moved(root.key, root.first); }
+}
+
 // Полоса прокрутки поверх страницы. Ставится последней, на место Flickable; `content-y`
 // связывается с ним в обе стороны.
 // Как у списков оригинала (`VirtualScroll`, полоса `::-webkit-scrollbar` 24 px): бегунок с
@@ -480,6 +514,8 @@ export component ScrollBar inherits Rectangle {
     in-out property <length> content-y;
     in property <length> content-height;
     in property <bool> field-focused;
+    // Прокрутка страницы, которую помнит история переходов; у панелей — `false`.
+    in property <bool> remember: true;
     property <length> range: max(0px, root.content-height - root.height);
     // Бегунок вместе с рамкой.
     property <length> size: max(50px, root.height * min(1, root.height / max(1px, root.content-height)));
@@ -488,7 +524,28 @@ export component ScrollBar inherits Rectangle {
     // без ограничения перекрытия), в целых пикселях.
     property <length> page: max(1px, floor(root.height * 0.875 / 1px) * 1px);
     property <bool> scrolling;
+    property <int> seq: App.scroll-seq;
+    function restore() {
+        if root.remember {
+            root.content-y = -min(App.scroll-target, root.range);
+        }
+    }
+    init => { root.restore(); }
+    changed seq => { root.restore(); }
+    changed range => {
+        if App.scroll-hold {
+            root.restore();
+        }
+    }
     changed content-y => {
+        if root.remember {
+            // Не там, куда ставили (и не прижато к низу укоротившейся страницей), — значит,
+            // страницу двинул пользователь: больше её не возвращаем.
+            if App.scroll-hold && abs(-root.content-y - min(App.scroll-target, root.range)) > 1px {
+                App.scroll-hold = false;
+            }
+            App.scroll-y = -root.content-y;
+        }
         root.scrolling = true;
         // `restart()` не запускает остановленный таймер: сначала включаем, потом отсчёт заново.
         idle.running = true;

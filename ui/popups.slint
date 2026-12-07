@@ -175,6 +175,7 @@ export component TrackMenu inherits Rectangle {
             text: m.text;
             icon: m.icon;
             submenu: m.submenu;
+            checked: m.checked;
             themed: App.menu-themed;
             active: App.submenu-open == i;
             hovered => { App.submenu-open = m.submenu ? i : -1; }

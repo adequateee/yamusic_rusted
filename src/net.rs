@@ -71,7 +71,7 @@ pub struct Net {
     pub toast: Toast,
 }
 
-fn plural(n: u64, one: &str, few: &str, many: &str) -> String {
+pub fn plural(n: u64, one: &str, few: &str, many: &str) -> String {
     let (m10, m100) = (n % 10, n % 100);
     let w = if m10 == 1 && m100 != 11 {
         one
@@ -147,6 +147,30 @@ fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &str) -> Res<Data> {
                 kind: ListKind::Likes,
                 title: "Мне нравится".into(),
                 covers: api.likes_cover(uid).into_iter().collect(),
+                tracks,
+                playlist: None,
+                album: None,
+                artist: None,
+            })
+        }),
+        "dislikes" => {
+            let ids = api.disliked_ids(uid)?;
+            let tracks = if ids.is_empty() { Vec::new() } else { api.tracks(&ids)? };
+            Ok(Data::List(ListData {
+                kind: ListKind::Tracks,
+                title: "Мои дизлайки".into(),
+                covers: Vec::new(),
+                tracks,
+                playlist: None,
+                album: None,
+                artist: None,
+            }))
+        }
+        "new-episodes" => api.new_episodes().map(|(title, tracks)| {
+            Data::List(ListData {
+                kind: ListKind::Tracks,
+                title: if title.is_empty() { "Новые выпуски".into() } else { title },
+                covers: Vec::new(),
                 tracks,
                 playlist: None,
                 album: None,
@@ -381,8 +405,23 @@ impl Net {
         self.load(key);
     }
 
+    /// Выкинуть ключ из кэша: при следующем открытии загрузится заново.
+    pub fn forget(&self, key: &str) {
+        self.store.lock().unwrap().remove(key);
+    }
+
+    pub(crate) fn dislike_saved(&self, track: &Track) {
+        self.forget("dislikes");
+        // Дизлайк мог относиться к треку, у которого вообще не было лайка.
+        self.update_likes(track, false, false);
+    }
+
     /// Обновляем «Мне нравится» и коллекцию в том порядке, в каком сервер подтвердил лайки.
     pub fn like_saved(&self, track: &Track, liked: bool) {
+        self.update_likes(track, liked, true);
+    }
+
+    fn update_likes(&self, track: &Track, liked: bool, toggled_like: bool) {
         let is_vk = crate::vk_api::is_vk_track(&track.id);
         let likes_key = if is_vk { "vk:likes" } else { "likes" };
         let coll_key = if is_vk { "vk:collection" } else { "collection" };
@@ -402,7 +441,7 @@ impl Net {
         let mut refill = false;
         if let Some(Data::Collection(c)) = store.get_mut(coll_key).and_then(Slot::edit) {
             let was_visible = c.likes_preview.iter().any(|t| t.id == track.id);
-            let changed = full.as_ref().is_none_or(|(changed, _)| *changed);
+            let changed = full.as_ref().map_or(toggled_like, |(changed, _)| *changed);
             if liked && !was_visible && changed {
                 c.likes_count += 1;
             } else if !liked && (changed || was_visible) {
@@ -532,6 +571,12 @@ mod tests {
             assert_eq!(c.likes_preview[0].id, first);
             assert!(c.likes_preview.iter().zip(&l.tracks).all(|(a, b)| a.id == b.id));
         }
+        net.dislike_saved(&track(2));
+        net.dislike_saved(&track(2));
+        let (list, collection) = (snapshot("likes"), snapshot("collection"));
+        let (Data::List(list), Data::Collection(c)) = (&*list, &*collection) else { unreachable!() };
+        assert!(!list.tracks.iter().chain(&c.likes_preview).any(|t| t.id == "2"));
+        assert_eq!(c.likes_count, 11);
         let Data::List(original) = &*open else { unreachable!() };
         assert_eq!(original.tracks[0].id, "1");
 
@@ -540,7 +585,7 @@ mod tests {
         net.like_saved(&track(77), true);
         let preview = snapshot("collection");
         let Data::Collection(c) = &*preview else { unreachable!() };
-        assert_eq!((c.likes_count, c.likes_preview[0].id.as_str()), (13, "77"));
+        assert_eq!((c.likes_count, c.likes_preview[0].id.as_str()), (12, "77"));
         assert!(net.peek("likes").is_none());
         net.store.lock().unwrap().get_mut("collection").unwrap().loading = true;
         net.like_saved(&track(78), true);

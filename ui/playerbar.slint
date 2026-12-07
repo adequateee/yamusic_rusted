@@ -171,7 +171,7 @@ export component PlayerBar inherits Rectangle {
                 clicked(i) => { App.open-current-artist(i); }
             }
 
-            BarButton { x: c - 188px; y: 18px; width: 44px; height: 44px; icon: Icons.dislike; enabled: on && App.is-wave; clicked => { App.dislike(); } }
+            BarButton { x: c - 188px; y: 18px; width: 44px; height: 44px; icon: App.disliked ? Icons.disliked : Icons.dislike; enabled: on; clicked => { App.dislike(); } }
             TransportButton { x: c - 128px; y: 24px; icon: Icons.shuffle; enabled: on && !App.is-wave; active: App.shuffle; ink-hover: self.ink; clicked => { App.toggle-shuffle(); } }
             TransportButton { x: c - 80px; y: 18px; width: 44px; height: 44px; icon: Icons.prev-small; icon-size: 20px; enabled: on && App.can-prev; clicked => { App.prev(); } }
             BarPlayButton { x: c - 32px; y: 20px; }
@@ -282,6 +282,9 @@ export component PlayerBar inherits Rectangle {
 // двойной клик возвращает обычное окно.
 export component MiniPlayer inherits Rectangle {
     property <bool> on: App.has-track;
+    property <float> seek-fraction: max(0, min(1, seek.mouse-x / seek.width));
+    property <bool> seeking;
+    property <float> shown: seeking ? seek-fraction : App.duration > 0 ? App.position / App.duration : 0;
     background: on ? App.tint : Theme.background-color-primary-enabled-player;
     animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
 
@@ -300,9 +303,9 @@ export component MiniPlayer inherits Rectangle {
 
         if on: Rectangle {
             x: 0;
-            y: parent.height - 2px;
-            width: App.duration > 0 ? parent.width * App.position / App.duration : 0;
-            height: 2px;
+            y: parent.height - self.height;
+            width: parent.width * root.shown;
+            height: seek.has-hover || root.seeking ? 4px : 2px;
             background: Theme.controls-color-primary-default-enabled;
         }
         if on: Cover {
@@ -382,5 +385,24 @@ export component MiniPlayer inherits Rectangle {
         }
         if ta.has-hover: BarButton { x: parent.width - 52px; y: 2px; width: 24px; height: 24px; icon: Icons.fullscreen; icon-size: 16px; clicked => { App.toggle-mini(); } }
         if ta.has-hover: BarButton { x: parent.width - 28px; y: 2px; width: 24px; height: 24px; icon: Icons.close-xs; icon-size: 16px; clicked => { App.close(); } }
+
+        seek := TouchArea {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width;
+            height: 10px;
+            enabled: root.on && !App.loading && App.duration > 0;
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.seeking = true;
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.seeking {
+                    App.seek(root.seek-fraction * App.duration);
+                    root.seeking = false;
+                }
+                if e.kind == PointerEventKind.cancel { root.seeking = false; }
+            }
+        }
     }
 }

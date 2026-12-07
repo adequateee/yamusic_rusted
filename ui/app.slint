@@ -15,11 +15,13 @@ import { AccountMenu, SettingsPage, LoginScreen, VkLoginScreen } from "account.s
 import { FullscreenPlayer } from "fullscreen.slint";
 import { TrackMenu, SoundSettings, AudioInfoPopup } from "popups.slint";
 import { ShortcutsModal } from "modals.slint";
-import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry } from "state.slint";
+import { TrackAboutModal } from "track_about.slint";
+import { TrackCard } from "track_card.slint";
+import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, DiskRow, AboutLine, PlaylistCardAction, PlaylistCardState } from "state.slint";
 import { LandingPage, ChartPage } from "landing.slint";
 import { HistoryPage } from "history.slint";
 
-export { Theme, Icons, App, T, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry }
+export { Theme, Icons, App, T, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, DiskRow, AboutLine, PlaylistCardAction, PlaylistCardState }
 
 component CaptionButton inherits Rectangle {
     in property <int> kind; // 0 свернуть, 1 развернуть, 2 закрыть, 3 мини-плеер
@@ -221,6 +223,16 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Карточка трека — там же, где «О треке», но без подложки: страницу под ней можно листать.
+    if App.track-card-open && !App.fullscreen: Fade {
+        x: content.x + content.width - self.width - Theme.spacer-size-m;
+        y: content.y + Theme.spacer-size-m;
+        width: 430px;
+        height: max(0px, content.height - 2 * Theme.spacer-size-m);
+        rise: 8px;
+        TrackCard { height: parent.height; }
+    }
+
     // Клик по странице закрывает панель. Плеер остаётся поверх этой области.
     if App.eq-open: TouchArea {
         clicked => { App.eq-open = false; }
@@ -263,6 +275,30 @@ export component AppWindow inherits Window {
         height: audio-info.height;
         rise: 8px;
         audio-info := AudioInfoPopup { }
+    }
+
+    // «О треке» (TrackAboutModalDesktop): панель справа на прозрачной подложке, клик мимо
+    // закрывает. Отступы — как у оригинала в приложении для Windows (`root_withCustomControls`):
+    // 40 от верха и 12 от правого края контента, высота — окно без 156; низ, как у оригинала,
+    // срезает край контента. Поверх полноэкранного плеера — от краёв окна, высота — окно без 64.
+    if App.track-about-open: TouchArea {
+        clicked => { App.track-about-open = false; }
+    }
+    if App.track-about-open: Rectangle {
+        x: App.fullscreen ? 0 : content.x + content.border-width;
+        y: App.fullscreen ? 0 : content.y + content.border-width;
+        width: App.fullscreen ? parent.width : content.width - 2 * content.border-width;
+        height: App.fullscreen ? parent.height : content.height - 2 * content.border-width;
+        border-radius: App.fullscreen ? 0 : max(0px, content.border-radius - content.border-width);
+        clip: true;
+        Fade {
+            x: parent.width - self.width - Theme.spacer-size-m;
+            y: Theme.spacer-size-xxxxl;
+            width: 430px;
+            height: root.height - (App.fullscreen ? 2 * Theme.spacer-size-xxl + Theme.spacer-size-l : 156px);
+            rise: 8px;
+            TrackAboutModal { height: parent.height; }
+        }
     }
 
     // «Горячие клавиши»: по центру на затемнённой подложке, клик мимо закрывает.
@@ -345,7 +381,7 @@ export component AppWindow inherits Window {
         opacity: k;
         x: (parent.width - self.width) / 2;
         y: parent.height - (App.page == Page.wave ? 96px : 140px) + (1 - k) * 16px;
-        width: min(parent.width * 0.9, max(App.toast-has-cover ? 360px : 0px, toast-text.preferred-width + cover-w + 32px));
+        width: min(parent.width * 0.9, max(App.toast-has-cover ? 360px : 0px, (App.toast-link != "" ? rich.preferred-width : toast-text.preferred-width) + cover-w + 32px));
         height: 56px;
         border-radius: Theme.radius-size-l;
         background: Theme.background-color-primary-enabled-popover;
@@ -370,6 +406,55 @@ export component AppWindow inherits Window {
             color: Theme.controls-color-primary-text-enabled-variant;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
+            visible: App.toast-link == "";
+        }
+        // Как BaseNotificationLike оригинала: текст цветом `primary-text-enabled`, название (не
+        // шире 120) и «Коллекцию» — ссылки цветом `enabled_variant`, под курсором `hovered`.
+        // Между частями пробел и неразрывный пробел.
+        rich := HorizontalLayout {
+            x: toast-text.x;
+            width: parent.width - self.x - 16px;
+            visible: App.toast-link != "";
+            alignment: start;
+            spacing: 7px;
+            Text {
+                text: App.toast;
+                vertical-alignment: center;
+                color: Theme.controls-color-primary-text-enabled;
+                font-size: Theme.font-size-label-m;
+                font-weight: 500;
+            }
+            Text {
+                max-width: 120px;
+                text: App.toast-title;
+                overflow: elide;
+                vertical-alignment: center;
+                color: title-ta.has-hover ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
+                font-size: Theme.font-size-label-m;
+                font-weight: 500;
+                title-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.toast-open(false); }
+                }
+            }
+            Text {
+                text: App.toast-mid;
+                vertical-alignment: center;
+                color: Theme.controls-color-primary-text-enabled;
+                font-size: Theme.font-size-label-m;
+                font-weight: 500;
+            }
+            Text {
+                text: App.toast-link;
+                vertical-alignment: center;
+                color: link-ta.has-hover ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
+                font-size: Theme.font-size-label-m;
+                font-weight: 500;
+                link-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.toast-open(true); }
+                }
+            }
         }
     }
 

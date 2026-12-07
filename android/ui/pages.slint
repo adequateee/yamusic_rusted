@@ -41,6 +41,7 @@ export struct PBlock {
     text: string,
     bg: color,
     liked: bool,
+    disliked: bool,
 }
 
 export struct PPage {
@@ -387,7 +388,7 @@ component ArtistHead inherits Rectangle {
         y: root.height - 108px;
         height: 100px;
         alignment: center;
-        spacing: 16px;
+        spacing: 4px;
         RoundButton {
             icon: root.block.liked ? root.icons.liked : root.icons.like;
             tint: root.block.liked ? #ff0 : #fff;
@@ -405,6 +406,12 @@ component ArtistHead inherits Rectangle {
             tint: #000;
             label: "Слушать";
             clicked => { root.action(2); }
+        }
+        RoundButton {
+            icon: root.icons.dislike;
+            tint: root.block.disliked ? #ff0 : #fff;
+            label: "Не нравится";
+            clicked => { root.action(3); }
         }
     }
 }
@@ -493,6 +500,12 @@ component AlbumHead inherits Rectangle {
             label-color: #fffbe6;
             label: "Слушать";
             clicked => { root.action(2); }
+        }
+        RoundButton {
+            icon: root.icons.dislike;
+            tint: root.block.disliked ? #ff0 : #fff;
+            label: "Не нравится";
+            clicked => { root.action(3); }
         }
     }
 }

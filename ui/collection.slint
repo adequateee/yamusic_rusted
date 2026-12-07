@@ -4,6 +4,7 @@ import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, Shimmer, NavArrows, ScrollBar } from "widgets.slint";
 import { T, App, Page, CardItem, TopArtistItem } from "state.slint";
 import { TrackRow, BlockHeader, Tab } from "rows.slint";
+import { CardTile } from "shelf.slint";
 
 component EntityCard inherits Rectangle {
     in property <image> cover;
@@ -241,12 +242,11 @@ component CollectionContent inherits TouchArea {
                         clicked => { App.create-playlist(); }
                     }
                 }
-                for i in min(App.playlists.length, max(0, root.card-count - shift)): EntityCard {
+                for i in min(App.playlists.length, max(0, root.card-count - shift)): CardTile {
                     x: (i + parent.shift) * 202px;
                     y: 89px;
-                    width: 186px;
-                    cover: App.playlists[i].cover;
-                    title: App.playlists[i].title;
+                    size: 186px;
+                    item: App.playlists[i];
                     clicked => { App.open-playlist(i); }
                     right-clicked(mx, my) => { App.open-card-menu("collection-playlists", i, mx, my); }
                 }
@@ -275,6 +275,19 @@ component CollectionContent inherits TouchArea {
                     title: App.albums[i].title;
                     subtitle: App.albums[i].subtitle;
                     clicked => { App.open-album(i); }
+                }
+            }
+
+            if !App.vk-mode: Rectangle {
+                height: 73px;
+                BlockHeader { x: 0; y: 0; text: T.t("Мои дизлайки"); clicked => { App.open-card("dislikes", 0); } }
+                HorizontalLayout {
+                    y: 37px;
+                    height: 36px;
+                    spacing: 8px;
+                    alignment: start;
+                    Tab { text: T.t("Треки"); clicked => { App.open-card("dislikes", 0); } }
+                    Tab { text: T.t("Исполнители"); clicked => { App.open-grid("disliked-artists", T.t("Мои дизлайки")); } }
                 }
             }
         }

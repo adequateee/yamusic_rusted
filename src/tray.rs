@@ -160,7 +160,7 @@ pub fn wake_existing() -> bool {
     }
 }
 
-fn emit(e: Event) {
+pub fn emit(e: Event) {
     let _ = slint::invoke_from_event_loop(move || {
         let f = TRAY.with(|t| t.borrow().as_ref().map(|t| t.on_event.clone()));
         if let Some(f) = f {

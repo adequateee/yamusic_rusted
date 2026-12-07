@@ -121,22 +121,23 @@ export component Navbar inherits TouchArea {
         }
     }
 
-    VerticalLayout {
+    nav-links := VerticalLayout {
         x: 12px;
         y: 76px;
         width: c ? 48px : parent.width - 24px;
+        height: self.preferred-height;
         spacing: 4px;
         NavLink { icon: Icons.nav-search; icon-selected: Icons.nav-search; text: T.t("Поиск"); page: Page.search; }
         NavLink { icon: App.vk-mode ? Icons.nav-vk-mix : Icons.nav-wave; icon-selected: App.vk-mode ? Icons.nav-vk-mix : Icons.nav-wave; text: App.vk-mode ? T.t("VK Микс") : T.t("Моя волна"); page: Page.wave; }
-        if !App.vk-mode: NavLink { icon: Icons.nav-trends; icon-selected: Icons.nav-trends-selected; text: T.t("Для вас и Тренды"); page: Page.trends; }
-        if !App.vk-mode: NavLink { icon: Icons.nav-concerts; icon-selected: Icons.nav-concerts-selected; text: T.t("Концерты"); page: Page.concerts; }
-        if !App.vk-mode: NavLink { icon: Icons.nav-nonmusic; icon-selected: Icons.nav-nonmusic-selected; text: T.t("Книги и подкасты"); page: Page.nonmusic; }
+        if !App.vk-mode && !App.hide-nav-trends: NavLink { icon: Icons.nav-trends; icon-selected: Icons.nav-trends-selected; text: T.t("Для вас и Тренды"); page: Page.trends; }
+        if !App.vk-mode && !App.hide-nav-concerts: NavLink { icon: Icons.nav-concerts; icon-selected: Icons.nav-concerts-selected; text: T.t("Концерты"); page: Page.concerts; }
+        if !App.vk-mode && !App.hide-nav-nonmusic: NavLink { icon: Icons.nav-nonmusic; icon-selected: Icons.nav-nonmusic-selected; text: T.t("Книги и подкасты"); page: Page.nonmusic; }
         NavLink { icon: Icons.nav-collection; icon-selected: Icons.nav-collection-selected; text: T.t("Коллекция"); page: Page.collection; }
     }
 
     pins := Flickable {
         x: 0;
-        y: 76px + (App.vk-mode ? 3 * 48px + 2 * 4px : 6 * 48px + 5 * 4px) + 24px;
+        y: nav-links.y + nav-links.height + 24px;
         width: parent.width;
         height: max(0px, parent.height - self.y - 134px);
         content-height: App.pins.length * 56px;

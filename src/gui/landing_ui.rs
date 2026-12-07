@@ -38,7 +38,8 @@ fn color(c: Option<[u8; 3]>) -> Color {
 fn view_kind(kind: &str) -> &str {
     match kind {
         "RECOMMENDED_PLAYLISTS" | "NEW_PLAYLISTS" | "EDITORIAL_COMPILATION" | "NON_MUSIC_EDITORIAL_COMPILATION" | "PERSONAL_PLAYLISTS"
-        | "EDITORIAL_ARTISTS" | "PERSONAL_ARTISTS" | "EDITORIAL_ALBUMS" | "NON_MUSIC_CATALOG" => "CARDS",
+        | "EDITORIAL_ARTISTS" | "PERSONAL_ARTISTS" | "EDITORIAL_ALBUMS" | "NON_MUSIC_CATALOG" | "NON_MUSIC_CATEGORY" => "CARDS",
+        "PODCASTS_CHART_ALBUMS" => "CHART_ALBUMS",
         k => k,
     }
 }
@@ -50,6 +51,11 @@ fn is_empty(b: &Block) -> bool {
 /// Скрытые блоки для строки в настройках. Пусто — строка не показывается.
 pub(super) fn hidden_titles(cfg: &crate::config::Config) -> String {
     cfg.hidden_blocks.iter().map(|h| h.title.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// Обложка карточки на открытом лендинге — для тоста подписки с карточки.
+pub(super) fn card_cover(target: &str) -> Option<String> {
+    LS.with(|l| l.borrow().cards.iter().flatten().find(|c| c.target == target).and_then(|c| c.covers.first().cloned()))
 }
 
 /// У afisha другие размеры картинок: только 100, 200 и 400.
@@ -71,6 +77,7 @@ impl Ctx {
             desc: String::new(),
             uri: uri.map(String::from),
             more: false,
+            more_target: None,
         };
         if page == Page::Concerts {
             return vec![def("CONCERTS_BIG", "Топ для вас", Some(FEED)), def("CONCERTS_GRID", "Концерты для вас", Some(FEED))];
@@ -285,6 +292,7 @@ impl Ctx {
                 let (month, day, weekday) = c.date.clone().unwrap_or_default();
                 LCard {
                     title: c.title.clone().into(),
+                    playlist_target: playlist_cards::card_target(&c.target, &c.kind),
                     subtitle: c.subtitle.clone().into(),
                     sub2: c.sub2.clone().into(),
                     extra: c.extra.clone().into(),
@@ -382,6 +390,8 @@ impl Ctx {
         let can_hide = !def.id.is_empty() && !title.is_empty() && !matches!(def.kind.as_str(), "CONCERTS_BIG" | "CONCERTS_GRID");
         let row = LBlock {
             kind: kind.into(),
+            // Без id в скелете — по месту блока, чтобы карусели не делили один ключ.
+            id: if def.id.is_empty() { format!("#{i}").into() } else { def.id.clone().into() },
             title: crate::i18n::tr(&title).into(),
             desc: desc.into(),
             more,
@@ -464,7 +474,7 @@ impl Ctx {
         LS.with(|l| l.borrow().cards.get(b)?.get(i).cloned())
     }
 
-    fn open_landing_target(self: &Rc<Self>, target: &str, title: &str, play: bool) {
+    pub(super) fn open_landing_target(self: &Rc<Self>, target: &str, title: &str, play: bool) {
         let (kind, arg) = target.split_once(':').unwrap_or((target, ""));
         match kind {
             "likes" => self.navigate(Page::List, Some("likes".into()), true),
@@ -482,10 +492,9 @@ impl Ctx {
             "concert" => sys::open_url(&format!("https://music.yandex.ru/concert/{arg}")),
             "album" | "playlist" if play => self.play_target(target, title, None),
             "artist" if play => {
-                if let Some(net) = self.st.borrow().net.clone() {
-                    net.play_artist(&self.player, arg, title, None);
-                    self.start();
-                }
+                let Some(net) = self.st.borrow().net.clone() else { return };
+                net.play_artist(&self.player, arg, title, None);
+                self.start();
             }
             _ => self.open_target(target, title),
         }
@@ -493,7 +502,12 @@ impl Ctx {
 
     /// Альбом или плейлист целиком с трека `from`, без него — с первого.
     pub(super) fn play_target(self: &Rc<Self>, target: &str, title: &str, from: Option<Track>) {
-        let Some(net) = self.st.borrow().net.clone() else { return };
+        let (net, request) = {
+            let mut st = self.st.borrow_mut();
+            let Some(net) = st.net.clone() else { return };
+            st.play_target_request = st.play_target_request.wrapping_add(1);
+            (net, st.play_target_request)
+        };
         let (target, title) = (target.to_string(), title.to_string());
         std::thread::spawn(move || {
             let res = match target.split(':').collect::<Vec<_>>().as_slice() {
@@ -502,16 +516,21 @@ impl Ctx {
                 _ => return,
             };
             let _ = slint::invoke_from_event_loop(move || {
-                with_ctx(|c| match res {
-                    Ok((tracks, kind, id)) => match from {
-                        // Трека в списке уже нет: включаем его одного.
-                        Some(t) => match tracks.iter().position(|x| x.id == t.id) {
-                            Some(i) => c.play_tracks(tracks, i, kind, &id, &title),
-                            None => c.play_tracks(vec![t], 0, kind, &id, &title),
+                with_ctx(|c| {
+                    if c.st.borrow().play_target_request != request {
+                        return;
+                    }
+                    match res {
+                        Ok((tracks, kind, id)) => match from {
+                            // Трека в списке уже нет: включаем его одного.
+                            Some(t) => match tracks.iter().position(|x| x.id == t.id) {
+                                Some(i) => c.play_tracks(tracks, i, kind, &id, &title),
+                                None => c.play_tracks(vec![t], 0, kind, &id, &title),
+                            },
+                            None => c.play_tracks(tracks, 0, kind, &id, &title),
                         },
-                        None => c.play_tracks(tracks, 0, kind, &id, &title),
-                    },
-                    Err(e) => c.toast(format!("Не удалось включить: {e}")),
+                        Err(e) => c.toast(format!("Не удалось включить: {e}")),
+                    }
                 })
             });
         });
@@ -570,6 +589,10 @@ impl Ctx {
         if let Some(t) = &blk.target {
             return self.open_target(t, &def.title);
         }
+        // «Смотреть всё» с лендинга подкастов и подборок (`viewAllAction.weblink`).
+        if let Some(t) = def.more_target.as_deref().filter(|t| ["landing:", "tag:", "nm-category:"].iter().any(|p| t.starts_with(p))) {
+            return self.open_target(t, &def.title);
+        }
         // Новые релизы — как у оригинала: «Смотреть всё» берёт их из `entities` блока (до 100, с обложками
         // альбомов). В самом блоке их всего восемь, и на обложке там фото исполнителя.
         if matches!(def.kind.as_str(), "NEW_RELEASES" | "EDITORIAL_NEW_RELEASES") {
@@ -580,7 +603,7 @@ impl Ctx {
         // «Смотреть всё»: карточки блока сеткой.
         let cards: Vec<Card> = LS.with(|l| l.borrow().cards.get(b).cloned()).unwrap_or_default()
             .into_iter()
-            .map(|c| Card { title: c.title, subtitle: c.subtitle, year: c.sub2, likes: c.likes, covers: c.covers, round: c.round, explicit: c.explicit, target: c.target })
+            .map(|c| Card { title: c.title, subtitle: c.subtitle, year: c.sub2, likes: c.likes, covers: c.covers, round: c.round, explicit: c.explicit, target: c.target, kind: c.kind })
             .collect();
         let key = format!("landing-{}", def.id);
         self.st.borrow_mut().cards.insert(key.clone(), cards);
