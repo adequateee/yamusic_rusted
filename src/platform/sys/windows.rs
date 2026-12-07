@@ -596,11 +596,30 @@ pub fn hostname() -> Option<String> {
 
 /// Скопировать текст в буфер обмена.
 pub fn copy_text(text: &str) {
+    const CF_UNICODETEXT: u32 = 13;
+    let data: Vec<u8> = wide(text).iter().flat_map(|c| c.to_le_bytes()).collect();
+    set_clipboard(CF_UNICODETEXT, &data);
+}
+
+/// Положить в буфер обмена картинку RGBA.
+pub fn copy_image(width: u32, height: u32, rgba: &[u8]) {
+    const CF_DIB: u32 = 8;
+    // BITMAPINFOHEADER: 32 бита BGRA, отрицательная высота — строки сверху вниз.
+    let mut data = Vec::with_capacity(40 + rgba.len());
+    for v in [40u32, width, height.wrapping_neg()] {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    data.extend_from_slice(&1u16.to_le_bytes());
+    data.extend_from_slice(&32u16.to_le_bytes());
+    data.extend_from_slice(&[0; 24]);
+    data.extend(rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]));
+    set_clipboard(CF_DIB, &data);
+}
+
+fn set_clipboard(format: u32, data: &[u8]) {
     use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
     use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    const CF_UNICODETEXT: u32 = 13;
-    let data = wide(text);
     unsafe {
         // Буфер может быть на миг занят другой программой.
         let opened = (0..10).any(|_| {
@@ -614,16 +633,16 @@ pub fn copy_text(text: &str) {
             return;
         }
         EmptyClipboard();
-        let mem = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2);
+        let mem = GlobalAlloc(GMEM_MOVEABLE, data.len());
         if !mem.is_null() {
             let dst = GlobalLock(mem);
             // После удачного SetClipboardData памятью владеет система.
             if dst.is_null() {
                 GlobalFree(mem);
             } else {
-                std::ptr::copy_nonoverlapping(data.as_ptr(), dst.cast::<u16>(), data.len());
+                std::ptr::copy_nonoverlapping(data.as_ptr(), dst.cast::<u8>(), data.len());
                 GlobalUnlock(mem);
-                if SetClipboardData(CF_UNICODETEXT, mem).is_null() {
+                if SetClipboardData(format, mem).is_null() {
                     GlobalFree(mem);
                 }
             }

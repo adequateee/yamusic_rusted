@@ -6,8 +6,8 @@ use yamusic_core::data::assets::{woff_to_sfnt, Source, FONTS};
 
 /// Зарегистрировать шрифты YS Text в общей коллекции fontique.
 pub fn register_fonts(src: &mut Source) -> bool {
-    use slint::fontique_011::fontique;
-    let mut collection = slint::fontique_011::shared_collection();
+    use slint::fontique_012::fontique;
+    let mut collection = slint::fontique_012::shared_collection();
     let mut ok = false;
     for name in FONTS {
         let Some(sfnt) = src.read(&format!("app/fonts/{name}.woff")).and_then(|w| woff_to_sfnt(&w)) else {

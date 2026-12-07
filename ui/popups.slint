@@ -1,7 +1,7 @@
 // Всплывающие окна: громкость, меню трека, настройки звука и эквалайзер.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon } from "widgets.slint";
+import { Icons, Icon, Label } from "widgets.slint";
 import { T, App, MenuEntry } from "state.slint";
 
 // Вертикальный ползунок громкости над кнопкой: 44×216, радиус 24.
@@ -94,7 +94,7 @@ export component MenuRow inherits Rectangle {
         size: 20px;
         colorize: ta.has-hover || active ? ink-on : ink;
     }
-    Text {
+    Label {
         x: has-icon ? 44px : 12px;
         width: parent.width - self.x - (submenu || checked ? 36px : 12px);
         text: root.text;
@@ -222,6 +222,7 @@ export component TrackMenu inherits Rectangle {
             clicked => { root.pick(root.sid + "-html"); }
         }
         if !share: Flickable {
+            mouse-drag-pan-enabled: false;
             x: 8px;
             y: 8px;
             width: parent.width - 16px;
@@ -313,7 +314,7 @@ component QualityItem inherits Rectangle {
     callback clicked;
     background: ta.has-hover ? Theme.surface-color-primary-enabled-list : transparent;
     animate background { duration: App.motion ? 150ms : 0ms; }
-    Text {
+    Label {
         x: 25px;
         y: 12px;
         text: root.title;
@@ -321,7 +322,7 @@ component QualityItem inherits Rectangle {
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled-variant;
     }
-    Text {
+    Label {
         x: 25px;
         y: 34px;
         width: 356px;
@@ -352,7 +353,7 @@ component SoundSettingsContent inherits Rectangle {
     in property <length> visible-top;
     in property <length> visible-height;
 
-    Text {
+    Label {
         x: 21px;
         y: 26px;
         text: T.t("Настройки звука");
@@ -407,7 +408,7 @@ component SoundSettingsContent inherits Rectangle {
         clicked => { App.set-quality(2); }
     }
 
-    Text {
+    Label {
         x: 25px;
         y: 303px;
         text: T.t("Эквалайзер");
@@ -458,10 +459,10 @@ component SoundSettingsContent inherits Rectangle {
             enabled: App.eq-on;
             changed(v) => { App.eq-set-preamp(v); }
         }
-        Text { x: 66px; y: 18px; text: "12dB"; font-size: Theme.font-size-label-xs; color: Theme.controls-color-primary-text-enabled; }
-        Text { x: 66px; y: 81px; text: "0dB"; font-size: Theme.font-size-label-xs; color: Theme.controls-color-primary-text-enabled; }
-        Text { x: 66px; y: 144px; text: "-12dB"; font-size: Theme.font-size-label-xs; color: Theme.controls-color-primary-text-enabled; }
-        Text { x: 25px; y: 170px; text: T.t("уровень"); font-size: Theme.font-size-label-xs; color: Theme.controls-color-primary-text-enabled; }
+        Label { x: 66px; y: 18px; text: "12dB"; font-size: Theme.font-size-label-xs; color: Theme.controls-color-primary-text-enabled; }
+        Label { x: 66px; y: 81px; text: "0dB"; font-size: Theme.font-size-label-xs; color: Theme.controls-color-primary-text-enabled; }
+        Label { x: 66px; y: 144px; text: "-12dB"; font-size: Theme.font-size-label-xs; color: Theme.controls-color-primary-text-enabled; }
+        Label { x: 25px; y: 170px; text: T.t("уровень"); font-size: Theme.font-size-label-xs; color: Theme.controls-color-primary-text-enabled; }
 
         for g[i] in App.eq-gains: Rectangle {
             x: 119px + i * 29.3px;
@@ -474,7 +475,7 @@ component SoundSettingsContent inherits Rectangle {
                 enabled: App.eq-on;
                 changed(v) => { App.eq-set-band(i, v); }
             }
-            Text {
+            Label {
                 y: 152px;
                 x: (13px - self.preferred-width) / 2;
                 text: i == 0 ? "60" : i == 1 ? "170" : i == 2 ? "310" : i == 3 ? "600" : i == 4 ? "1k" : i == 5 ? "3k" : i == 6 ? "6k" : i == 7 ? "12k" : i == 8 ? "14k" : "16k";
@@ -492,7 +493,7 @@ component SoundSettingsContent inherits Rectangle {
             border-width: 1px;
             border-color: App.eq-on ? (dd-ta.has-hover ? Theme.controls-color-secondary-outline-hovered-stroke : Theme.controls-color-secondary-outline-enabled-stroke) : Theme.controls-color-secondary-outline-disabled-stroke;
             animate border-color { duration: App.motion ? 150ms : 0ms; }
-            Text {
+            Label {
                 x: 20px;
                 text: App.eq-presets[App.eq-preset];
                 font-size: Theme.font-size-label-m;
@@ -528,6 +529,7 @@ component SoundSettingsContent inherits Rectangle {
         drop-shadow-color: Theme.dark ? #0000007a : #0000003d;
         TouchArea { }
         Flickable {
+            mouse-drag-pan-enabled: false;
             x: 8px;
             y: 8px;
             width: parent.width - 16px;

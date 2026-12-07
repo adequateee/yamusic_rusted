@@ -1,7 +1,7 @@
 // Главное окно: своя рамка, навбар, страницы, нижний плеер и всплывающие слои поверх.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, IconButton, CircleButton, PillButton, Cover, Shimmer, Fade } from "widgets.slint";
+import { Icons, Icon, IconButton, CircleButton, PillButton, Cover, Shimmer, Fade, Label } from "widgets.slint";
 import { Navbar } from "navbar.slint";
 import { PlayerBar, MiniPlayer } from "playerbar.slint";
 import { ListPage } from "list.slint";
@@ -150,7 +150,7 @@ export component AppWindow inherits Window {
         if App.page == Page.trends || App.page == Page.concerts || App.page == Page.nonmusic: Fade { rise: 8px; LandingPage { } }
         if App.page == Page.chart: Fade { rise: 8px; ChartPage { } }
         if App.page == Page.history: Fade { rise: 8px; HistoryPage { } }
-        if App.page != Page.list && App.page != Page.collection && App.page != Page.wave && App.page != Page.search && App.page != Page.artist && App.page != Page.artists && App.page != Page.settings && App.page != Page.grid && App.page != Page.trends && App.page != Page.concerts && App.page != Page.nonmusic && App.page != Page.chart && App.page != Page.history: Text {
+        if App.page != Page.list && App.page != Page.collection && App.page != Page.wave && App.page != Page.search && App.page != Page.artist && App.page != Page.artists && App.page != Page.settings && App.page != Page.grid && App.page != Page.trends && App.page != Page.concerts && App.page != Page.nonmusic && App.page != Page.chart && App.page != Page.history: Label {
             text: T.t("Раздел в разработке");
             color: Theme.controls-color-primary-text-enabled;
             font-size: Theme.font-size-headline-xs;
@@ -206,7 +206,7 @@ export component AppWindow inherits Window {
                 height: parent.side;
                 border-radius: Theme.radius-size-m;
                 clip: true;
-                Image { width: parent.width; height: parent.height; source: App.cover-view; image-fit: cover; }
+                Image { width: parent.width; height: parent.height; source: App.cover-view; image-fit: cover; right-clicked => { App.image-menu(self.source); } }
             }
             Rectangle {
                 x: parent.width - 53px;
@@ -411,7 +411,7 @@ export component AppWindow inherits Window {
             radius: Theme.radius-size-s;
             source: App.toast-cover;
         }
-        toast-text := Text {
+        toast-text := Label {
             x: 16px + cover-w - (App.toast-has-cover ? 8px : 0px);
             width: parent.width - self.x - 16px;
             text: App.toast;
@@ -435,14 +435,14 @@ export component AppWindow inherits Window {
             visible: App.toast-link != "";
             alignment: start;
             spacing: 7px;
-            Text {
+            Label {
                 text: App.toast;
                 vertical-alignment: center;
                 color: Theme.controls-color-primary-text-enabled;
                 font-size: Theme.font-size-label-m;
                 font-weight: 500;
             }
-            Text {
+            Label {
                 max-width: 120px;
                 text: App.toast-title;
                 overflow: elide;
@@ -455,14 +455,14 @@ export component AppWindow inherits Window {
                     clicked => { App.toast-open(false); }
                 }
             }
-            Text {
+            Label {
                 text: App.toast-mid;
                 vertical-alignment: center;
                 color: Theme.controls-color-primary-text-enabled;
                 font-size: Theme.font-size-label-m;
                 font-weight: 500;
             }
-            Text {
+            Label {
                 text: App.toast-link;
                 vertical-alignment: center;
                 color: link-ta.has-hover ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
@@ -494,7 +494,7 @@ export component AppWindow inherits Window {
         drop-shadow-blur: 20px;
         drop-shadow-offset-y: 1px;
         drop-shadow-color: #0000003d;
-        update-text := Text {
+        update-text := Label {
             x: Theme.spacer-size-l;
             width: changes.x - self.x - Theme.spacer-size-m;
             text: T.t("Доступна версия ") + App.update-version;
@@ -505,7 +505,7 @@ export component AppWindow inherits Window {
             font-weight: 500;
         }
         // Ссылка на список изменений, чтобы перед обновлением было видно, что поменялось в коде.
-        changes := Text {
+        changes := Label {
             x: update-btn.x - self.width - Theme.spacer-size-m;
             text: T.t("Что изменилось");
             vertical-alignment: center;
@@ -526,7 +526,7 @@ export component AppWindow inherits Window {
                 : update-ta.has-hover ? Theme.controls-color-secondary-default-hovered
                 : Theme.controls-color-secondary-default-enabled;
             opacity: App.update-busy ? 0.6 : 1;
-            update-label := Text {
+            update-label := Label {
                 text: App.update-busy ? T.t("Загрузка…") : T.t("Обновить");
                 color: Theme.controls-color-secondary-on-default-enabled;
                 font-size: Theme.font-size-label-m;
@@ -550,7 +550,7 @@ export component AppWindow inherits Window {
         background: Theme.dark ? #262626 : #1a1a1a;
         drop-shadow-blur: 8px;
         drop-shadow-color: #0000003d;
-        hint-label := Text {
+        hint-label := Label {
             text: App.hint-text;
             font-size: Theme.font-size-label-m;
             font-weight: 500;

@@ -449,6 +449,9 @@ export global App {
     callback navigate(Page);
     callback open-fullscreen(int);
     callback open-track-menu(length, length);
+    // Правая кнопка: «Копировать» у выделенного текста, «Скопировать изображение» у картинки.
+    callback text-menu();
+    callback image-menu(image);
     callback menu-action(string);
     callback menu-playlist(int);
     callback jump-queue(int);

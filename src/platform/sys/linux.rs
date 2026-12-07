@@ -202,6 +202,20 @@ pub fn copy_text(text: &str) {
     });
 }
 
+/// Положить в буфер обмена картинку RGBA.
+pub fn copy_image(width: u32, height: u32, rgba: &[u8]) {
+    CLIPBOARD.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_none() {
+            *c = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = c.as_mut() {
+            let image = arboard::ImageData { width: width as usize, height: height as usize, bytes: rgba.into() };
+            let _ = c.set_image(image);
+        }
+    });
+}
+
 fn autostart_file() -> PathBuf {
     config_base().join("autostart").join(format!("{APP_ID}.desktop"))
 }

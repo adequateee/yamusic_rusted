@@ -664,8 +664,8 @@ fn load_web_assets(ui: &App) {
 }
 
 fn register_web_fonts(src: &mut crate::assets::Source) {
-    use slint::fontique_011::fontique;
-    let mut collection = slint::fontique_011::shared_collection();
+    use slint::fontique_012::fontique;
+    let mut collection = slint::fontique_012::shared_collection();
     for name in crate::assets::FONTS {
         if let Some(sfnt) = src.read(&format!("app/fonts/{name}.woff")).and_then(|w| crate::assets::woff_to_sfnt(&w)) {
             collection.register_fonts(fontique::Blob::new(std::sync::Arc::new(sfnt)), None);

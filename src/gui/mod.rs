@@ -450,6 +450,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             menu_track: None,
             rename_key: None,
             menu_playlists: Vec::new(),
+            menu_image: None,
             lyrics_for: None,
             lyrics_track: None,
             lyrics: Vec::new(),
@@ -934,6 +935,15 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                     if keys::on_key(code, event.state == ElementState::Pressed, event.repeat) {
                         return EventResult::PreventDefault;
                     }
+                    if let Some(ch) = keys::ctrl_letter(code) {
+                        let text = slint::SharedString::from(ch.to_string());
+                        _w.dispatch_event(match event.state {
+                            ElementState::Pressed if event.repeat => slint::platform::WindowEvent::KeyPressRepeated { text },
+                            ElementState::Pressed => slint::platform::WindowEvent::KeyPressed { text },
+                            ElementState::Released => slint::platform::WindowEvent::KeyReleased { text },
+                        });
+                        return EventResult::PreventDefault;
+                    }
                 }
                 EventResult::Propagate
             }
@@ -1162,6 +1172,8 @@ fn register_extra(app: &App) {
             st.cfg.save();
         })
     });
+    app.on_text_menu(|| with_ctx(|c| c.open_copy_menu(None)));
+    app.on_image_menu(|image| with_ctx(|c| c.open_copy_menu(Some(image))));
     app.on_menu_action(|id| with_ctx(|c| c.menu_action(&id)));
     app.on_login_start(|| with_ctx(|c| c.login_start()));
     app.on_switch_source(|vk| with_ctx(|c| c.switch_source(vk)));

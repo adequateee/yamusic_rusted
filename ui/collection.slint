@@ -1,7 +1,7 @@
 // Страница «Коллекция».
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Shimmer, NavArrows, ScrollBar } from "widgets.slint";
+import { Icons, Icon, Cover, Shimmer, NavArrows, ScrollBar, Label } from "widgets.slint";
 import { T, App, Page, CardItem, TopArtistItem, VibeRoomItem } from "state.slint";
 import { TrackRow, BlockHeader, Tab } from "rows.slint";
 import { CardTile } from "shelf.slint";
@@ -21,7 +21,7 @@ component EntityCard inherits Rectangle {
         source: cover;
         if ta.has-hover: Rectangle { background: #0000001a; }
     }
-    Text {
+    Label {
         y: 194px;
         width: 186px;
         text: title;
@@ -30,7 +30,7 @@ component EntityCard inherits Rectangle {
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled-variant;
     }
-    if subtitle != "": Text {
+    if subtitle != "": Label {
         y: 212px;
         width: 186px;
         text: subtitle;
@@ -75,7 +75,7 @@ component VibeRoomCard inherits Rectangle {
         if !root.create: Cover { width: 148px; height: 148px; round: true; source: slot.pic; }
     }
     if create: Icon { x: 54px; y: 116px; source: Icons.add-large; size: 40px; colorize: Theme.controls-color-primary-text-enabled; }
-    Text {
+    Label {
         x: 0;
         y: 218px;
         width: 148px;
@@ -122,6 +122,7 @@ component CollectionContent inherits TouchArea {
     property <int> card-count: max(0, floor((self.width - 2 * pad + 17px) / 202px));
 
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         VerticalLayout {
             padding-left: pad;
             padding-right: pad;
@@ -129,7 +130,7 @@ component CollectionContent inherits TouchArea {
             padding-bottom: 48px;
             alignment: start;
 
-            Text {
+            Label {
                 text: T.t("Коллекция");
                 font-family: "YS Music Headline";
                 font-size: Theme.font-size-headline-xl;
@@ -138,13 +139,13 @@ component CollectionContent inherits TouchArea {
             }
             HorizontalLayout {
                 alignment: start;
-                Text {
+                Label {
                     text: T.t("У вашей музыки есть ");
                     font-size: Theme.font-size-label-m;
                     font-weight: 500;
                     color: Theme.controls-color-primary-text-enabled;
                 }
-                Text {
+                Label {
                     text: T.t("цвет");
                     font-size: Theme.font-size-label-m;
                     font-weight: 500;
@@ -171,7 +172,7 @@ component CollectionContent inherits TouchArea {
                         text: T.t("Мне нравится");
                         clicked => { App.open-likes(); }
                     }
-                    Text {
+                    Label {
                         x: 70px;
                         y: 32px;
                         text: App.likes-subtitle;
@@ -228,7 +229,7 @@ component CollectionContent inherits TouchArea {
                         width: parent.width;
                         height: 20px;
                         alignment: center;
-                        Text {
+                        Label {
                             text: a.rank;
                             font-size: Theme.font-size-label-m;
                             font-weight: 700;
@@ -240,7 +241,7 @@ component CollectionContent inherits TouchArea {
                             colorize: a.trend == 0 ? Theme.controls-color-primary-default-enabled : Theme.controls-color-primary-text-enabled;
                         }
                     }
-                    Text {
+                    Label {
                         y: 220px;
                         width: parent.width;
                         horizontal-alignment: center;
@@ -250,7 +251,7 @@ component CollectionContent inherits TouchArea {
                         font-weight: 500;
                         color: Theme.controls-color-primary-text-enabled-variant;
                     }
-                    Text {
+                    Label {
                         y: 237px;
                         width: parent.width;
                         horizontal-alignment: center;
@@ -295,7 +296,7 @@ component CollectionContent inherits TouchArea {
                         animate background { duration: App.motion ? 150ms : 0ms; }
                         Icon { source: Icons.add-large; size: 40px; colorize: Theme.controls-color-primary-text-enabled; }
                     }
-                    Text {
+                    Label {
                         y: 194px;
                         text: T.t("Новый плейлист");
                         font-size: Theme.font-size-label-s;
@@ -320,7 +321,7 @@ component CollectionContent inherits TouchArea {
             // «Моя волна на двоих»: «Создать» и комнаты, шаг карточек 226.
             if !App.vk-mode: Rectangle {
                 height: 60px + 258px + 40px;
-                Text {
+                Label {
                     x: 0;
                     y: 0;
                     text: T.t("Моя волна на двоих");
@@ -397,7 +398,7 @@ component CollectionContent inherits TouchArea {
                         text: T.t("Тайник");
                         clicked => { App.open-stash(); }
                     }
-                    Text {
+                    Label {
                         x: 70px;
                         y: 32px;
                         text: T.t("Достает забытое из вашей коллекции");

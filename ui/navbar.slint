@@ -136,6 +136,7 @@ export component Navbar inherits TouchArea {
     }
 
     pins := Flickable {
+        mouse-drag-pan-enabled: false;
         x: 0;
         y: nav-links.y + nav-links.height + 24px;
         width: parent.width;

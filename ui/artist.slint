@@ -1,7 +1,7 @@
 // Страница исполнителя.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Shimmer, NavArrows, ScrollBar } from "widgets.slint";
+import { Icons, Icon, Cover, Shimmer, NavArrows, ScrollBar, Label } from "widgets.slint";
 import { T, App } from "state.slint";
 import { TrackRow, BlockHeader } from "rows.slint";
 import { Shelf } from "shelf.slint";
@@ -23,7 +23,7 @@ component PillAction inherits Rectangle {
         alignment: center;
         spacing: 4px;
         Icon { y: 10px; source: icon; size: 20px; colorize: ink; }
-        if root.text != "": Text {
+        if root.text != "": Label {
             text: root.text;
             vertical-alignment: center;
             font-size: Theme.font-size-label-s;
@@ -48,6 +48,7 @@ export component ArtistPage inherits Rectangle {
     }
 
     flick := Flickable {
+        mouse-drag-pan-enabled: false;
         content-height: body.preferred-height + 315px;
 
         if App.ar-loading: Shimmer {
@@ -67,7 +68,7 @@ export component ArtistPage inherits Rectangle {
             visible: !App.ar-loading;
             TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.open-cover("artist"); } }
         }
-        Text {
+        Label {
             x: text-x;
             y: 85px;
             text: T.t("Исполнитель");
@@ -75,10 +76,10 @@ export component ArtistPage inherits Rectangle {
             font-weight: 500;
             color: Theme.controls-color-primary-text-enabled;
         }
-        Text {
+        Label {
             x: text-x;
             y: 100px;
-            width: parent.width - text-x - pad;
+            width: min(self.preferred-width, parent.width - text-x - pad);
             height: 57px;
             text: App.ar-name;
             overflow: elide;
@@ -96,7 +97,7 @@ export component ArtistPage inherits Rectangle {
             border-radius: 14px;
             background: Theme.controls-color-secondary-default-enabled;
             Icon { x: 4px; source: Icons.users; size: 18px; colorize: Theme.controls-color-primary-text-enabled-variant; }
-            lst := Text {
+            lst := Label {
                 x: 26px;
                 text: App.ar-listeners;
                 font-size: Theme.font-size-label-m;
@@ -134,7 +135,7 @@ export component ArtistPage inherits Rectangle {
                     y: 0;
                     width: parent.width - self.x;
                     height: parent.height;
-                    Text {
+                    Label {
                         x: 0;
                         y: 0;
                         height: 26px;
@@ -158,21 +159,21 @@ export component ArtistPage inherits Rectangle {
                         width: parent.width;
                         height: self.preferred-height;
                         spacing: 2px;
-                        Text {
+                        Label {
                             text: App.ar-release[0].title;
                             overflow: elide;
                             font-size: Theme.font-size-label-m;
                             font-weight: 500;
                             color: Theme.controls-color-primary-text-enabled-variant;
                         }
-                        Text {
+                        Label {
                             text: App.ar-release[0].subtitle;
                             overflow: elide;
                             font-size: Theme.font-size-label-m;
                             font-weight: 500;
                             color: Theme.controls-color-primary-text-enabled;
                         }
-                        Text {
+                        Label {
                             text: App.ar-release[0].year;
                             overflow: elide;
                             font-size: Theme.font-size-label-m;
@@ -214,7 +215,7 @@ export component ArtistPage inherits Rectangle {
                     Icon { source: Icons.note; size: 28px; colorize: #ffffff; }
                 }
                 BlockHeader { x: 70px; y: 6px; text: T.t("Знакомое вам"); clicked => { App.artist-familiar(); } }
-                Text {
+                Label {
                     x: 70px;
                     y: 34px;
                     text: App.ar-familiar;
@@ -245,7 +246,7 @@ export component ArtistPage inherits Rectangle {
         y: 0;
         height: 58px;
         background: Theme.background-color-primary-enabled-content;
-        Text {
+        Label {
             x: 113px;
             y: 16px;
             text: App.ar-name;

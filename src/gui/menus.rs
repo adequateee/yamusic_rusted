@@ -175,6 +175,41 @@ impl Ctx {
     }
 
 
+    /// Меню у курсора: «Копировать» для выделенного текста или «Скопировать изображение».
+    pub(super) fn open_copy_menu(self: &Rc<Self>, image: Option<Image>) {
+        let (item, width) = if image.is_some() {
+            (self.menu_entry("copy-image", "Скопировать изображение", Image::default(), false), 260.0)
+        } else {
+            (self.menu_entry("copy-text", "Копировать", Image::default(), false), 200.0)
+        };
+        self.st.borrow_mut().menu_image = image;
+        let at = super::keys::cursor();
+        self.show_menu(vec![item], at.x + width / 2.0, at.y, true);
+        self.ui().global::<App>().set_menu_width(width);
+    }
+
+    /// Скопировать выделенный текст: Ctrl+C тексту, у которого фокус.
+    fn copy_selection(&self) {
+        use slint::platform::{Key, WindowEvent};
+        let ui = self.ui();
+        let window = ui.window();
+        let (ctrl, c) = (SharedString::from(Key::Control), SharedString::from("c"));
+        window.dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
+        window.dispatch_event(WindowEvent::KeyPressed { text: c.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text: c });
+        window.dispatch_event(WindowEvent::KeyReleased { text: ctrl });
+    }
+
+    fn copy_image(&self) {
+        let Some(image) = self.st.borrow_mut().menu_image.take() else { return };
+        if let Some(px) = image.to_rgba8() {
+            sys::copy_image(px.width(), px.height(), px.as_bytes());
+        } else if let Some(px) = image.to_rgb8() {
+            let rgba: Vec<u8> = px.as_bytes().as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            sys::copy_image(px.width(), px.height(), &rgba);
+        }
+    }
+
     pub(super) fn show_menu(&self, items: Vec<MenuEntry>, x: f32, y: f32, below: bool) {
         let ui = self.ui();
         let app = ui.global::<App>();
@@ -232,6 +267,11 @@ impl Ctx {
 
 
     pub(super) fn menu_action(self: &Rc<Self>, id: &str) {
+        match id {
+            "copy-text" => return self.copy_selection(),
+            "copy-image" => return self.copy_image(),
+            _ => {}
+        }
         if let Some(idx) = id.strip_prefix("go-artist:").and_then(|s| s.parse::<usize>().ok()) {
             if let Some(a) = self.st.borrow().menu_track.as_ref().and_then(|t| t.artist_list.get(idx)).cloned() {
                 self.open_artist(&a);
