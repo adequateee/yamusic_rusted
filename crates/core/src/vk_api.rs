@@ -738,7 +738,9 @@ fn fetch_bytes(http: &Client, url: &str) -> Res<Vec<u8>> {
     r.bytes().map(|b| b.to_vec()).map_err(|e| format!("HLS сегмент: {e}"))
 }
 
-fn parse_hls_key(http: &Client, base_url: &str, attrs: &str) -> Res<Option<([u8; 16], Option<[u8; 16]>)>> {
+type HlsKey = ([u8; 16], Option<[u8; 16]>);
+
+fn parse_hls_key(http: &Client, base_url: &str, attrs: &str) -> Res<Option<HlsKey>> {
     let method = extract_unquoted_or_quoted(attrs, "METHOD").unwrap_or_default();
     if method.eq_ignore_ascii_case("NONE") || method.is_empty() {
         return Ok(None);
@@ -789,7 +791,7 @@ fn parse_hex_iv(s: &str) -> Option<[u8; 16]> {
     Some(iv)
 }
 
-fn decrypt_aes128(key: &[u8; 16], iv: &[u8; 16], buf: &mut Vec<u8>) -> Res<Vec<u8>> {
+fn decrypt_aes128(key: &[u8; 16], iv: &[u8; 16], buf: &mut [u8]) -> Res<Vec<u8>> {
     let dec = cbc::Decryptor::<Aes128>::new(key.into(), iv.into());
     let plain = dec
         .decrypt_padded_mut::<Pkcs7>(buf)

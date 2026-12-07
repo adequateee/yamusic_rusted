@@ -342,9 +342,9 @@ fn search_providers(http: &Client, artist: &str, title: &str, high_priority: boo
     let can_itunes = {
         let mut cd = COOLDOWNS.lock().unwrap();
         let c = cd.get_or_insert_with(Cooldowns::default);
-        if c.itunes_until.is_some_and(|t| Instant::now() < t) {
-            false
-        } else if !high_priority && c.itunes_last.is_some_and(|t| t.elapsed() < ITUNES_MIN_GAP) {
+        if c.itunes_until.is_some_and(|t| Instant::now() < t)
+            || (!high_priority && c.itunes_last.is_some_and(|t| t.elapsed() < ITUNES_MIN_GAP))
+        {
             false
         } else {
             c.itunes_last = Some(Instant::now());
@@ -517,15 +517,11 @@ pub fn strip_tags(raw: &str) -> String {
         match ch {
             '(' => round += 1,
             ')' => {
-                if round > 0 {
-                    round -= 1;
-                }
+                round = round.saturating_sub(1);
             }
             '[' => square += 1,
             ']' => {
-                if square > 0 {
-                    square -= 1;
-                }
+                square = square.saturating_sub(1);
             }
             _ if round == 0 && square == 0 => out.push(ch),
             _ => {}

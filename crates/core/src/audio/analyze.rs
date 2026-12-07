@@ -190,7 +190,7 @@ fn decode_mono_22k(
 
     if (ratio - 1.0).abs() < 0.01 {
         while frames_read < max_in_frames {
-            if frames_read % 4096 == 0 && cancel.load(Ordering::Relaxed) {
+            if frames_read.is_multiple_of(4096) && cancel.load(Ordering::Relaxed) {
                 return None;
             }
             let Some(m) = next_mono_frame(dec, channels) else {
@@ -208,7 +208,7 @@ fn decode_mono_22k(
         let mut acc = 0.0f32;
         let mut cnt = 0usize;
         while frames_read < max_in_frames {
-            if frames_read % 4096 == 0 && cancel.load(Ordering::Relaxed) {
+            if frames_read.is_multiple_of(4096) && cancel.load(Ordering::Relaxed) {
                 return None;
             }
             let Some(m) = next_mono_frame(dec, channels) else {
@@ -234,7 +234,7 @@ fn decode_mono_22k(
         let mut curr = next_mono_frame(dec, channels).unwrap_or(prev);
         let mut pos = 0.0f64;
         while frames_read < max_in_frames {
-            if frames_read % 4096 == 0 && cancel.load(Ordering::Relaxed) {
+            if frames_read.is_multiple_of(4096) && cancel.load(Ordering::Relaxed) {
                 return None;
             }
             while pos >= 1.0 {
@@ -518,9 +518,9 @@ pub fn detect_bpm(samples: &[f32]) -> Option<u16> {
     let search_hi = (approx_lag + 3).min(max_lag - 2);
     let mut peak_lag = approx_lag;
     let mut peak_val = ac[approx_lag];
-    for l in search_lo..=search_hi {
-        if ac[l] > peak_val {
-            peak_val = ac[l];
+    for (l, &val) in ac.iter().enumerate().take(search_hi + 1).skip(search_lo) {
+        if val > peak_val {
+            peak_val = val;
             peak_lag = l;
         }
     }
@@ -630,7 +630,7 @@ pub fn detect_key_and_chroma(
     let mut offset = 0usize;
     let mut frame_idx = 0usize;
     while offset + FFT_SIZE <= samples.len() {
-        if frame_idx % 16 == 0 && cancel.load(Ordering::Relaxed) {
+        if frame_idx.is_multiple_of(16) && cancel.load(Ordering::Relaxed) {
             return None;
         }
         let slice = &samples[offset..offset + FFT_SIZE];
@@ -758,7 +758,7 @@ mod tests {
     fn synth_chord(freqs: &[f32], secs: f32) -> Vec<f32> {
         let n = (TARGET_RATE * secs) as usize;
         let mut out = vec![0.0f32; n];
-        for i in 0..n {
+        for (i, sample) in out.iter_mut().enumerate() {
             let t = i as f32 / TARGET_RATE;
             let mut sum = 0.0f32;
             for (idx, &f) in freqs.iter().enumerate() {
@@ -767,7 +767,7 @@ mod tests {
                 // Добавляем мягкую вторую гармонику, как у реальных инструментов.
                 sum += (2.0 * PI * (2.0 * f) * t).sin() * (amp * 0.35);
             }
-            out[i] = sum.clamp(-1.0, 1.0);
+            *sample = sum.clamp(-1.0, 1.0);
         }
         out
     }

@@ -115,6 +115,7 @@ pub struct Mood {
 
 impl Track {
     /// Конструктор для сторонних источников (VK Music).
+    #[allow(clippy::too_many_arguments)]
     pub fn external(
         id: String,
         title: String,
