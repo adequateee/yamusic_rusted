@@ -265,7 +265,6 @@ fn activity(
         a["status_display_type"] = json!(2);
     }
     let source_name = if is_vk { VK_DISCORD_NAME } else { DISCORD_NAME };
-    let album = fit(&t.album_title, TEXT_MAX, source_name);
     let small_text = match (is_vk, playing) {
         (true, true) => VK_DISCORD_NAME,
         (true, false) => "На паузе · VK Музыка",
@@ -274,12 +273,21 @@ fn activity(
     };
     let mut assets = json!({
         "large_image": cover,
-        "large_text": album,
         "small_image": if is_vk { "vk" } else { "logo" },
         "small_text": fit(small_text, TEXT_MAX, "yamusic_rusted"),
     });
-    if let Some(u) = url {
-        assets["large_url"] = json!(u);
+    // Третья строка (альбом) нужна только когда название альбома реально отличается от названия трека:
+    // у синглов они совпадают, и Discord иначе дублирует название трека ещё одной ссылкой.
+    let album_trimmed = t.album_title.trim();
+    let distinct_album =
+        album_trimmed.chars().count() >= 2 && album_trimmed.to_lowercase() != t.title.trim().to_lowercase();
+    if distinct_album {
+        assets["large_text"] = json!(fit(album_trimmed, TEXT_MAX, source_name));
+        if !is_vk {
+            if let Some(a) = t.album_id.as_deref().filter(|a| is_ascii_digits(a)) {
+                assets["large_url"] = json!(format!("https://music.yandex.ru/album/{a}"));
+            }
+        }
     }
     a["assets"] = assets;
     a
@@ -484,7 +492,8 @@ mod tests {
         assert_eq!(track_url(&vk).as_deref(), Some("https://vk.com/audio-2001331254_153331254"));
         let vk_act = activity(&vk, "vk", 1000, Some(181_000), true, true, true);
         assert_eq!(vk_act["assets"]["small_image"], "vk");
-        assert_eq!(vk_act["assets"]["large_url"], "https://vk.com/audio-2001331254_153331254");
+        assert!(vk_act["assets"].get("large_text").is_none());
+        assert!(vk_act["assets"].get("large_url").is_none());
         assert_eq!(vk_act["buttons"][0]["url"], "https://vk.com/audio-2001331254_153331254");
         for b in vk_act["buttons"].as_array().unwrap() {
             let lbl = b["label"].as_str().unwrap();
@@ -506,12 +515,21 @@ mod tests {
         assert_eq!(track_url(&ya).as_deref(), Some("https://music.yandex.ru/album/98765/track/12345678"));
         let ya_act = activity(&ya, &resolve_cover(&ya), 1000, Some(201_000), true, true, true);
         assert_eq!(ya_act["assets"]["small_image"], "logo");
-        assert_eq!(ya_act["assets"]["large_url"], "https://music.yandex.ru/album/98765/track/12345678");
+        assert_eq!(ya_act["assets"]["large_text"], "Album");
+        assert_eq!(ya_act["assets"]["large_url"], "https://music.yandex.ru/album/98765");
         assert_eq!(ya_act["buttons"][0]["label"], "Открыть в Яндексе");
+        assert_eq!(ya_act["buttons"][0]["url"], "https://music.yandex.ru/album/98765/track/12345678");
         for b in ya_act["buttons"].as_array().unwrap() {
             let lbl = b["label"].as_str().unwrap();
             assert!(lbl.len() <= BUTTON_MAX, "Yandex button label too long: {lbl:?} ({} bytes)", lbl.len());
         }
+
+        // Сингл: название альбома совпадает с названием трека — третью строку не дублируем.
+        let mut single = ya.clone();
+        single.album_title = "track".into();
+        let single_act = activity(&single, "logo", 1000, Some(201_000), true, true, true);
+        assert!(single_act["assets"].get("large_text").is_none());
+        assert!(single_act["assets"].get("large_url").is_none());
 
         let ugc = Track::external(
             "ugc-uuid-42".into(),
