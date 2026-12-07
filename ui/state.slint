@@ -136,6 +136,8 @@ export struct LCard {
 // Блок лендинга по типу из скелета (NEW_RELEASES, WAVES, CONCERTS_PERSONAL…).
 export struct LBlock {
     kind: string,
+    // id блока в скелете: по нему помнится карусель.
+    id: string,
     title: string,
     desc: string,
     more: bool,
@@ -268,6 +270,16 @@ export global App {
     // История переходов, как в браузере.
     in property <bool> can-back;
     in property <bool> can-forward;
+    // Где была страница при уходе: «Назад» и «Вперёд» возвращают её туда (scroll_memory.rs).
+    // `scroll-y` — прокрутка открытой страницы; `scroll-target` ставится с каждым `scroll-seq`,
+    // а пока поднят `scroll-hold` (страница догружается) — и с каждой новой высотой; прокрутка
+    // пользователем его опускает.
+    in-out property <length> scroll-y;
+    in property <length> scroll-target;
+    in-out property <bool> scroll-hold;
+    in property <int> scroll-seq;
+    callback carousel-moved(string, int);
+    callback carousel-first(string) -> int;
     in property <string> version;
     in property <string> app-name;
     in property <[WheelEntry]> wheel;

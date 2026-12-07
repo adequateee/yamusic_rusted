@@ -13,7 +13,11 @@ export component SearchPage inherits Rectangle {
     property <length> header-h: typing ? 92px : 172px;
     property <length> col-w: (self.width - 2 * pad - 24px) / 2;
     property <bool> tracks-only: App.search-tracks-only;
-    changed tracks-only => { flick.content-y = 0px; }
+    changed tracks-only => {
+        if !App.scroll-hold {
+            flick.content-y = 0px;
+        }
+    }
 
     flick := Flickable {
         y: 0;

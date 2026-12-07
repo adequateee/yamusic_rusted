@@ -7,6 +7,7 @@ mod history_ui;
 mod keys;
 mod landing_ui;
 mod playlist_cards;
+mod scroll_memory;
 mod track_about;
 mod track_card;
 
@@ -74,8 +75,8 @@ struct State {
     list_key: Option<String>,
     list_shown: Option<Arc<Data>>,
     view: Vec<usize>,
-    history: Vec<(Page, Option<String>)>,
-    forward: Vec<(Page, Option<String>)>,
+    history: Vec<scroll_memory::Visit>,
+    forward: Vec<scroll_memory::Visit>,
     track_id: Option<String>,
     toast_timer: Option<Timer>,
     cards: HashMap<String, Vec<Card>>,
@@ -514,6 +515,11 @@ impl Ctx {
     }
 
     fn navigate(self: &Rc<Self>, page: Page, key: Option<String>, remember: bool) {
+        self.open_page(page, key, remember, None);
+    }
+
+    /// `back` — «Назад» или «Вперёд»: страница встанет, где была.
+    fn open_page(self: &Rc<Self>, page: Page, key: Option<String>, remember: bool, back: Option<scroll_memory::Spot>) {
         let key = match key {
             Some(k) if page == Page::List && k.strip_prefix("playlist:").and_then(|s| s.strip_suffix(":3")) == Some(self.st.borrow().uid.as_str()) => Some("likes".into()),
             key => key,
@@ -523,16 +529,20 @@ impl Ctx {
         // Поле ввода старой страницы исчезает вместе с ней и о потере фокуса не сообщает.
         app.set_text_focused(false);
         let from = app.get_page();
+        let cur = self.here();
+        let moved = cur.0 != page || cur.1 != key;
         if remember {
-            let cur = self.here();
             let mut st = self.st.borrow_mut();
-            if st.history.last() != Some(&cur) && (cur.0 != page || cur.1 != key) {
-                st.history.push(cur);
+            if moved && st.history.last().map(|v| &v.0) != Some(&cur) {
+                st.history.push((cur, scroll_memory::take(&app)));
                 if st.history.len() > 100 {
                     st.history.remove(0);
                 }
             }
             st.forward.clear();
+        }
+        if moved {
+            scroll_memory::show(&app, back);
         }
         if page != Page::List {
             self.images.cancel_pending();
@@ -2466,6 +2476,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     landing_ui::register(&app);
     playlist_cards::register(&app);
     history_ui::register(&app);
+    scroll_memory::register(&app);
     track_about::register(&app);
     landing_ui::load_concert_assets(&app);
 
@@ -5036,17 +5047,17 @@ impl Ctx {
     }
 
     fn go_back(self: &Rc<Self>) {
-        let Some(prev) = self.st.borrow_mut().history.pop() else { return };
-        let cur = self.here();
+        let Some((prev, spot)) = self.st.borrow_mut().history.pop() else { return };
+        let cur = (self.here(), scroll_memory::take(&self.ui().global::<App>()));
         self.st.borrow_mut().forward.push(cur);
-        self.navigate(prev.0, prev.1, false);
+        self.open_page(prev.0, prev.1, false, Some(spot));
     }
 
     fn go_forward(self: &Rc<Self>) {
-        let Some(next) = self.st.borrow_mut().forward.pop() else { return };
-        let cur = self.here();
+        let Some((next, spot)) = self.st.borrow_mut().forward.pop() else { return };
+        let cur = (self.here(), scroll_memory::take(&self.ui().global::<App>()));
         self.st.borrow_mut().history.push(cur);
-        self.navigate(next.0, next.1, false);
+        self.open_page(next.0, next.1, false, Some(spot));
     }
 
     /// Ушли со страницы: отдать её модели и обложки. Данные остаются в кэше сети,

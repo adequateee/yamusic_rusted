@@ -11,7 +11,11 @@ import { CardTile, Shelf } from "shelf.slint";
 export component GridPage inherits Rectangle {
     property <length> pad: 25px;
     property <string> current-title: App.grid-title;
-    changed current-title => { flick.content-y = 0px; }
+    changed current-title => {
+        if !App.scroll-hold {
+            flick.content-y = 0px;
+        }
+    }
 
     flick := Flickable {
         property <length> w: self.width - 2 * pad;

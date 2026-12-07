@@ -390,6 +390,8 @@ impl Ctx {
         let can_hide = !def.id.is_empty() && !title.is_empty() && !matches!(def.kind.as_str(), "CONCERTS_BIG" | "CONCERTS_GRID");
         let row = LBlock {
             kind: kind.into(),
+            // Без id в скелете — по месту блока, чтобы карусели не делили один ключ.
+            id: if def.id.is_empty() { format!("#{i}").into() } else { def.id.clone().into() },
             title: crate::i18n::tr(&title).into(),
             desc: desc.into(),
             more,
