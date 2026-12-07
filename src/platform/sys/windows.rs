@@ -278,6 +278,16 @@ fn set_icon(hwnd: isize) {
     }
 }
 
+/// Сообщить Проводнику Windows, что значок exe обновился (после самообновления).
+pub fn notify_icon_changed(path: &std::path::Path) {
+    use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_IDLIST, SHCNF_PATHW};
+    let w = wide(&path.to_string_lossy());
+    unsafe {
+        SHChangeNotify(SHCNE_UPDATEITEM as i32, SHCNF_PATHW, w.as_ptr().cast(), null());
+        SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null());
+    }
+}
+
 /// Скруглённые углы окна на Windows 11 (на 10 просто ничего не делает).
 fn round_corners(hwnd: isize) {
     let pref = DWMWCP_ROUND;

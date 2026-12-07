@@ -57,6 +57,8 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
         let _ = std::fs::rename(&old, &exe);
         return Err(format!("не удалось заменить exe: {e}"));
     }
+    #[cfg(windows)]
+    crate::platform::sys::notify_icon_changed(&exe);
     Ok(exe)
 }
 
@@ -76,6 +78,8 @@ pub fn cleanup() {
     if !old.exists() {
         return;
     }
+    #[cfg(windows)]
+    crate::platform::sys::notify_icon_changed(&exe);
     std::thread::spawn(move || {
         for _ in 0..10 {
             if std::fs::remove_file(&old).is_ok() || !old.exists() {
