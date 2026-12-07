@@ -351,6 +351,8 @@ export global App {
     in property <[DiskRow]> list-disks;
     in property <bool> list-loading;
     in property <int> list-current: -1;
+    // Играет этот список: в шапке пауза.
+    in property <bool> list-source;
     in-out property <string> list-filter;
     // Подкаст, книга, сказка: подписи вкладок «О …» и списка (у музыки пусто), открытая вкладка
     // (0 — «О …», по умолчанию, как у оригинала), сведения и «Последние выпуски» у подкаста.
@@ -466,6 +468,7 @@ export global App {
     in property <bool> ar-pinned;
     in property <[TrackItem]> ar-popular;
     in property <int> ar-current: -1;
+    in property <bool> ar-source;
     in property <string> ar-familiar;
     in property <[CardItem]> ar-studio;
     in property <[CardItem]> ar-release;
@@ -560,6 +563,9 @@ export global App {
     callback row-open-track(string, int);
 
     in property <bool> nav-collapsed;
+    in property <bool> hide-nav-trends;
+    in property <bool> hide-nav-concerts;
+    in property <bool> hide-nav-nonmusic;
     callback toggle-navbar();
 
     // Меню профиля и настройки.
@@ -694,6 +700,7 @@ export global App {
         }
     }
 
+    callback play-header();
     callback play-list(int);
     callback like-track(int);
     callback request-cover(int);

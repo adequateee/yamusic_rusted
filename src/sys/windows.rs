@@ -33,6 +33,11 @@ fn handle(w: &slint::Window) -> isize {
     .unwrap_or(0)
 }
 
+/// Нулевой, пока окна нет.
+pub fn raw_handle(w: &slint::Window) -> HWND {
+    h(handle(w))
+}
+
 /// Окно уже создано: winit делает это не сразу после `show()`.
 pub fn created(w: &slint::Window) -> bool {
     handle(w) != 0
@@ -444,8 +449,17 @@ pub fn release_memory() {
 
 /// Светлая ли тема Windows для приложений.
 pub fn system_light_theme() -> bool {
+    light_theme("AppsUseLightTheme")
+}
+
+/// Тема панели задач и её миниатюр, она бывает не такой, как у окон.
+pub fn taskbar_light_theme() -> bool {
+    light_theme("SystemUsesLightTheme")
+}
+
+fn light_theme(name: &str) -> bool {
     let path = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let name = wide("AppsUseLightTheme");
+    let name = wide(name);
     let mut value: u32 = 1;
     let mut size = 4u32;
     unsafe {

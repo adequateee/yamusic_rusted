@@ -280,6 +280,9 @@ impl Ctx {
         let started = self.st.borrow().started;
         app.set_has_track(started && s.track.is_some());
         app.set_playing(s.playing);
+        #[cfg(windows)]
+        crate::thumbbar::update(ui.window(), started && s.track.is_some(), s.playing);
+        self.update_source(&s.source);
         app.set_likes_revision(s.likes_revision);
         app.set_loading(s.loading);
         app.set_position(s.position);
@@ -1274,6 +1277,21 @@ impl Ctx {
         Self::list_id(list, self.st.borrow().list_key.as_deref().unwrap_or_default())
     }
 
+    /// Открытый список или исполнитель сейчас в плеере: «Слушать» в шапке ставит на паузу.
+    fn update_source(&self, source: &Source) {
+        let playing = |is: fn(ListKind) -> bool, id: &str| matches!(source, Source::List { kind, id: current, .. } if is(*kind) && current == id);
+        let list = self.list().is_some_and(|d| match &*d {
+            Data::List(l) if l.kind == ListKind::Artist => playing(|k| k == ListKind::Artist, &self.shown_list_id(l)),
+            Data::List(l) => playing(|k| k != ListKind::Artist, &self.shown_list_id(l)),
+            _ => false,
+        });
+        let artist = self.current_artist().is_some_and(|(id, _)| playing(|k| k == ListKind::Artist, &id));
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_list_source(list);
+        app.set_ar_source(artist);
+    }
+
     fn update_list_current(&self) {
         let ui = self.ui();
         let app = ui.global::<App>();
@@ -1290,6 +1308,16 @@ impl Ctx {
             st.view.iter().position(|&i| l.tracks[i].id == *tid)
         })();
         app.set_list_current(cur.map(|i| i as i32).unwrap_or(-1));
+        self.update_source(&s.source);
+    }
+
+    /// «Слушать» в шапке списка.
+    fn play_header(self: &Rc<Self>) {
+        if self.ui().global::<App>().get_list_source() {
+            self.player.send(Cmd::PlayPause);
+        } else {
+            self.play_list(0);
+        }
     }
 
     fn request_cover(self: &Rc<Self>, i: usize) {
@@ -1995,6 +2023,7 @@ fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_play_filled(get("play_filled_l"));
     icons.set_pause_filled(get("pause_filled_l"));
     icons.set_play_small(get("play_xxs"));
+    icons.set_pause_small(get("pause_xxs"));
     icons.set_trailer_small(get("trailer_xxs"));
     icons.set_like_small(get("like_xxs"));
     icons.set_best(get("lightning_xxs"));
@@ -2118,6 +2147,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     ui.global::<T>().set_lang(cfg.lang.clone().into());
     ui.global::<T>().on_tr(|s: SharedString| SharedString::from(crate::i18n::tr(s.as_str())));
     app.set_nav_collapsed(cfg.navbar_collapsed);
+    app.set_hide_nav_trends(cfg.hide_nav_trends);
+    app.set_hide_nav_concerts(cfg.hide_nav_concerts);
+    app.set_hide_nav_nonmusic(cfg.hide_nav_nonmusic);
 
     let discord = crate::discord::Discord::spawn(
         player.clone(),
@@ -2419,6 +2451,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.on_play_wheel(|i| with_ctx(|c| c.play_wheel(i as usize)));
     app.on_go_back(|| with_ctx(|c| c.go_back()));
     app.on_go_forward(|| with_ctx(|c| c.go_forward()));
+    app.on_play_header(|| with_ctx(|c| c.play_header()));
     app.on_play_list(|i| with_ctx(|c| c.play_list(i as usize)));
     app.on_like_track(|i| {
         with_ctx(|c| {
@@ -3748,6 +3781,7 @@ impl Ctx {
         let s = self.player.state();
         let cur = s.track.as_ref().and_then(|t| self.st.borrow().artist_tracks.iter().position(|x| x.id == t.id));
         self.ui().global::<App>().set_ar_current(cur.map(|i| i as i32).unwrap_or(-1));
+        self.update_source(&s.source);
     }
 
     fn play_tracks(self: &Rc<Self>, tracks: Vec<Track>, start: usize, kind: ListKind, id: &str, title: &str) {
@@ -3928,6 +3962,25 @@ impl Ctx {
                 let mut st = self.st.borrow_mut();
                 st.cfg.wave_motion = on;
                 st.cfg.save();
+            }
+            "nav-trends" | "nav-concerts" | "nav-nonmusic" => {
+                let mut st = self.st.borrow_mut();
+                let cfg = &mut st.cfg;
+                match id {
+                    "nav-trends" => {
+                        cfg.hide_nav_trends = !cfg.hide_nav_trends;
+                        app.set_hide_nav_trends(cfg.hide_nav_trends);
+                    }
+                    "nav-concerts" => {
+                        cfg.hide_nav_concerts = !cfg.hide_nav_concerts;
+                        app.set_hide_nav_concerts(cfg.hide_nav_concerts);
+                    }
+                    _ => {
+                        cfg.hide_nav_nonmusic = !cfg.hide_nav_nonmusic;
+                        app.set_hide_nav_nonmusic(cfg.hide_nav_nonmusic);
+                    }
+                }
+                cfg.save();
             }
             "glass" => {
                 let on = !app.get_glass();
@@ -5522,6 +5575,9 @@ fn register_extra(app: &App) {
     app.on_artist_play(|| {
         with_ctx(|c| {
             let Some((id, name)) = c.current_artist() else { return };
+            if c.ui().global::<App>().get_ar_source() {
+                return c.player.send(Cmd::PlayPause);
+            }
             if let Some(net) = c.st.borrow().net.clone() {
                 net.play_artist(&c.player, &id, &name, None);
             }

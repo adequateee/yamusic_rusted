@@ -389,7 +389,7 @@ component ListContent inherits TouchArea {
                     height: 40px;
                     spacing: actions.gap;
                     width: self.preferred-width;
-                    play-btn := HeaderButton { primary: true; icon: Icons.play-small; text: T.t("Слушать"); clicked => { App.play-list(0); } }
+                    play-btn := HeaderButton { primary: true; icon: App.list-source && App.playing ? Icons.pause-small : Icons.play-small; text: T.t("Слушать"); clicked => { App.play-header(); } }
                     if playlist && !App.list-vk: HeaderButton { icon: Icons.trailer-small; text: actions.compact ? "" : trailer-label.text; clicked => { App.list-trailer(); } }
                     if album || (playlist && !App.list-vk): HeaderButton { icon: App.list-liked ? Icons.liked-small : Icons.like-small; text: actions.compact-like ? "" : App.list-likes; clicked => { App.list-like(); } }
                     HeaderButton { icon: App.pinned ? Icons.pin-filled-small : Icons.pin-small; clicked => { App.list-pin(); } }
