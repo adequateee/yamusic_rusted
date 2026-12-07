@@ -10,6 +10,25 @@ impl Ctx {
     // ---------- карточки ----------
 
 
+    /// Исполнители играющего трека под заголовком волны; одного открывает сразу.
+    pub(super) fn open_current_artists(self: &Rc<Self>, x: f32, y: f32) {
+        let Some(t) = self.player.state().track else { return };
+        if t.artist_list.len() < 2 {
+            if let Some(a) = t.artist_list.first() {
+                self.open_artist(a);
+            }
+            return;
+        }
+        let items = t
+            .artist_list
+            .iter()
+            .enumerate()
+            .map(|(i, a)| MenuEntry { id: format!("go-artist:{i}").into(), text: a.name.as_str().into(), icon: Image::default(), submenu: false, checked: false })
+            .collect();
+        self.st.borrow_mut().menu_track = Some(t);
+        self.show_menu(items, x, y, true);
+    }
+
     pub(super) fn open_track_menu(self: &Rc<Self>, x: f32, y: f32) {
         let Some(t) = self.player.state().track else { return };
         self.open_menu_for(t, x, y, false);
@@ -212,6 +231,12 @@ impl Ctx {
 
 
     pub(super) fn menu_action(self: &Rc<Self>, id: &str) {
+        if let Some(idx) = id.strip_prefix("go-artist:").and_then(|s| s.parse::<usize>().ok()) {
+            if let Some(a) = self.st.borrow().menu_track.as_ref().and_then(|t| t.artist_list.get(idx)).cloned() {
+                self.open_artist(&a);
+            }
+            return;
+        }
         if let Some(action) = id.strip_prefix("playlist-card-") {
             self.playlist_card_menu_action(action);
             return;
@@ -311,11 +336,12 @@ impl Ctx {
                 let flac = self.st.borrow().cfg.download_flac;
                 self.toast(format!("Скачиваем «{}»", t.title));
                 std::thread::spawn(move || {
-                    let res = save_track(&api, &dir, &t, Naming::Plain, flac, &AtomicBool::new(false));
-                    net.say(match res {
-                        Ok(p) => format!("Сохранено: {}", p.display()),
-                        Err(e) => format!("Не удалось скачать: {e}"),
-                    });
+                    match save_track(&api, &dir, &t, Naming::Plain, flac, &AtomicBool::new(false)) {
+                        Ok(p) => {
+                            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.toast_saved(&p)));
+                        }
+                        Err(e) => net.say(format!("Не удалось скачать: {e}")),
+                    }
                 });
             }
             "next" => {

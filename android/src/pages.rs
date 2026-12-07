@@ -1199,6 +1199,8 @@ fn lcard_from(c: &api::Card) -> LCard {
 
 /// Блок лендинга мобильного клиента → блок страницы.
 fn landing_block(kind: &str, title: &str, more: bool, uri: &str, b: LBlock) -> Block {
+    // В блоке только начало чарта подкастов, весь он — на `/chart/podcasts`.
+    let uri = if kind == "PODCASTS_CHART_ALBUMS" { "/chart/podcasts" } else { uri };
     let more_key = more.then(|| Key::Block(kind.to_string(), uri.to_string(), title.to_string()));
     let mut out = match kind {
         "LIKES_AND_HISTORY" => Block::cards(PAIR, "", b.cards),

@@ -192,7 +192,15 @@ impl Engine {
 
     pub(super) fn end_current(&mut self, fb: Option<&'static str>, defer: bool, reason: &'static str) {
         let pos = self.pos();
-        self.wave.end_current(&self.q.source, self.api.clone(), &self.uid, &self.bg, pos, fb, defer, reason);
+        let sent = self.play_sent();
+        self.wave.end_current(&self.q.source, self.api.clone(), &self.uid, &self.bg, pos, fb, defer, reason, sent);
+    }
+
+    fn play_sent(&self) -> impl FnOnce() + Send + 'static {
+        let tx = self.tx.clone();
+        move || {
+            let _ = tx.send(Msg::PlaySent);
+        }
     }
 
     pub(super) fn clear_queue(&mut self) {
@@ -279,6 +287,10 @@ impl Engine {
         let playing = self.loaded && !self.paused;
         if self.ynison_due.is_some_and(|at| Instant::now() >= at) || (playing && self.ynison_at.elapsed() >= YNISON_EVERY) {
             self.publish();
+        }
+        if playing {
+            let (pos, sent) = (self.pos(), self.play_sent());
+            self.wave.report_partial(self.api.clone(), &self.uid, &self.bg, pos, sent);
         }
         if let Some(at) = self.wave.retry_at {
             if Instant::now() >= at {
@@ -405,6 +417,7 @@ impl Engine {
                     self.sh().status = Status::Failed(e);
                 }
             },
+            Msg::PlaySent => self.sh().plays_sent += 1,
             Msg::Resume(res) => match res {
                 Ok(Some(r)) if self.paused && self.q.current.is_none() => self.apply_resume(r),
                 Ok(_) => self.fetch_batch(),

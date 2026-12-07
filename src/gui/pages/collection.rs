@@ -95,6 +95,23 @@ impl Ctx {
                 "ar-compilations" => one(net.api.artist_albums(arg, "also-albums")),
                 "ar-similar" => one(net.api.similar_artists(arg)),
                 "entities" => one(net.api.block_entities(arg)),
+                "podcasts-chart" => one(net.api.get_raw("/chart/podcasts").map(|v| {
+                    crate::landing::parse_block("PODCASTS_CHART_ALBUMS", &v)
+                        .cards
+                        .into_iter()
+                        .map(|c| Card {
+                            title: c.title,
+                            subtitle: c.subtitle,
+                            year: c.sub2,
+                            likes: c.likes,
+                            covers: c.covers,
+                            round: c.round,
+                            explicit: c.explicit,
+                            target: c.target,
+                            kind: c.kind,
+                        })
+                        .collect()
+                })),
                 "disliked-artists" => one(net.api.disliked_artists(&net.uid).map(|list| list.iter().map(crate::api::artist_card).collect())),
                 _ => Ok(vec![(String::new(), cached)]),
             };

@@ -221,11 +221,14 @@ impl Ctx {
         // «Диск N» — строка той же высоты, что и трек, поэтому строка трека сдвигается на число
         // заголовков над ней, а счёт треков после заголовка идёт снова с 1. Только когда видны
         // все треки: поиска по альбому нет.
+        let nonmusic = l.album.as_ref().is_some_and(|a| crate::gui::playlist_cards::is_nonmusic(&a.kind));
+        if nonmusic {
+            items.iter_mut().for_each(|item| item.best = false);
+        }
         let mut heads: Vec<DiskRow> = Vec::new();
         if l.kind == ListKind::Album && view.len() == l.tracks.len() {
             // «Сезон N» у подкаста и книги (`isNonMusic` оригинала).
-            let season = l.album.as_ref().is_some_and(|a| matches!(a.kind.as_str(), "podcast" | "audiobook" | "fairy-tale"));
-            let word = crate::i18n::tr(if season { "Сезон {number}" } else { "Диск {number}" });
+            let word = crate::i18n::tr(if nonmusic { "Сезон {number}" } else { "Диск {number}" });
             let mut start = 0;
             for (row, (item, t)) in items.iter_mut().zip(&l.tracks).enumerate() {
                 if let Some(n) = t.disk {

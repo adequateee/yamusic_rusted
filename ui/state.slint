@@ -28,6 +28,9 @@ export global App {
     in property <string> toast-link;
     in property <string> toast-target;
     callback toast-open(bool);
+    // Путь скачанного файла: клик по тосту показывает его в папке.
+    in property <string> toast-path;
+    callback toast-reveal();
     in property <image> toast-cover;
     in property <bool> toast-has-cover;
     // Новая версия на GitHub (src/update.rs): пусто — обновлений нет.
@@ -439,6 +442,7 @@ export global App {
     callback jump-queue(int);
     callback open-current-album();
     callback open-current-artist(int);
+    callback open-current-artists(length, length);
     callback reset-wave();
     callback open-wave-settings();
     callback tune-wave(int, int);

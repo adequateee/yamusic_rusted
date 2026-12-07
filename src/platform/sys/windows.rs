@@ -430,6 +430,12 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// Открыть папку файла в проводнике и выделить его.
+pub fn reveal_file(path: &str) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+}
+
 /// Отдать системе память, которую процесс сейчас не трогает (в основном —
 /// буферы драйвера видеокарты). Вызываем, когда окно спрятано в трей.
 pub fn trim_memory() {

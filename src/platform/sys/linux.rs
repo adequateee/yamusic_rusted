@@ -102,6 +102,13 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// Открыть папку файла в файловом менеджере.
+pub fn reveal_file(path: &str) {
+    if let Some(dir) = std::path::Path::new(path).parent() {
+        open_url(&dir.to_string_lossy());
+    }
+}
+
 pub fn trim_memory() {
     #[cfg(target_env = "gnu")]
     unsafe {

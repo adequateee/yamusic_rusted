@@ -202,6 +202,7 @@ impl Ctx {
         ui.global::<App>().set_toast_has_cover(false);
         ui.global::<App>().set_toast(crate::i18n::tr(&msg.into()).into());
         ui.global::<App>().set_toast_link(SharedString::new());
+        ui.global::<App>().set_toast_path(SharedString::new());
         let t = Timer::default();
         let weak = self.ui.clone();
         t.start(TimerMode::SingleShot, Duration::from_secs(4), move || {
@@ -210,6 +211,12 @@ impl Ctx {
             }
         });
         self.st.borrow_mut().toast_timer = Some(t);
+    }
+
+    /// «Сохранено: путь»: клик по тосту показывает файл в папке.
+    fn toast_saved(self: &Rc<Self>, path: &std::path::Path) {
+        self.toast(format!("Сохранено: {}", path.display()));
+        self.ui().global::<App>().set_toast_path(path.to_string_lossy().as_ref().into());
     }
 
 
@@ -458,6 +465,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             download: None,
             vk_qr_session: None,
             analysis_shown: None,
+            plays_sent: 0,
         }),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
@@ -965,6 +973,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 fn register_extra(app: &App) {
     app.on_open_fullscreen(|m| with_ctx(|c| c.open_fullscreen(m)));
     app.on_open_track_menu(|x, y| with_ctx(|c| c.open_track_menu(x, y)));
+    app.on_open_current_artists(|x, y| with_ctx(|c| c.open_current_artists(x, y)));
     app.on_open_list_menu(|x, y| with_ctx(|c| c.open_list_menu(x, y)));
     app.on_row_menu(|block, i, x, y| {
         with_ctx(|c| {
@@ -987,6 +996,7 @@ fn register_extra(app: &App) {
     app.on_list_remove_track(|i| with_ctx(|c| c.list_remove_track(i.max(0) as usize)));
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));
+    app.on_toast_reveal(|| with_ctx(|c| sys::reveal_file(&c.ui().global::<App>().get_toast_path())));
     app.on_toast_open(|collection| {
         with_ctx(|c| {
             if collection {

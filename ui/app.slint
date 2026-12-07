@@ -407,6 +407,10 @@ export component AppWindow inherits Window {
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             visible: App.toast-link == "";
+            if App.toast-path != "": TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.toast-reveal(); }
+            }
         }
         // Как BaseNotificationLike оригинала: текст цветом `primary-text-enabled`, название (не
         // шире 120) и «Коллекцию» — ссылки цветом `enabled_variant`, под курсором `hovered`.

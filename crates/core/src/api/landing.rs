@@ -461,13 +461,15 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
                 });
             }
         }
+        // Весь чарт подкастов (`/chart/podcasts`) приходит в `chartPositions`, а не в `items`.
         "CHART_ALBUMS" | "PODCASTS_CHART_ALBUMS" => {
-            for it in items("items") {
+            for it in items("items").into_iter().chain(items("chartPositions")) {
                 let d = it.get("data").unwrap_or(&it);
                 let Some(al) = merged(d, "album") else { continue };
                 let Some(mut c) = album_lcard(&al) else { continue };
-                c.pos = d.pointer("/chart/position").and_then(|p| p.as_u64()).unwrap_or(0) as u32;
-                c.trend = trend(d.pointer("/chart/progress").and_then(|p| p.as_str()).unwrap_or("same"));
+                let chart = d.get("chart").or_else(|| d.get("chartPosition"));
+                c.pos = chart.and_then(|x| x.get("position")).and_then(|p| p.as_u64()).unwrap_or(0) as u32;
+                c.trend = trend(chart.and_then(|x| x.get("progress")).and_then(|p| p.as_str()).unwrap_or("same"));
                 c.likes = d.get("likesCount").or_else(|| al.get("likesCount")).and_then(|l| l.as_u64());
                 c.sub2 = String::new();
                 b.cards.push(c);
@@ -646,6 +648,24 @@ mod tests {
         let b = &sk.tabs[0].blocks;
         assert_eq!((sk.title.as_str(), b[0].text.as_str(), b[0].lines), ("Зимнее", "Текст", 3));
         assert_eq!(b[1].more_target.as_deref(), Some("landing:tag_winter"));
+    }
+
+    #[test]
+    fn podcasts_chart() {
+        // В блоке лендинга восемь подкастов, весь чарт — `chartPositions` из `/chart/podcasts` (#237).
+        let block = parse_block(
+            "PODCASTS_CHART_ALBUMS",
+            &serde_json::json!({"items": [{"data": {"album": {"id": 1, "title": "А"}, "chart": {"position": 1, "progress": "up"}}}]}),
+        );
+        let full = parse_block(
+            "PODCASTS_CHART_ALBUMS",
+            &serde_json::json!({"chartPositions": [
+                {"album": {"id": 1, "title": "А"}, "chartPosition": {"position": 1, "progress": "same"}},
+                {"album": {"id": 2, "title": "Б", "likesCount": 7}, "chartPosition": {"position": 2, "progress": "down"}},
+            ]}),
+        );
+        assert_eq!((block.cards[0].pos, block.cards[0].trend), (1, trend("up")));
+        assert_eq!(full.cards.iter().map(|c| (c.pos, c.trend, c.likes)).collect::<Vec<_>>(), [(1, trend("same"), None), (2, trend("down"), Some(7))]);
     }
 
     #[test]
