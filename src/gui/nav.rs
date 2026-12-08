@@ -365,11 +365,13 @@ impl Ctx {
             Page::Search => {
                 st.search_shown = None;
                 st.results_shown = None;
+                st.vk_section_tracks.clear();
                 drop(st);
                 for f in [App::set_search_mixes, App::set_search_missed, App::set_search_newpl, App::set_search_history, App::set_sr_artists, App::set_sr_albums, App::set_sr_playlists] {
                     f(&app, ModelRc::default());
                 }
                 app.set_search_chart(ModelRc::default());
+                app.set_vk_search_sections(ModelRc::default());
                 app.set_sr_tracks(ModelRc::default());
             }
             Page::Collection => {

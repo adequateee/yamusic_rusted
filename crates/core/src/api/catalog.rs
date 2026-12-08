@@ -77,6 +77,7 @@ impl Api {
                 })
                 .unwrap_or_default(),
             history: cards(&self.get_raw("/landing-blocks/history").unwrap_or_default()),
+            sections: Vec::new(),
         })
     }
 

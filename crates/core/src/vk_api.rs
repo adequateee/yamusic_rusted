@@ -8,7 +8,7 @@ use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use reqwest::blocking::Client;
 use serde::Deserialize;
 
-use crate::api::{Lyrics, Named, Playlist, SyncLine, Track};
+use crate::api::{Card, ExploreSection, Lyrics, Named, Playlist, SyncLine, Track};
 use crate::audio::stream::Buf;
 use crate::vk_auth::VK_ANDROID_UA;
 
@@ -396,6 +396,68 @@ impl VkApi {
         self.recommendations_page(count, offset)
     }
 
+    /// Секции «Обзора» VK Музыки для стартового экрана поиска: `catalog.getAudio` + `catalog.getSection`,
+    /// с запасным вариантом через рекомендации и подборки плейлистов.
+    pub fn explore_sections(&self) -> Res<Vec<ExploreSection>> {
+        if let Some(sections) = self.fetch_catalog_explore() {
+            if !sections.is_empty() {
+                return Ok(sections);
+            }
+        }
+        let mut out = Vec::new();
+        if let Ok(tracks) = self.recommendations(12) {
+            if !tracks.is_empty() {
+                out.push(ExploreSection { title: "Сегодня в плеере".into(), tracks, cards: Vec::new() });
+            }
+        }
+        for (title, query) in [
+            ("Чарт и популярное", "Чарт"),
+            ("Новинки", "Новинки"),
+            ("Подборки под настроение", "настроение"),
+        ] {
+            if let Ok(pls) = self.search_playlists(query, 12) {
+                let cards: Vec<Card> = pls.iter().map(vk_playlist_card).collect();
+                if !cards.is_empty() {
+                    out.push(ExploreSection { title: title.into(), cards, tracks: Vec::new() });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn fetch_catalog_explore(&self) -> Option<Vec<ExploreSection>> {
+        let mut params = vec![("need_blocks", "1")];
+        if !self.uid.is_empty() {
+            params.push(("owner_id", self.uid.as_str()));
+        }
+        let root: serde_json::Value = self.call("catalog.getAudio", &params).ok()?;
+        let sections = root.get("catalog")?.get("sections")?.as_array()?;
+        // Ищем вкладку «Обзор» / «Главная» (в VK URL обычно содержит `section=explore`).
+        let picked = sections
+            .iter()
+            .find(|s| {
+                let url = s.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let title = s.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+                url.contains("explore") || title == "обзор" || title == "главная" || title == "рекомендации"
+            })
+            .or_else(|| sections.get(1))
+            .or_else(|| sections.first())?;
+        let has_blocks = picked.get("blocks").and_then(|b| b.as_array()).is_some_and(|b| !b.is_empty());
+        if has_blocks {
+            let parsed = parse_catalog_sections(&root, picked);
+            if !parsed.is_empty() {
+                return Some(parsed);
+            }
+        }
+        let section_id = picked.get("id").and_then(|v| v.as_str())?;
+        let sec_resp: serde_json::Value = self
+            .call("catalog.getSection", &[("section_id", section_id), ("need_blocks", "1")])
+            .ok()?;
+        let sec = sec_resp.get("section")?;
+        let parsed = parse_catalog_sections(&sec_resp, sec);
+        (!parsed.is_empty()).then_some(parsed)
+    }
+
     pub fn track_by_id(&self, track_id: &str) -> Res<Track> {
         let raw = parse_vk_track_id(track_id)?;
         let list: Vec<VkAudio> = self.call("audio.getById", &[("audios", raw.as_str())])?;
@@ -687,6 +749,114 @@ fn into_playlist(p: VkPlaylist) -> Playlist {
         login: String::new(),
         track_count: p.count.unwrap_or(0),
     }
+}
+
+fn vk_playlist_card(p: &Playlist) -> Card {
+    Card {
+        title: p.title.clone(),
+        subtitle: if p.owner.is_empty() { "VK Музыка".into() } else { p.owner.clone() },
+        year: String::new(),
+        likes: None,
+        covers: p.covers.clone(),
+        round: false,
+        explicit: false,
+        target: format!("playlist:{}:{}", p.uid, p.kind),
+        kind: String::new(),
+    }
+}
+
+/// Разбирает блоки `catalog.getAudio` / `catalog.getSection` в список полок с треками и плейлистами.
+fn parse_catalog_sections(resp: &serde_json::Value, section: &serde_json::Value) -> Vec<ExploreSection> {
+    use std::collections::HashMap;
+    let mut audio_map: HashMap<String, Track> = HashMap::new();
+    if let Some(arr) = resp.get("audios").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Ok(a) = serde_json::from_value::<VkAudio>(item.clone()) {
+                if a.content_restricted.is_none() {
+                    let key = format!("{}_{}", a.owner_id, a.id);
+                    audio_map.insert(key, into_track(a));
+                }
+            }
+        }
+    }
+    let mut playlist_map: HashMap<String, Card> = HashMap::new();
+    if let Some(arr) = resp.get("playlists").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Ok(p) = serde_json::from_value::<VkPlaylist>(item.clone()) {
+                let base_key = format!("{}_{}", p.owner_id, p.id);
+                let full_key = p.access_key.as_deref().filter(|s| !s.is_empty()).map(|ak| format!("{base_key}_{ak}"));
+                let card = vk_playlist_card(&into_playlist(p));
+                if let Some(fk) = full_key {
+                    playlist_map.insert(fk, card.clone());
+                }
+                playlist_map.insert(base_key, card);
+            }
+        }
+    }
+
+    let Some(blocks) = section.get("blocks").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut pending_title = String::new();
+    for b in blocks {
+        let layout_title = b
+            .get("layout")
+            .and_then(|l| l.get("title").or_else(|| l.get("top_title")))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(t) = layout_title.as_ref() {
+            pending_title = t.clone();
+        }
+        let mut tracks = Vec::new();
+        if let Some(ids) = b.get("audios_ids").and_then(|v| v.as_array()) {
+            for id in ids {
+                if let Some(s) = id.as_str() {
+                    if let Some(t) = audio_map.get(s) {
+                        tracks.push(t.clone());
+                        if tracks.len() >= 12 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !tracks.is_empty() {
+            let title = if pending_title.is_empty() { "Сегодня в плеере".into() } else { std::mem::take(&mut pending_title) };
+            out.push(ExploreSection { title, tracks, cards: Vec::new() });
+            if out.len() >= 12 {
+                break;
+            }
+            continue;
+        }
+        let mut cards = Vec::new();
+        if let Some(ids) = b.get("playlists_ids").and_then(|v| v.as_array()) {
+            for id in ids {
+                if let Some(s) = id.as_str() {
+                    if let Some(c) = playlist_map.get(s).or_else(|| {
+                        let mut parts = s.splitn(3, '_');
+                        let base = format!("{}_{}", parts.next()?, parts.next()?);
+                        playlist_map.get(&base)
+                    }) {
+                        cards.push(c.clone());
+                        if cards.len() >= 18 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !cards.is_empty() {
+            let title = if pending_title.is_empty() { "Подборки VK Музыки".into() } else { std::mem::take(&mut pending_title) };
+            out.push(ExploreSection { title, cards, tracks: Vec::new() });
+            if out.len() >= 12 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Скачивает HLS `.m3u8` (мастер или медиа), расшифровывает AES-128 при наличии `#EXT-X-KEY`
@@ -982,5 +1152,36 @@ mod tests {
         assert_eq!(t.artist_list.len(), 2);
         assert_eq!(t.artist_list[0].name, "A");
         assert_eq!(t.artist_list[1].name, "B");
+    }
+
+    #[test]
+    fn parses_vk_catalog_explore_sections() {
+        let resp = serde_json::json!({
+            "audios": [
+                {"id": 100, "owner_id": 1, "artist": "LIZA BOYKA", "title": "Отношения", "duration": 89},
+                {"id": 101, "owner_id": 2, "artist": "BUDNI", "title": "Пули", "duration": 128}
+            ],
+            "playlists": [
+                {"id": 50, "owner_id": -20001, "title": "Новогодний джаз", "access_key": "abc"},
+                {"id": 51, "owner_id": -20001, "title": "Русский хип-хоп"}
+            ],
+            "section": {
+                "id": "explore",
+                "blocks": [
+                    {"data_type": "none", "layout": {"name": "header", "title": "Сегодня в плеере"}},
+                    {"data_type": "music_audios", "audios_ids": ["1_100", "2_101"]},
+                    {"data_type": "none", "layout": {"name": "header", "title": "Новогоднее настроение"}},
+                    {"data_type": "music_playlists", "playlists_ids": ["-20001_50_abc", "-20001_51"]}
+                ]
+            }
+        });
+        let secs = parse_catalog_sections(&resp, &resp["section"]);
+        assert_eq!(secs.len(), 2);
+        assert_eq!(secs[0].title, "Сегодня в плеере");
+        assert_eq!(secs[0].tracks.len(), 2);
+        assert_eq!(secs[0].tracks[0].title, "Отношения");
+        assert_eq!(secs[1].title, "Новогоднее настроение");
+        assert_eq!(secs[1].cards.len(), 2);
+        assert_eq!(secs[1].cards[0].target, "playlist:vk_-20001:50:abc");
     }
 }

@@ -374,6 +374,7 @@ impl Ctx {
             "list" => self.view_track(i),
             "ar-popular" => self.st.borrow().artist_tracks.get(i).cloned(),
             "chart" => self.st.borrow().chart.get(i).cloned(),
+            b if b.starts_with("vk-sec-") => self.st.borrow().vk_section_tracks.get(b).and_then(|(_, ts)| ts.get(i).cloned()),
             "results" => self.st.borrow().results.get(i).cloned(),
             "history" => self.history_track(i),
             "track-card" => self.track_card_similar(i),

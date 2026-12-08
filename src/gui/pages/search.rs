@@ -55,6 +55,44 @@ impl Ctx {
                 }
                 app.set_search_chart(ModelRc::from(rows));
                 self.st.borrow_mut().chart = tracks;
+
+                // Секции «Обзора» VK Музыки.
+                self.st.borrow_mut().vk_section_tracks.clear();
+                let mut vk_secs = Vec::with_capacity(l.sections.len());
+                for (idx, sec) in l.sections.iter().enumerate() {
+                    let block = format!("vk-sec-{idx}");
+                    let cards = if sec.cards.is_empty() {
+                        ModelRc::default()
+                    } else {
+                        self.card_model(&block, &sec.cards, 186.0)
+                    };
+                    let track_model = if sec.tracks.is_empty() {
+                        ModelRc::default()
+                    } else {
+                        let items: Vec<TrackItem> = sec.tracks.iter().map(|t| self.track_item(t)).collect();
+                        let m = Rc::new(VecModel::from(items));
+                        let size = self.size_for(40.0);
+                        for (ti, t) in sec.tracks.iter().enumerate() {
+                            let Some(uri) = t.cover.as_deref() else { continue };
+                            let mc = m.clone();
+                            self.images.get(&crate::api::pic(uri, size), size, move |img| {
+                                if let Some(mut row) = mc.row_data(ti) {
+                                    row.cover = img.clone();
+                                    mc.set_row_data(ti, row);
+                                }
+                            });
+                        }
+                        self.st.borrow_mut().vk_section_tracks.insert(block.clone(), (sec.title.clone(), sec.tracks.clone()));
+                        ModelRc::from(m)
+                    };
+                    vk_secs.push(VkSearchSection {
+                        title: sec.title.clone().into(),
+                        block: block.into(),
+                        cards,
+                        tracks: track_model,
+                    });
+                }
+                app.set_vk_search_sections(ModelRc::from(Rc::new(VecModel::from(vk_secs))));
             }
         }
     }

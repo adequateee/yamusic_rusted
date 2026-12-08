@@ -60,6 +60,7 @@ pub(super) struct State {
     pub(super) results: Vec<Track>,
     pub(super) search_timer: Option<Timer>,
     pub(super) chart: Vec<Track>,
+    pub(super) vk_section_tracks: HashMap<String, (String, Vec<Track>)>,
     pub(super) artist_key: Option<String>,
     pub(super) artist_shown: Option<Arc<Data>>,
     pub(super) artist_tracks: Vec<Track>,

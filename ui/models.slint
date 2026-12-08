@@ -79,6 +79,14 @@ export struct ChartRow {
     trend: int,
 }
 
+// Секция «Обзора» VK Музыки на стартовом экране поиска (полка плейлистов или сетка треков).
+export struct VkSearchSection {
+    title: string,
+    block: string,
+    cards: [CardItem],
+    tracks: [TrackItem],
+}
+
 // Строка истории. kind: 0 — день, 1 — откуда слушали, 2 — трек, 3 — трек альбома с номером.
 export struct HistRow {
     kind: int,

@@ -1,8 +1,8 @@
 // Общее состояние интерфейса (глобал App) и переводы (T).
 // Rust пишет сюда данные и подписывается на колбэки.
 
-import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem } from "models.slint";
-export { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem }
+import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem } from "models.slint";
+export { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem }
 
 // Перевод: русская строка → строка выбранного языка (словари оригинала, см. src/i18n.rs).
 // Чтение `lang` внутри t() привязывает текст к языку: при смене он пересчитывается.
@@ -272,6 +272,7 @@ export global App {
     in property <[CardItem]> search-missed;
     in property <[CardItem]> search-newpl;
     in property <[ChartRow]> search-chart;
+    in property <[VkSearchSection]> vk-search-sections;
     in property <[CardItem]> search-history;
     in property <bool> searching;
     in property <bool> search-tracks-only;
@@ -483,6 +484,8 @@ export global App {
     callback playlist-card-action(PlaylistCardAction, string, string, length, length);
     callback play-chart(int);
     callback like-chart(int);
+    callback play-vk-section(string, int);
+    callback like-vk-section(string, int);
     callback play-result(int);
     callback like-result(int);
 

@@ -1,6 +1,6 @@
 //! Данные страниц: грузятся в фоне по ключу, пока грузятся свежие — показываются старые.
 
-use crate::api::{Album, Api, Artist, ArtistFull, ChartTrack, Collection, Lyrics, Playlist, Res, Search, SearchLanding, Track};
+use crate::api::{Album, Api, Artist, ArtistFull, Collection, Lyrics, Playlist, Res, Search, SearchLanding, Track};
 use crate::config::log;
 use crate::player::{After, Cmd, ListKind, Player, Source};
 use crate::vk_api::VkApi;
@@ -292,13 +292,8 @@ fn fetch_vk(api: &Api, vk: Option<&VkApi>, key: &str) -> Res<Data> {
             Ok(Data::Search(Search { tracks, playlists, ..Default::default() }))
         }
         "search-landing" => {
-            let recs = vk.recommendations(8).unwrap_or_default();
-            let chart = recs
-                .into_iter()
-                .enumerate()
-                .map(|(i, track)| ChartTrack { track, position: (i + 1) as u32, progress: "same".into() })
-                .collect();
-            Ok(Data::SearchLanding(SearchLanding { chart, ..Default::default() }))
+            let sections = vk.explore_sections().unwrap_or_default();
+            Ok(Data::SearchLanding(SearchLanding { sections, ..Default::default() }))
         }
         "lyrics" => {
             if let Ok(l) = vk.lyrics(arg) {

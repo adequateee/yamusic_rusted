@@ -458,6 +458,13 @@ pub struct ChartTrack {
 
 /// Страница поиска до ввода запроса — блоки скелета `Search`.
 #[derive(Clone, Debug, Default)]
+pub struct ExploreSection {
+    pub title: String,
+    pub cards: Vec<Card>,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct SearchLanding {
     pub suggestions: Vec<String>,
     pub mixes: Vec<Card>,
@@ -465,6 +472,7 @@ pub struct SearchLanding {
     pub new_playlists: Vec<Card>,
     pub chart: Vec<ChartTrack>,
     pub history: Vec<Card>,
+    pub sections: Vec<ExploreSection>,
 }
 
 /// Страница исполнителя — блоки скелета `artist_web`.

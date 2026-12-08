@@ -46,10 +46,10 @@ export component SearchPage inherits Rectangle {
                         border-radius: Theme.radius-size-l;
                     }
                 }
-                Shelf { title: T.t("Подборки музыки"); block: "search-mixes"; items: App.search-mixes; size: 186px; arrows: false; mix: true; }
-                Shelf { title: T.t("Вы могли пропустить"); block: "search-missed"; items: App.search-missed; size: 186px; arrows: false; }
-                Shelf { title: T.t("Больше новой музыки"); block: "search-newpl"; items: App.search-newpl; size: 186px; arrows: false; }
-                if App.search-chart.length > 0: Rectangle {
+                if !App.vk-mode: Shelf { title: T.t("Подборки музыки"); block: "search-mixes"; items: App.search-mixes; size: 186px; arrows: false; mix: true; }
+                if !App.vk-mode: Shelf { title: T.t("Вы могли пропустить"); block: "search-missed"; items: App.search-missed; size: 186px; arrows: false; }
+                if !App.vk-mode: Shelf { title: T.t("Больше новой музыки"); block: "search-newpl"; items: App.search-newpl; size: 186px; arrows: false; }
+                if !App.vk-mode && App.search-chart.length > 0: Rectangle {
                     height: 44px + 4 * 56px + 40px;
                     BlockHeader { x: 0; y: 0; text: T.t("Чарт"); clicked => { App.open-card("chart", 0); } }
                     for r[i] in App.search-chart: ChartLine {
@@ -61,6 +61,45 @@ export component SearchPage inherits Rectangle {
                         index: i;
                         play => { App.play-chart(i); }
                         like => { App.like-chart(i); }
+                    }
+                }
+                if App.vk-mode: VerticalLayout {
+                    spacing: 0;
+                    for sec in App.vk-search-sections: VerticalLayout {
+                        spacing: 0;
+                        if sec.cards.length > 0: Shelf {
+                            title: sec.title;
+                            block: sec.block;
+                            items: sec.cards;
+                            size: 186px;
+                            arrows: true;
+                        }
+                        if sec.tracks.length > 0: Rectangle {
+                            property <int> rows: min(3, ceil(sec.tracks.length / 2.0));
+                            height: 44px + rows * 56px + 32px;
+                            Label {
+                                x: 0;
+                                y: 0;
+                                height: 32px;
+                                text: sec.title;
+                                font-family: "YS Music Headline";
+                                font-size: Theme.font-size-headline-s;
+                                font-weight: 700;
+                                color: Theme.controls-color-primary-text-enabled-variant;
+                                vertical-alignment: center;
+                            }
+                            for t[i] in sec.tracks: TrackRow {
+                                x: floor(i / rows) * (col-w + 24px);
+                                y: 44px + mod(i, rows) * 56px;
+                                width: col-w;
+                                visible: i < rows * 2;
+                                item: t;
+                                block: sec.block;
+                                index: i;
+                                play => { App.play-vk-section(sec.block, i); }
+                                like => { App.like-vk-section(sec.block, i); }
+                            }
+                        }
                     }
                 }
             }

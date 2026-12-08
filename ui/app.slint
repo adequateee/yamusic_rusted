@@ -17,11 +17,11 @@ import { TrackMenu, SoundSettings, AudioInfoPopup } from "popups.slint";
 import { ShortcutsModal, VibeInviteModal } from "modals.slint";
 import { TrackAboutModal } from "track_about.slint";
 import { TrackCard } from "track_card.slint";
-import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, DiskRow, AboutLine, PlaylistCardAction, PlaylistCardState } from "state.slint";
+import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, VkSearchSection, LyricLine, MenuEntry, InfoLine, DiskRow, AboutLine, PlaylistCardAction, PlaylistCardState } from "state.slint";
 import { LandingPage, ChartPage } from "landing.slint";
 import { HistoryPage } from "history.slint";
 
-export { Theme, Icons, App, T, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, DiskRow, AboutLine, PlaylistCardAction, PlaylistCardState }
+export { Theme, Icons, App, T, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, VkSearchSection, LyricLine, MenuEntry, InfoLine, DiskRow, AboutLine, PlaylistCardAction, PlaylistCardState }
 
 component CaptionButton inherits Rectangle {
     in property <int> kind; // 0 свернуть, 1 развернуть, 2 закрыть, 3 мини-плеер

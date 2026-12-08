@@ -439,6 +439,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             results: Vec::new(),
             search_timer: None,
             chart: Vec::new(),
+            vk_section_tracks: HashMap::new(),
             artist_key: None,
             artist_shown: None,
             artist_tracks: Vec::new(),
@@ -1270,6 +1271,18 @@ fn register_extra(app: &App) {
     app.on_like_chart(|i| {
         with_ctx(|c| {
             let Some(t) = c.st.borrow().chart.get(i.max(0) as usize).cloned() else { return };
+            c.like(t);
+        })
+    });
+    app.on_play_vk_section(|block, i| {
+        with_ctx(|c| {
+            let Some((title, tracks)) = c.st.borrow().vk_section_tracks.get(block.as_str()).cloned() else { return };
+            c.play_tracks(tracks, i.max(0) as usize, ListKind::Tracks, block.as_str(), &title);
+        })
+    });
+    app.on_like_vk_section(|block, i| {
+        with_ctx(|c| {
+            let Some(t) = c.st.borrow().vk_section_tracks.get(block.as_str()).and_then(|(_, ts)| ts.get(i.max(0) as usize)).cloned() else { return };
             c.like(t);
         })
     });
