@@ -1,6 +1,7 @@
 //! Звук декодируется заранее в своём потоке, а аудиопоток только забирает готовые сэмплы:
 //! когда процессор занят, декодер и эквалайзер не успевали внутри колбэка, и звук хрипел (#47).
 
+use crate::audio::stream::ReaderControl;
 use rodio::source::SeekError;
 use rodio::Source;
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
@@ -17,16 +18,29 @@ const CHUNK: usize = 1024;
 /// Сколько звука держать готовым. Больше — дольше доходят правки эквалайзера.
 const AHEAD: Duration = Duration::from_millis(250);
 
+enum Chunk {
+    Samples(Vec<f32>),
+    Eof,
+    Interrupted,
+}
+
 struct Shared {
     /// Растёт при каждой перемотке: порции со старым номером выбрасываются.
     gen: AtomicU64,
     closed: AtomicBool,
+    control: Option<Arc<ReaderControl>>,
+}
+
+impl Shared {
+    fn is_seek_interrupted(&self) -> bool {
+        self.control.as_ref().is_some_and(|c| c.is_seek_interrupted())
+    }
 }
 
 pub struct Ahead<S> {
     resampler: Arc<Mutex<Resampler<S>>>,
     shared: Arc<Shared>,
-    rx: Receiver<(u64, Vec<f32>)>,
+    rx: Receiver<(u64, Chunk)>,
     worker: Thread,
     chunk: Vec<f32>,
     at: usize,
@@ -38,24 +52,49 @@ pub struct Ahead<S> {
 
 impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
     pub fn new(inner: S, output_rate: u32) -> Self {
+        Self::new_with_control(inner, output_rate, None)
+    }
+
+    pub fn new_with_control(inner: S, output_rate: u32, control: Option<Arc<ReaderControl>>) -> Self {
         let (channels, total) = (inner.channels(), inner.total_duration());
         let per_sec = output_rate as usize * channels.max(1) as usize;
         let (tx, rx) = sync_channel((per_sec * AHEAD.as_millis() as usize / 1000 / CHUNK).max(2));
         // Очередь rodio делит бесконечный источник на короткие кадры. Пересчитываем
         // частоту до очереди, чтобы микшер не сбрасывал фазу на каждой границе.
         let resampler = Arc::new(Mutex::new(Resampler::new(inner, output_rate)));
-        let shared = Arc::new(Shared { gen: AtomicU64::new(0), closed: AtomicBool::new(false) });
+        let shared = Arc::new(Shared { gen: AtomicU64::new(0), closed: AtomicBool::new(false), control });
         let (src, sh) = (resampler.clone(), shared.clone());
         let worker = thread::Builder::new()
             .name("decode".into())
             .spawn(move || loop {
-                let (gen, chunk) = {
+                if sh.closed.load(Ordering::SeqCst) {
+                    return;
+                }
+                if sh.is_seek_interrupted() {
+                    let gen = sh.gen.load(Ordering::SeqCst);
+                    let _ = tx.try_send((gen, Chunk::Interrupted));
+                    thread::park_timeout(Duration::from_millis(50));
+                    continue;
+                }
+                let (gen, samples, interrupted) = {
                     let mut resampler = src.lock().unwrap();
-                    let samples = resampler.by_ref().take(CHUNK).collect::<Vec<f32>>();
-                    (sh.gen.load(Ordering::SeqCst), samples)
+                    if sh.is_seek_interrupted() {
+                        (sh.gen.load(Ordering::SeqCst), Vec::new(), true)
+                    } else {
+                        let samples = resampler.by_ref().take(CHUNK).collect::<Vec<f32>>();
+                        (sh.gen.load(Ordering::SeqCst), samples, sh.is_seek_interrupted())
+                    }
                 };
-                let end = chunk.is_empty();
-                if tx.send((gen, chunk)).is_err() {
+                if interrupted {
+                    let _ = tx.try_send((gen, Chunk::Interrupted));
+                    while sh.is_seek_interrupted() && !sh.closed.load(Ordering::SeqCst) {
+                        thread::park_timeout(Duration::from_millis(50));
+                    }
+                    continue;
+                }
+                let end = samples.is_empty();
+                let payload = if end { Chunk::Eof } else { Chunk::Samples(samples) };
+                if tx.send((gen, payload)).is_err() {
                     return;
                 }
                 // Конец трека: ждём перемотку назад или закрытия.
@@ -76,6 +115,9 @@ impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
 impl<S> Drop for Ahead<S> {
     fn drop(&mut self) {
         self.shared.closed.store(true, Ordering::SeqCst);
+        if let Some(ctrl) = &self.shared.control {
+            ctrl.cancel();
+        }
         self.worker.unpark();
     }
 }
@@ -86,20 +128,25 @@ impl<S> Iterator for Ahead<S> {
     fn next(&mut self) -> Option<f32> {
         if self.ended { return None; }
         loop {
+            if self.shared.is_seek_interrupted() {
+                return Some(0.0);
+            }
             if let Some(&x) = self.chunk.get(self.at) {
                 self.at += 1;
                 return Some(x);
             }
-            let (gen, chunk) = self.rx.recv().ok()?;
-            if gen != self.shared.gen.load(Ordering::SeqCst) {
-                continue;
+            match self.rx.recv().ok()? {
+                (_, Chunk::Interrupted) => return Some(0.0),
+                (gen, _) if gen != self.shared.gen.load(Ordering::SeqCst) => continue,
+                (_, Chunk::Eof) => {
+                    self.ended = true;
+                    return None;
+                }
+                (_, Chunk::Samples(chunk)) => {
+                    self.chunk = chunk;
+                    self.at = 0;
+                }
             }
-            if chunk.is_empty() {
-                self.ended = true;
-                return None;
-            }
-            self.chunk = chunk;
-            self.at = 0;
         }
     }
 }
@@ -122,15 +169,25 @@ impl<S: Source<Item = f32>> Source for Ahead<S> {
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        if let Some(ctrl) = &self.shared.control {
+            ctrl.interrupt_for_seek();
+        }
         let res = {
             let mut resampler = self.resampler.lock().unwrap();
+            if let Some(ctrl) = &self.shared.control {
+                ctrl.clear_seek_interrupt();
+            }
             let res = resampler.seek(pos);
-            self.shared.gen.fetch_add(1, Ordering::SeqCst);
+            if res.is_ok() {
+                self.shared.gen.fetch_add(1, Ordering::SeqCst);
+            }
             res
         };
-        self.chunk.clear();
-        self.at = 0;
-        self.ended = false;
+        if res.is_ok() {
+            self.chunk.clear();
+            self.at = 0;
+            self.ended = false;
+        }
         self.worker.unpark();
         res
     }
@@ -515,5 +572,50 @@ mod tests {
             tx.send(src.next()).unwrap();
         });
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Some(0.5));
+    }
+
+    #[test]
+    fn stalled_ahead_unblocks_on_seek_and_cancel_without_false_eof() {
+        use crate::audio::decode::Decoded;
+        use crate::audio::stream::Buf;
+
+        let mp3 = include_bytes!("../../tests/fixtures/silence.mp3");
+        // Создаём незавершённый буфер с полным валидным MP3, но done = false, чтобы decode ушёл в wait_past.
+        let (tx_done, rx_done) = mpsc::channel();
+        let buf = Buf::produce(None, move |sink| {
+            sink.push(mp3)?;
+            let _ = rx_done.recv_timeout(Duration::from_secs(5));
+            Ok(())
+        })
+        .unwrap();
+
+        let (reader, ctrl) = buf.controlled_reader();
+        let dec = Decoded::open(reader).expect("mp3 открывается до завершения потока");
+        let mut ahead = Ahead::new_with_control(dec, 44_100, Some(ctrl.clone()));
+
+        // Читаем часть сэмплов, пока decode не упрётся в wait_past() в конце буфера.
+        let mut read_count = 0;
+        for _ in 0..100 {
+            if ahead.next().is_some() {
+                read_count += 1;
+            }
+        }
+        assert!(read_count > 0);
+
+        // Прерываем ожидание и перематываем в начало: не должно быть 90с блокировки и ложного EOF.
+        let ctrl_seek = ctrl.clone();
+        let (tx_res, rx_res) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            ctrl_seek.interrupt_for_seek();
+            let r = ahead.try_seek(Duration::ZERO);
+            let sample = ahead.next();
+            tx_res.send((r.is_ok(), sample.is_some())).unwrap();
+            drop(ahead);
+        });
+        let (seek_ok, has_sample) = rx_res.recv_timeout(Duration::from_secs(3)).expect("seek застрял в wait_past");
+        assert!(seek_ok && has_sample, "seek={seek_ok}, has_sample={has_sample}");
+        handle.join().unwrap();
+        assert!(buf.error().is_none(), "seek/cancel не должен писать ошибку в Buf");
+        let _ = tx_done.send(());
     }
 }

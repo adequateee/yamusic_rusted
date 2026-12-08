@@ -10,6 +10,7 @@ use crate::audio::decode::Decoded;
 use crate::audio::eq::Eq;
 use crate::audio::fade::Fade;
 use crate::audio::output::Output;
+use crate::audio::stream::ReaderControl;
 use crate::config::log;
 use crate::player::{Loudness, Repeat};
 
@@ -77,7 +78,60 @@ impl Engine {
         self.audio.as_ref().map(|(_, s)| s)
     }
 
+    pub(super) fn cancel_playback(&mut self) {
+        if let Some(ctrl) = self.playback_ctrl.take() {
+            ctrl.cancel();
+        }
+    }
+
+    pub(super) fn cancel_fading(&mut self) {
+        if let Some(ctrl) = self.fading_ctrl.take() {
+            ctrl.cancel();
+        }
+    }
+
+    pub(super) fn drop_fading(&mut self) {
+        self.cancel_fading();
+        self.fading = None;
+    }
+
+    pub(super) fn drop_audio(&mut self) {
+        self.cancel_playback();
+        self.cancel_fading();
+        self.audio = None;
+        self.fading = None;
+    }
+
+    pub(super) fn live_sink(&mut self) -> Option<&Sink> {
+        if self.audio.as_ref().is_some_and(|(out, _)| out.broken()) {
+            self.drop_audio();
+            return None;
+        }
+        self.audio.as_ref().map(|(_, s)| s)
+    }
+
+    pub(super) fn seek_sink(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
+        if self.audio.as_ref().is_some_and(|(out, _)| out.broken()) {
+            self.drop_audio();
+            return Ok(());
+        }
+        if let Some(ctrl) = &self.playback_ctrl {
+            ctrl.interrupt_for_seek();
+        }
+        let res = match self.audio.as_ref() {
+            Some((_, sink)) => sink.try_seek(pos),
+            None => Ok(()),
+        };
+        if let Some(ctrl) = &self.playback_ctrl {
+            ctrl.clear_seek_interrupt();
+        }
+        res
+    }
+
     pub(super) fn ensure_audio(&mut self) -> bool {
+        if self.audio.as_ref().is_some_and(|(out, _)| out.broken()) {
+            self.drop_audio();
+        }
         if self.audio.is_none() {
             match open_output() {
                 Ok(out) => {
@@ -111,11 +165,16 @@ impl Engine {
     }
 
     /// Источник для звука: эквалайзер, декодирование наперёд и затухание для кроссфейда.
-    pub(super) fn source(&mut self, src: Decoded, fade_in: Duration) -> impl rodio::Source<Item = f32> + Send + 'static {
+    pub(super) fn source(
+        &mut self,
+        src: Decoded,
+        control: Option<Arc<ReaderControl>>,
+        fade_in: Duration,
+    ) -> impl rodio::Source<Item = f32> + Send + 'static {
         self.fade_out = Arc::default();
         let rate = self.audio.as_ref().map_or_else(|| src.sample_rate(), |(out, _)| out.sample_rate());
         let eq = Eq::new(src, self.eq.clone());
-        Fade::new(Ahead::new(eq, rate), fade_in, self.fade_out.clone())
+        Fade::new(Ahead::new_with_control(eq, rate, control), fade_in, self.fade_out.clone())
     }
 
     pub(super) fn crossfade_due(&self) -> bool {
@@ -135,13 +194,20 @@ impl Engine {
     }
 
     pub(super) fn start_crossfade(&mut self) {
+        if self.audio.as_ref().is_some_and(|(out, _)| out.broken()) {
+            self.drop_audio();
+            return;
+        }
+        self.drop_fading();
         let Some((out, sink)) = &mut self.audio else { return };
         let old = std::mem::replace(sink, out.sink());
+        let old_ctrl = self.playback_ctrl.take();
         self.fade_out.start(self.crossfade);
         self.fade_in = self.crossfade;
         // advance() глушит затухающий поток через stop_audio(), поэтому он отдаётся после.
         self.advance(End::Finished);
         self.fading = Some(old);
+        self.fading_ctrl = old_ctrl;
     }
 
     pub(super) fn pos(&self) -> f32 {
@@ -196,8 +262,7 @@ impl Engine {
     }
 
     fn reopen_output(&mut self, pos: f32, available: bool) {
-        self.audio = None;
-        self.fading = None;
+        self.drop_audio();
         #[cfg(windows)]
         {
             self.out_name = None;
@@ -220,31 +285,55 @@ impl Engine {
 
     pub(super) fn restore_at(&mut self, pos: f32) -> bool {
         let Some(buf) = self.current_buf.clone() else { return false };
+        let (reader, ctrl) = buf.controlled_reader();
+        let Ok(src) = Decoded::open(reader) else { return false };
         if !self.ensure_audio() {
             return false;
         }
-        let Ok(src) = Decoded::open(buf.reader()) else { return false };
-        let src = self.source(src, Duration::ZERO);
+        self.cancel_playback();
+        let src = self.source(src, Some(ctrl.clone()), Duration::ZERO);
         let (vol, paused) = (self.gain(), self.paused);
-        let Some(sink) = self.sink() else { return false };
-        sink.pause();
-        sink.set_volume(vol);
-        sink.append(src);
-        if let Err(e) = sink.try_seek(Duration::from_secs_f32(pos)) {
-            log(format!("seek: {e:?}"));
+        {
+            let Some((out, sink)) = &mut self.audio else { return false };
+            if out.broken() {
+                self.drop_audio();
+                return false;
+            }
+            *sink = out.sink();
+            sink.pause();
+            sink.set_volume(vol);
+            sink.append(src);
+        }
+        self.playback_ctrl = Some(ctrl);
+        if pos > 0.0 {
+            if let Err(e) = self.seek_sink(Duration::from_secs_f32(pos)) {
+                log(format!("seek: {e:?}"));
+            }
+            if self.audio.is_none() {
+                return false;
+            }
         }
         if !paused {
-            sink.play();
+            if let Some(sink) = self.live_sink() {
+                sink.play();
+            } else {
+                return false;
+            }
         }
         self.held_pos = None;
         true
     }
 
     pub(super) fn stop_audio(&mut self) {
-        if let Some(s) = self.sink() {
-            s.clear();
+        self.cancel_playback();
+        self.drop_fading();
+        if let Some((out, sink)) = &mut self.audio {
+            if out.broken() {
+                self.audio = None;
+            } else {
+                *sink = out.sink();
+            }
         }
-        self.fading = None;
         self.loaded = false;
         self.held_pos = None;
     }

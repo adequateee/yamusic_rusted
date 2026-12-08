@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -196,7 +197,36 @@ impl Buf {
     }
 
     pub fn reader(self: &Arc<Self>) -> Reader {
-        Reader { buf: self.clone(), pos: 0 }
+        Reader { buf: self.clone(), pos: 0, control: None, cancel_only: None, record_stall: false }
+    }
+
+    /// Ридер воспроизведения с раздельным управлением отменой и прерыванием ожидания при перемотке.
+    pub fn controlled_reader(self: &Arc<Self>) -> (Reader, Arc<ReaderControl>) {
+        let control = Arc::new(ReaderControl {
+            buf: self.clone(),
+            cancel: AtomicBool::new(false),
+            seek_interrupt: AtomicBool::new(false),
+        });
+        let reader = Reader {
+            buf: self.clone(),
+            pos: 0,
+            control: Some(control.clone()),
+            cancel_only: None,
+            record_stall: true,
+        };
+        (reader, control)
+    }
+
+    /// Фоновый ридер (например, анализатор), который можно отменить без порчи `Buf::error`.
+    pub fn reader_with_cancel(self: &Arc<Self>, cancel: Arc<AtomicBool>) -> Reader {
+        Reader { buf: self.clone(), pos: 0, control: None, cancel_only: Some(cancel), record_stall: false }
+    }
+
+    /// Будит всех ждущих ридеров (после установки флага отмены или прерывания).
+    pub fn wake_readers(&self) {
+        let _st = self.state.lock().unwrap();
+        drop(_st);
+        self.cv.notify_all();
     }
 
     pub(crate) fn error(&self) -> Option<String> {
@@ -209,16 +239,62 @@ impl Buf {
     }
 
     /// Ждёт, пока придёт больше `pos` байтов или загрузка закончится.
-    fn wait_past(&self, pos: u64) -> io::Result<MutexGuard<'_, State>> {
+    fn wait_past(
+        &self,
+        pos: u64,
+        control: Option<&ReaderControl>,
+        cancel_only: Option<&AtomicBool>,
+    ) -> io::Result<MutexGuard<'_, State>> {
+        let interrupted = || {
+            control.is_some_and(|c| c.is_cancelled() || c.is_seek_interrupted())
+                || cancel_only.is_some_and(|f| f.load(Ordering::SeqCst))
+        };
         let mut st = self.state.lock().unwrap();
         while st.have <= pos && !st.done {
+            if interrupted() {
+                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "чтение прервано"));
+            }
             let (next, t) = self.cv.wait_timeout(st, STALL).unwrap();
             st = next;
+            if interrupted() {
+                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "чтение прервано"));
+            }
             if t.timed_out() && st.have <= pos && !st.done {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "трек перестал загружаться"));
             }
         }
         Ok(st)
+    }
+}
+
+/// Per-`Reader` управление: отмена или временное прерывание ожидания для `try_seek` без порчи общего `Buf`.
+pub struct ReaderControl {
+    buf: Arc<Buf>,
+    cancel: AtomicBool,
+    seek_interrupt: AtomicBool,
+}
+
+impl ReaderControl {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.buf.wake_readers();
+    }
+
+    pub fn interrupt_for_seek(&self) {
+        self.seek_interrupt.store(true, Ordering::SeqCst);
+        self.buf.wake_readers();
+    }
+
+    pub fn clear_seek_interrupt(&self) {
+        self.seek_interrupt.store(false, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    pub fn is_seek_interrupted(&self) -> bool {
+        self.seek_interrupt.load(Ordering::SeqCst)
     }
 }
 
@@ -321,12 +397,17 @@ impl ProduceSink<'_> {
 pub struct Reader {
     buf: Arc<Buf>,
     pos: u64,
+    control: Option<Arc<ReaderControl>>,
+    cancel_only: Option<Arc<AtomicBool>>,
+    record_stall: bool,
 }
 
 impl Read for Reader {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let st = self.buf.wait_past(self.pos).inspect_err(|e| {
-            self.buf.state.lock().unwrap().err.get_or_insert_with(|| e.to_string());
+        let st = self.buf.wait_past(self.pos, self.control.as_deref(), self.cancel_only.as_deref()).inspect_err(|e| {
+            if self.record_stall && e.kind() == io::ErrorKind::TimedOut {
+                self.buf.state.lock().unwrap().err.get_or_insert_with(|| e.to_string());
+            }
         })?;
         let have = st.have;
         if self.pos >= have {
@@ -355,7 +436,7 @@ impl Seek for Reader {
                 };
                 let len = match len {
                     Some(n) => n,
-                    None => self.buf.wait_past(u64::MAX)?.have,
+                    None => self.buf.wait_past(u64::MAX, self.control.as_deref(), self.cancel_only.as_deref())?.have,
                 };
                 len.checked_add_signed(d)
             }
@@ -445,5 +526,30 @@ mod tests {
         let mut tail = String::new();
         r.read_to_string(&mut tail).unwrap();
         assert_eq!(tail, "de");
+    }
+
+    #[test]
+    fn cancelling_one_reader_wakes_immediately_without_poisoning_buf() {
+        let buf = Arc::new(Buf::new().unwrap());
+        let (mut r1, ctrl1) = buf.controlled_reader();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = std::thread::spawn(move || {
+            let mut out = [0u8; 8];
+            let res = r1.read(&mut out);
+            tx.send(res.map_err(|e| e.kind())).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        ctrl1.cancel();
+        let res = rx.recv_timeout(Duration::from_secs(2)).expect("отмена не разбудила ридер");
+        assert_eq!(res, Err(io::ErrorKind::ConnectionAborted));
+        t.join().unwrap();
+        assert!(buf.error().is_none(), "отмена одного ридера не должна портить Buf");
+
+        // Повторный ридер (restore_at / replay) работает на том же Buf.
+        push(&buf, b"hello", true);
+        let (mut r2, _ctrl2) = buf.controlled_reader();
+        let mut s = String::new();
+        r2.read_to_string(&mut s).unwrap();
+        assert_eq!(s, "hello");
     }
 }

@@ -44,11 +44,11 @@ pub fn changed() {
 }
 
 pub fn start(player: Player) {
+    let _ = PLAYER.set(player.clone());
     if !register() {
         log("шторка: MediaService не загрузился");
         return;
     }
-    let _ = PLAYER.set(player.clone());
     let (tx, rx) = channel();
     let _ = WAKE.set(tx);
     std::thread::spawn(move || {
@@ -91,6 +91,9 @@ pub fn start(player: Player) {
                 });
                 cover = (t.id.clone(), bytes);
             }
+            if shown.is_none() {
+                crate::sys::request_notification_permission_once();
+            }
             update(&t.title, &t.artists, cover.1.as_deref(), s.duration, s.position, s.playing, liked);
             shown = Some(Shown {
                 id: t.id,
@@ -126,6 +129,7 @@ fn register() -> bool {
         )?;
         let global = env.new_global_ref(&class)?;
         let _ = CLASS.set(global);
+        env.call_static_method(&class, "markNativeReady", "()V", &[])?;
         Ok(())
     })
     .is_some()

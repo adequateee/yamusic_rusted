@@ -9,7 +9,7 @@ use crate::api::{Account, Batch, Res, Track, WAVE};
 use crate::audio::analyze::TrackAnalysis;
 use crate::audio::decode::Decoded;
 use crate::audio::eq::EqParams;
-use crate::audio::stream::Buf;
+use crate::audio::stream::{Buf, ReaderControl};
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -168,7 +168,7 @@ impl PrefetchKey {
     }
 }
 
-type Audio = (Arc<Buf>, Decoded, String);
+type Audio = (Arc<Buf>, Decoded, Arc<ReaderControl>, String);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reaction {

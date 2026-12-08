@@ -25,7 +25,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 
-/** РџР»РµРµСЂ РІ С€С‚РѕСЂРєРµ Рё РЅР° СЌРєСЂР°РЅРµ Р±Р»РѕРєРёСЂРѕРІРєРё. РџРѕРєР° РёРіСЂР°РµС‚ РјСѓР·С‹РєР°, РґРµСЂР¶РёС‚ РїСЂРѕС†РµСЃСЃ РЅР° РїРµСЂРµРґРЅРµРј РїР»Р°РЅРµ. */
+/** Плеер в шторке и на экране блокировки. Пока играет музыка, держит процесс на переднем плане. */
 public class MediaService extends Service {
     static final int PLAY = 0, PAUSE = 1, NEXT = 2, PREV = 3, LIKE = 4, DISLIKE = 5;
 
@@ -37,6 +37,7 @@ public class MediaService extends Service {
     private static final int ID = 1;
     private static final Handler main = new Handler(Looper.getMainLooper());
 
+    private static volatile boolean nativeReady;
     private static Context app;
     private static MediaSession session;
     private static Notification notification;
@@ -46,7 +47,61 @@ public class MediaService extends Service {
     private static boolean resumeOnGain;
     private static BroadcastReceiver noisy;
 
-    /** Р’С‹Р·С‹РІР°РµС‚СЃСЏ РёР· Rust СЃ Р»СЋР±РѕРіРѕ РїРѕС‚РѕРєР°. */
+    /** Вызывается из Rust после register_native_methods и установки PLAYER. */
+    public static void markNativeReady() {
+        nativeReady = true;
+    }
+
+    private static void safeAction(int code) {
+        if (!nativeReady) {
+            return;
+        }
+        try {
+            action(code);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    private static void safeSeek(long ms) {
+        if (!nativeReady) {
+            return;
+        }
+        try {
+            seek(ms);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    private static NotificationManager ensureChannel(Context ctx) {
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Плеер", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        }
+        return nm;
+    }
+
+    private static void releaseFocusAndNoisy() {
+        resumeOnGain = false;
+        if (app != null) {
+            if (focus != null) {
+                AudioManager am = app.getSystemService(AudioManager.class);
+                if (am != null) {
+                    am.abandonAudioFocusRequest(focus);
+                }
+            }
+            if (noisy != null) {
+                try {
+                    app.unregisterReceiver(noisy);
+                } catch (IllegalArgumentException ignored) {
+                }
+                noisy = null;
+            }
+        }
+    }
+
+    /** Вызывается из Rust с любого потока. */
     public static void update(final Context ctx, final String title, final String artist, final byte[] cover,
             final long duration, final long position, final boolean isPlaying, final boolean liked) {
         main.post(new Runnable() {
@@ -64,14 +119,18 @@ public class MediaService extends Service {
                     running.stopSelf();
                 }
                 if (app != null) {
-                    app.getSystemService(NotificationManager.class).cancel(ID);
+                    NotificationManager nm = app.getSystemService(NotificationManager.class);
+                    if (nm != null) {
+                        nm.cancel(ID);
+                    }
                 }
                 if (session != null) {
                     session.release();
                     session = null;
                 }
                 notification = null;
-                setPlaying(false);
+                playing = false;
+                releaseFocusAndNoisy();
             }
         });
     }
@@ -82,16 +141,18 @@ public class MediaService extends Service {
         if (session == null) {
             session = new MediaSession(ctx, "yamusic_rusted");
             session.setCallback(new MediaSession.Callback() {
-                public void onPlay() { action(PLAY); }
-                public void onPause() { action(PAUSE); }
-                public void onStop() { action(PAUSE); }
-                public void onSkipToNext() { action(NEXT); }
-                public void onSkipToPrevious() { action(PREV); }
-                public void onSeekTo(long pos) { seek(pos); }
-                public void onCustomAction(String a, Bundle extras) { action("like".equals(a) ? LIKE : DISLIKE); }
+                public void onPlay() { safeAction(PLAY); }
+                public void onPause() { safeAction(PAUSE); }
+                public void onStop() { safeAction(PAUSE); }
+                public void onSkipToNext() { safeAction(NEXT); }
+                public void onSkipToPrevious() { safeAction(PREV); }
+                public void onSeekTo(long pos) { safeSeek(pos); }
+                public void onCustomAction(String a, Bundle extras) { safeAction("like".equals(a) ? LIKE : DISLIKE); }
             });
             Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
-            session.setSessionActivity(PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE));
+            if (open != null) {
+                session.setSessionActivity(PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE));
+            }
             session.setActive(true);
         }
         Bitmap art = cover == null ? null : BitmapFactory.decodeByteArray(cover, 0, cover.length);
@@ -109,47 +170,53 @@ public class MediaService extends Service {
                         | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)
                 .setState(isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position,
                         isPlaying ? 1f : 0f, SystemClock.elapsedRealtime())
-                .addCustomAction(new PlaybackState.CustomAction.Builder("dislike", "РќРµ РЅСЂР°РІРёС‚СЃСЏ",
+                .addCustomAction(new PlaybackState.CustomAction.Builder("dislike", "Не нравится",
                         R.drawable.ic_dislike).build())
-                .addCustomAction(new PlaybackState.CustomAction.Builder("like", liked ? "РЈР±СЂР°С‚СЊ РёР· В«РњРЅРµ РЅСЂР°РІРёС‚СЃСЏВ»" : "РќСЂР°РІРёС‚СЃСЏ",
+                .addCustomAction(new PlaybackState.CustomAction.Builder("like", liked ? "Убрать из «Мне нравится»" : "Нравится",
                         liked ? R.drawable.ic_liked : R.drawable.ic_like).build())
                 .build());
 
-        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "РџР»РµРµСЂ", NotificationManager.IMPORTANCE_LOW);
-            ch.setShowBadge(false);
-            nm.createNotificationChannel(ch);
-        }
-        // Р”Рѕ Android 13 РєРЅРѕРїРєРё Р±РµСЂСѓС‚СЃСЏ РёР· СѓРІРµРґРѕРјР»РµРЅРёСЏ, Р° РЅРµ РёР· СЃРµСЃСЃРёРё.
+        NotificationManager nm = ensureChannel(ctx);
+        // До Android 13 кнопки берутся из уведомления, а не из сессии.
         Notification.Builder b = new Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(R.drawable.ic_star)
                 .setContentTitle(title)
                 .setContentText(artist)
                 .setLargeIcon(art)
-                .setContentIntent(session.getController().getSessionActivity())
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setShowWhen(false)
                 .setOngoing(isPlaying)
-                .addAction(button(ctx, R.drawable.ic_prev, "РџСЂРµРґС‹РґСѓС‰РёР№", PREV))
-                .addAction(isPlaying ? button(ctx, R.drawable.ic_pause, "РџР°СѓР·Р°", PAUSE)
-                        : button(ctx, R.drawable.ic_play, "РЎР»СѓС€Р°С‚СЊ", PLAY))
-                .addAction(button(ctx, R.drawable.ic_next, "РЎР»РµРґСѓСЋС‰РёР№", NEXT))
-                .addAction(button(ctx, liked ? R.drawable.ic_liked : R.drawable.ic_like, "РќСЂР°РІРёС‚СЃСЏ", LIKE))
+                .addAction(button(ctx, R.drawable.ic_prev, "Предыдущий", PREV))
+                .addAction(isPlaying ? button(ctx, R.drawable.ic_pause, "Пауза", PAUSE)
+                        : button(ctx, R.drawable.ic_play, "Слушать", PLAY))
+                .addAction(button(ctx, R.drawable.ic_next, "Следующий", NEXT))
+                .addAction(button(ctx, liked ? R.drawable.ic_liked : R.drawable.ic_like, "Нравится", LIKE))
                 .setStyle(new Notification.MediaStyle()
                         .setMediaSession(session.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2));
+        PendingIntent contentIntent = session.getController().getSessionActivity();
+        if (contentIntent != null) {
+            b.setContentIntent(contentIntent);
+        }
         notification = b.build();
 
         if (isPlaying && running == null) {
-            ctx.startForegroundService(new Intent(ctx, MediaService.class));
+            try {
+                ctx.startForegroundService(new Intent(ctx, MediaService.class));
+            } catch (IllegalStateException ignored) {
+                if (nm != null) {
+                    nm.notify(ID, notification);
+                }
+            }
         } else if (isPlaying) {
             running.foreground();
         } else {
             if (running != null) {
                 running.stopForeground(STOP_FOREGROUND_DETACH);
             }
-            nm.notify(ID, notification);
+            if (nm != null) {
+                nm.notify(ID, notification);
+            }
         }
         setPlaying(isPlaying);
     }
@@ -160,7 +227,7 @@ public class MediaService extends Service {
         return new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(ctx, icon), title, pi).build();
     }
 
-    /** Р¤РѕРєСѓСЃ Р·РІСѓРєР° Рё В«С€СѓРјРЅС‹Р№В» РІС‹С…РѕРґ: Р·РІРѕРЅРѕРє СЃС‚Р°РІРёС‚ РїР°СѓР·Сѓ, РІС‹РґРµСЂРЅСѓС‚С‹Рµ РЅР°СѓС€РЅРёРєРё С‚РѕР¶Рµ. */
+    /** Фокус звука и «шумный» выход: звонок ставит паузу, выдернутые наушники тоже. */
     private static void setPlaying(boolean now) {
         if (now == playing || app == null) {
             return;
@@ -179,33 +246,54 @@ public class MediaService extends Service {
                         .setOnAudioFocusChangeListener(new AudioManager.OnAudioFocusChangeListener() {
                             public void onAudioFocusChange(int change) {
                                 if (change == AudioManager.AUDIOFOCUS_LOSS) {
-                                    action(PAUSE);
+                                    resumeOnGain = false;
+                                    safeAction(PAUSE);
                                 } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                                     resumeOnGain = playing;
-                                    action(PAUSE);
+                                    safeAction(PAUSE);
                                 } else if (change == AudioManager.AUDIOFOCUS_GAIN && resumeOnGain) {
                                     resumeOnGain = false;
-                                    action(PLAY);
+                                    safeAction(PLAY);
                                 }
                             }
                         }, main)
                         .build();
             }
-            am.requestAudioFocus(focus);
+            if (am != null) {
+                am.requestAudioFocus(focus);
+            }
             if (noisy == null) {
                 noisy = new BroadcastReceiver() {
-                    public void onReceive(Context c, Intent i) { action(PAUSE); }
+                    public void onReceive(Context c, Intent i) { safeAction(PAUSE); }
                 };
                 app.registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
             }
         } else if (!resumeOnGain) {
-            if (focus != null) {
+            if (am != null && focus != null) {
                 am.abandonAudioFocusRequest(focus);
             }
         }
         if (!now && noisy != null) {
-            app.unregisterReceiver(noisy);
+            try {
+                app.unregisterReceiver(noisy);
+            } catch (IllegalArgumentException ignored) {
+            }
             noisy = null;
+        }
+    }
+
+    private void startForegroundSafe(Notification n) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(ID, n);
+            }
+        } catch (IllegalStateException ignored) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.notify(ID, n);
+            }
         }
     }
 
@@ -213,37 +301,62 @@ public class MediaService extends Service {
         if (notification == null) {
             return;
         }
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        } else {
-            startForeground(ID, notification);
-        }
+        startForegroundSafe(notification);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         running = this;
-        // РЎРёСЃС‚РµРјР° Р¶РґС‘С‚ startForeground РІ РѕС‚РІРµС‚ РЅР° startForegroundService, РґР°Р¶Рµ РµСЃР»Рё СЌС‚Рѕ РїР°СѓР·Р°.
+        if (notification == null || !nativeReady) {
+            ensureChannel(this);
+            Notification fallback = new Notification.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_star)
+                    .setContentTitle("Яндекс Музыка")
+                    .setShowWhen(false)
+                    .build();
+            startForegroundSafe(fallback);
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        // Система ждёт startForeground в ответ на startForegroundService, даже если это пауза.
         foreground();
         if (!playing) {
             stopForeground(STOP_FOREGROUND_DETACH);
         }
         String a = intent == null ? null : intent.getAction();
         if (a != null) {
-            action(Integer.parseInt(a));
+            try {
+                safeAction(Integer.parseInt(a));
+            } catch (NumberFormatException ignored) {
+            }
         }
         return START_NOT_STICKY;
     }
 
-    // РћРєРЅРѕ Slint РїРѕРґРЅРёРјР°РµС‚СЃСЏ СЂР°Р· РЅР° РїСЂРѕС†РµСЃСЃ, РїРѕСЌС‚РѕРјСѓ СЃРјР°С…РЅСѓС‚РѕРµ РїСЂРёР»РѕР¶РµРЅРёРµ Р·Р°РєСЂС‹РІР°РµРј С†РµР»РёРєРѕРј.
+    // Окно Slint поднимается раз на процесс, поэтому смахнутое приложение закрываем целиком.
     @Override
     public void onTaskRemoved(Intent root) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.cancel(ID);
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        if (session != null) {
+            session.release();
+            session = null;
+        }
+        playing = false;
+        releaseFocusAndNoisy();
         android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     @Override
     public void onDestroy() {
-        running = null;
+        if (running == this) {
+            running = null;
+        }
+        releaseFocusAndNoisy();
     }
 
     @Override

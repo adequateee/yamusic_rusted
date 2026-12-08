@@ -15,8 +15,9 @@ pub(super) fn load_track(api: Option<&Api>, vk: Option<&crate::vk_api::VkApi>, t
     if crate::vk_api::is_vk_track(&t.id) {
         let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
         let (buf, format) = vk.open_track(&t.id)?;
-        let dec = Decoded::open(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
-        return Ok((buf, dec, format));
+        let (reader, ctrl) = buf.controlled_reader();
+        let dec = Decoded::open(reader).map_err(|e| format!("не удалось декодировать: {e}"))?;
+        return Ok((buf, dec, ctrl, format));
     }
     let api = api.ok_or_else(|| "Войдите в Яндекс Музыку".to_string())?;
     let link = api.stream_url(&t.id, quality)?;
@@ -34,8 +35,9 @@ fn open_track(api: &Api, t: &Track, link: StreamUrl) -> Res<Audio> {
     let (first, format) = (api.open_from(&link.url, 0)?, link.format.clone());
     let (again, id) = (api.clone(), t.id.clone());
     let buf = Buf::download(first, move |from| again.open_from(&again.stream_again(&id, &link)?, from))?;
-    let dec = Decoded::open_stream(buf.reader(), expect_flac).map_err(|e| format!("не удалось декодировать: {e}"))?;
-    Ok((buf, dec, format))
+    let (reader, ctrl) = buf.controlled_reader();
+    let dec = Decoded::open_stream(reader, expect_flac).map_err(|e| format!("не удалось декодировать: {e}"))?;
+    Ok((buf, dec, ctrl, format))
 }
 
 impl Engine {
@@ -108,7 +110,7 @@ impl Engine {
         });
     }
 
-    pub(super) fn play_loaded(&mut self, (buf, src, format): Audio) {
+    pub(super) fn play_loaded(&mut self, (buf, src, ctrl, format): Audio) {
         let Some(t) = self.q.current.clone() else { return };
         if !self.ensure_audio() {
             self.error("Не найдено аудиоустройство");
@@ -117,11 +119,18 @@ impl Engine {
         }
         let (sr, ch) = (rodio::Source::sample_rate(&src), rodio::Source::channels(&src));
         let fade_in = std::mem::take(&mut self.fade_in);
-        let src = self.source(src, fade_in);
+        self.cancel_playback();
+        let src = self.source(src, Some(ctrl.clone()), fade_in);
         let vol = self.gain();
         let paused = self.paused;
-        if let Some(sink) = self.sink() {
-            sink.clear();
+        if let Some((out, sink)) = &mut self.audio {
+            if out.broken() {
+                self.drop_audio();
+                self.error("Не найдено аудиоустройство");
+                self.sh().loading = false;
+                return;
+            }
+            *sink = out.sink();
             sink.set_volume(vol);
             sink.append(src);
             if paused {
@@ -129,6 +138,7 @@ impl Engine {
             } else {
                 sink.play()
             }
+            self.playback_ctrl = Some(ctrl);
         }
         let buf_for_analysis = buf.clone();
         self.current_buf = Some(buf);

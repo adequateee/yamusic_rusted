@@ -1,7 +1,7 @@
 # Каждый push и PR: clippy, тесты и сборки в артефактах: exe для Windows, .deb, .rpm и
 # AppImage для Linux (x86_64 и aarch64), APK для Android. Тег v* (например v1.0.1): то же
 # и релиз со всеми файлами. Его создаёт отдельное задание после всех сборок. Встроенная
-# обновлялка на Windows ищет в релизе yamusic-rs.exe, на Android — APK.
+# обновлялка на Windows ищет в релизе yamusic_rusted.exe, на Android — APK.
 name: Сборка
 
 on:
@@ -38,13 +38,13 @@ jobs:
 
       - name: SHA-256
         shell: pwsh
-        run: (Get-FileHash target/release/yamusic-rs.exe -Algorithm SHA256).Hash.ToLower()
+        run: (Get-FileHash target/release/yamusic_rusted.exe -Algorithm SHA256).Hash.ToLower()
 
-      # Без zip: из артефактов скачивается сразу yamusic-rs.exe.
+      # Без zip: из артефактов скачивается сразу yamusic_rusted.exe.
       - uses: actions/upload-artifact@v7
         with:
-          name: yamusic-rs-exe
-          path: target/release/yamusic-rs.exe
+          name: yamusic_rusted-exe
+          path: target/release/yamusic_rusted.exe
           archive: false
 
   # Ubuntu 22.04 — самая старая glibc (2.35) среди поддерживаемых: собранное здесь
@@ -82,13 +82,13 @@ jobs:
           echo "rpm=$(ls target/generate-rpm/*.rpm)" >> "$GITHUB_OUTPUT"
 
       - name: SHA-256
-        run: sha256sum target/release/yamusic-rs target/appimage/*.AppImage ${{ steps.pkg.outputs.deb }} ${{ steps.pkg.outputs.rpm }}
+        run: sha256sum target/release/yamusic_rusted target/appimage/*.AppImage ${{ steps.pkg.outputs.deb }} ${{ steps.pkg.outputs.rpm }}
 
       # По файлу на артефакт: без zip каждый скачивается как есть.
       - uses: actions/upload-artifact@v7
         with:
           name: appimage-x86_64
-          path: target/appimage/yamusic-rs-x86_64.AppImage
+          path: target/appimage/yamusic_rusted-x86_64.AppImage
           archive: false
       - uses: actions/upload-artifact@v7
         with:
@@ -130,12 +130,12 @@ jobs:
           echo "rpm=$(ls target/generate-rpm/*.rpm)" >> "$GITHUB_OUTPUT"
 
       - name: SHA-256
-        run: sha256sum target/release/yamusic-rs target/appimage/*.AppImage ${{ steps.pkg.outputs.deb }} ${{ steps.pkg.outputs.rpm }}
+        run: sha256sum target/release/yamusic_rusted target/appimage/*.AppImage ${{ steps.pkg.outputs.deb }} ${{ steps.pkg.outputs.rpm }}
 
       - uses: actions/upload-artifact@v7
         with:
           name: appimage-aarch64
-          path: target/appimage/yamusic-rs-aarch64.AppImage
+          path: target/appimage/yamusic_rusted-aarch64.AppImage
           archive: false
       - uses: actions/upload-artifact@v7
         with:
@@ -188,12 +188,12 @@ jobs:
         run: tools/apk.sh
 
       - name: SHA-256
-        run: sha256sum target/apk/yamusic-rs-arm64-v8a.apk
+        run: sha256sum target/apk/yamusic_rusted-arm64-v8a.apk
 
       - uses: actions/upload-artifact@v7
         with:
           name: apk-arm64-v8a
-          path: target/apk/yamusic-rs-arm64-v8a.apk
+          path: target/apk/yamusic_rusted-arm64-v8a.apk
           archive: false
 
   release:
@@ -214,13 +214,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          prev=$(gh release view --json tagName --jq .tagName)
-          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" -f previous_tag_name="$prev" --jq .body > notes.md
-          # Свои коммиты, без PR: заголовок «… (#N)» ставит squash-слияние PR, «X.Y.Z» — коммит версии.
-          gh api "repos/$GH_REPO/compare/$prev...$GITHUB_REF_NAME" --paginate --jq '.commits[]
-            | (.commit.message | split("\n")[0]) as $t
-            | select(($t | test("\\(#[0-9]+\\)")) or ($t | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | not)
-            | "* \($t) by @\(.author.login // .commit.author.name) in \(.html_url)"' > own.md
+          prev=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          if [ -n "$prev" ]; then
+            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" -f previous_tag_name="$prev" --jq .body > notes.md
+            # Свои коммиты, без PR: заголовок «… (#N)» ставит squash-слияние PR, «X.Y.Z» — коммит версии.
+            gh api "repos/$GH_REPO/compare/$prev...$GITHUB_REF_NAME" --paginate --jq '.commits[]
+              | (.commit.message | split("\n")[0]) as $t
+              | select(($t | test("\\(#[0-9]+\\)")) or ($t | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | not)
+              | "* \($t) by @\(.author.login // .commit.author.name) in \(.html_url)"' > own.md
+          else
+            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
+            : > own.md
+          fi
           python3 - <<'EOF'
           notes = open('notes.md', encoding='utf8').read()
           own = open('own.md', encoding='utf8').read().strip()

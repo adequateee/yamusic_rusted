@@ -116,12 +116,12 @@ impl TrackAnalysis {
 pub fn analyze_buf(
     track_id: &str,
     buf: &Arc<Buf>,
-    cancel: &AtomicBool,
+    cancel: &Arc<AtomicBool>,
 ) -> Option<TrackAnalysis> {
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
-    let mut dec = Decoded::open(buf.reader()).ok()?;
+    let mut dec = Decoded::open(buf.reader_with_cancel(cancel.clone())).ok()?;
     let sample_rate = dec.sample_rate().max(1);
     let channels = dec.channels().max(1);
     let max_in_frames = (sample_rate as usize).saturating_mul(MAX_ANALYZE_SECS);

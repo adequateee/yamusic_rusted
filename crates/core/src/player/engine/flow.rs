@@ -239,7 +239,7 @@ impl Engine {
                 self.fetch_batch();
             }
         }
-        if let Some(sink) = self.sink() {
+        if let Some(sink) = self.live_sink() {
             sink.play();
         }
     }
@@ -276,9 +276,7 @@ impl Engine {
 
     pub(super) fn prev(&mut self) {
         if self.loaded && self.pos() > 4.0 {
-            if let Some(s) = self.sink() {
-                let _ = s.try_seek(Duration::ZERO);
-            }
+            let _ = self.seek_sink(Duration::ZERO);
             return;
         }
         if let Some(p) = self.q.pop_prev() {
@@ -287,9 +285,7 @@ impl Engine {
             self.q.current = Some(p);
             self.start_current();
         } else if self.loaded {
-            if let Some(s) = self.sink() {
-                let _ = s.try_seek(Duration::ZERO);
-            }
+            let _ = self.seek_sink(Duration::ZERO);
         }
     }
 

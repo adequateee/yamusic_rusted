@@ -6,6 +6,8 @@
 # Результат: target/apk/yamusic_rusted-arm64-v8a.apk.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+KS=""
+trap 'rm -f "${KS:-}"' EXIT
 
 : "${ANDROID_HOME:?ANDROID_HOME не задан}"
 : "${JAVA_HOME:?JAVA_HOME не задан}"
@@ -14,7 +16,23 @@ NDK=$(latest "$ANDROID_HOME/ndk")
 BT=$(latest "$ANDROID_HOME/build-tools")
 # Как targetSdkVersion в манифесте: у раннера самая новая платформа бывает предварительной.
 PLATFORM="$ANDROID_HOME/platforms/android-35"
-[ -d "$PLATFORM" ] || PLATFORM=$(ls -d "$ANDROID_HOME"/platforms/android-*/ | sed 's:/$::' | sort -t- -k2 -n | tail -1)
+if [ ! -d "$PLATFORM" ]; then
+  PLATFORM_NAME=$(for d in "$ANDROID_HOME"/platforms/android-*/; do
+    [ -d "$d" ] || continue
+    base=$(basename "$d")
+    case "$base" in
+      android-[0-9]*)
+        num="${base#android-}"
+        case "$num" in
+          *[!0-9]*) ;;
+          *) printf '%s\n' "$base" ;;
+        esac
+        ;;
+    esac
+  done | sort -t- -k2 -n | tail -1)
+  [ -n "$PLATFORM_NAME" ] || { echo "Не найдена числовая платформа Android SDK в $ANDROID_HOME/platforms" >&2; exit 1; }
+  PLATFORM="$ANDROID_HOME/platforms/$PLATFORM_NAME"
+fi
 
 ABI=arm64-v8a
 TRIPLE=aarch64-linux-android
@@ -54,7 +72,8 @@ APK="$OUT/yamusic_rusted-$ABI.apk"
 SIGN="--v1-signing-enabled true"
 if [ -n "${ANDROID_KEYSTORE:-}" ]; then
   KS="$OUT/release.keystore"
-  echo "$ANDROID_KEYSTORE" | base64 -d > "$KS"
+  install -m 600 /dev/null "$KS"
+  printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$KS"
   "$BT/apksigner" sign $SIGN --ks "$KS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --ks-key-alias "$ANDROID_KEY_ALIAS" --out "$APK" "$OUT/aligned.apk"
   rm -f "$KS"
 else

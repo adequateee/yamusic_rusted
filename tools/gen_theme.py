@@ -25,10 +25,17 @@ def parse_color(s):
     m = re.fullmatch(r"(rgba?|hsla?)\(([^)]*)\)", s)
     if not m:
         raise ValueError(s)
-    parts = [p.strip() for p in m.group(2).replace("/", ",").split(",")]
-    a = float(parts[3]) if len(parts) > 3 else 1
+    raw = m.group(2).strip()
+    if "," in raw:
+        parts = [p.strip() for p in raw.replace("/", ",").split(",") if p.strip()]
+    else:
+        parts = [p for p in re.split(r"[\s/]+", raw) if p]
+    if len(parts) > 3:
+        a = float(parts[3][:-1]) / 100 if parts[3].endswith("%") else float(parts[3])
+    else:
+        a = 1.0
     if m.group(1).startswith("rgb"):
-        r, g, b = (round(float(p)) for p in parts[:3])
+        r, g, b = (round(float(p[:-1]) * 2.55) if p.endswith("%") else round(float(p)) for p in parts[:3])
     else:
         hh = float(parts[0].rstrip("deg")) / 360
         ss = float(parts[1].rstrip("%")) / 100
@@ -132,8 +139,14 @@ def main():
         px = rem(root[k])
         if px:
             out.append(f"    out property <length> {k[5:]}: {px};")
-    dur = root.get("--ym-duration-transition", "0.3s")
-    out.append(f"    out property <duration> duration-transition: {float(dur[:-1]) * 1000:g}ms;")
+    dur = root.get("--ym-duration-transition", "0.3s").strip()
+    if dur.endswith("ms"):
+        dur_ms = float(dur[:-2])
+    elif dur.endswith("s"):
+        dur_ms = float(dur[:-1]) * 1000
+    else:
+        raise ValueError(dur)
+    out.append(f"    out property <duration> duration-transition: {dur_ms:g}ms;")
     out.append("}")
     pathlib.Path(__file__).resolve().parent.parent.joinpath("ui", "theme.slint").write_text("\n".join(out) + "\n", encoding="utf8")
     print("ok", len(out))

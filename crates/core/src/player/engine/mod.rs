@@ -23,7 +23,7 @@ use crate::audio::decode::Decoded;
 use crate::audio::eq::EqParams;
 use crate::audio::fade::FadeOut;
 use crate::audio::output::Output;
-use crate::audio::stream::Buf;
+use crate::audio::stream::{Buf, ReaderControl};
 use crate::config::log;
 
 use super::queue::QueueState;
@@ -61,8 +61,10 @@ pub(super) struct Engine {
     notify: Notify,
     eq: Arc<EqParams>,
     audio: Option<(Output, Sink)>,
+    playback_ctrl: Option<Arc<ReaderControl>>,
     fade_out: Arc<FadeOut>,
     fading: Option<Sink>,
+    fading_ctrl: Option<Arc<ReaderControl>>,
     crossfade: Duration,
     fade_in: Duration,
     #[cfg(windows)]
@@ -79,7 +81,7 @@ pub(super) struct Engine {
     wave: WaveTracker,
     current_buf: Option<Arc<Buf>>,
     analysis_cache: HashMap<String, TrackAnalysis>,
-    analysis_cancel: Option<Arc<AtomicBool>>,
+    analysis_cancel: Option<(Arc<AtomicBool>, Arc<Buf>)>,
     vk_mix_seen: HashSet<String>,
     vk_mix_offset: usize,
     resume_at: Option<(String, f32)>,
@@ -125,6 +127,7 @@ impl Engine {
             notify,
             eq,
             audio: None,
+            playback_ctrl: None,
             #[cfg(windows)]
             out_name: None,
             #[cfg(windows)]
@@ -161,6 +164,7 @@ impl Engine {
             handled_seek: 0,
             fade_out: Arc::default(),
             fading: None,
+            fading_ctrl: None,
             crossfade: Duration::ZERO,
             fade_in: Duration::ZERO,
         }
@@ -234,8 +238,9 @@ impl Engine {
     }
 
     pub(super) fn cancel_analysis(&mut self) {
-        if let Some(flag) = self.analysis_cancel.take() {
-            flag.store(true, Ordering::Relaxed);
+        if let Some((flag, buf)) = self.analysis_cancel.take() {
+            flag.store(true, Ordering::SeqCst);
+            buf.wake_readers();
         }
     }
 
@@ -255,7 +260,7 @@ impl Engine {
             ..Default::default()
         });
         let cancel = Arc::new(AtomicBool::new(false));
-        self.analysis_cancel = Some(cancel.clone());
+        self.analysis_cancel = Some((cancel.clone(), buf.clone()));
         let tx = self.tx.clone();
         let _ = thread::Builder::new().name("analyze".into()).spawn(move || {
             let res = crate::audio::analyze::analyze_buf(&id, &buf, &cancel);
@@ -320,7 +325,7 @@ impl Engine {
             }
         }
         if self.fading.as_ref().is_some_and(|s| s.empty()) {
-            self.fading = None;
+            self.drop_fading();
         }
         if self.crossfade_due() {
             self.start_crossfade();
@@ -369,12 +374,24 @@ impl Engine {
 
     fn replay(&mut self) -> bool {
         let Some(buf) = self.current_buf.clone() else { return false };
-        let Ok(src) = Decoded::open(buf.reader()) else { return false };
-        let src = self.source(src, Duration::ZERO);
-        if let Some(sink) = self.sink() {
-            sink.append(src);
-            sink.play();
+        if !self.ensure_audio() {
+            return false;
         }
+        let (reader, ctrl) = buf.controlled_reader();
+        let Ok(src) = Decoded::open(reader) else { return false };
+        self.cancel_playback();
+        let src = self.source(src, Some(ctrl.clone()), Duration::ZERO);
+        let vol = self.gain();
+        let Some((out, sink)) = &mut self.audio else { return false };
+        if out.broken() {
+            self.drop_audio();
+            return false;
+        }
+        *sink = out.sink();
+        sink.set_volume(vol);
+        sink.append(src);
+        sink.play();
+        self.playback_ctrl = Some(ctrl);
         true
     }
 
@@ -599,16 +616,16 @@ impl Engine {
                     l.stop();
                     l.pause = true;
                 }
-                self.fading = None;
+                self.drop_fading();
                 #[cfg(target_os = "android")]
                 {
                     if self.loaded {
                         self.held_pos = Some(self.pos());
                     }
-                    self.audio = None;
+                    self.drop_audio();
                 }
                 #[cfg(not(target_os = "android"))]
-                if let Some(sink) = self.sink() {
+                if let Some(sink) = self.live_sink() {
                     sink.pause();
                 }
                 self.publish_soon();
@@ -624,14 +641,17 @@ impl Engine {
                 if let Some(l) = &mut self.wave.listen {
                     l.seek = true;
                 }
-                self.fading = None;
+                self.drop_fading();
                 if self.loaded {
-                    if let Some(s) = self.sink() {
-                        if let Err(e) = s.try_seek(Duration::from_secs_f32(sec.max(0.0))) {
+                    let target = sec.max(0.0);
+                    if self.audio.is_some() {
+                        if let Err(e) = self.seek_sink(Duration::from_secs_f32(target)) {
                             log(format!("seek: {e:?}"));
+                        } else if self.audio.is_none() {
+                            self.held_pos = Some(target);
                         }
                     } else if self.held_pos.is_some() {
-                        self.held_pos = Some(sec.max(0.0));
+                        self.held_pos = Some(target);
                     }
                 }
                 self.publish_soon();

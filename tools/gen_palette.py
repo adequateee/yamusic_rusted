@@ -1,4 +1,4 @@
-"""Собирает src/palette.rs — палитры фона «Моей волны» из бандла официального приложения.
+"""Собирает crates/core/src/data/palette.rs — палитры фона «Моей волны» из бандла официального приложения.
 
 Запуск: python tools/gen_palette.py <папка с распакованным app.asar>/app/_next/static/chunks
 """
@@ -54,5 +54,5 @@ for b in light:
     out.append('    ("%s", %d, %d),' % (b["name"], b["start"], b["end"]))
 out.append("];")
 out.append("")
-pathlib.Path(__file__).resolve().parent.parent.joinpath("src", "palette.rs").write_text("\n".join(out) + "\n", encoding="utf8")
+pathlib.Path(__file__).resolve().parent.parent.joinpath("crates", "core", "src", "data", "palette.rs").write_text("\n".join(out) + "\n", encoding="utf8")
 print("ok", len(buckets))

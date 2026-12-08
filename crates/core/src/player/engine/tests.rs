@@ -66,7 +66,7 @@ fn excellent_quality_opens_flac_and_falls_back_to_playable_mp3() {
             }
         });
         let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
-        let (_, mut decoder, label) = load_track(Some(&api), None, &track, 0).unwrap();
+        let (_, mut decoder, _, label) = load_track(Some(&api), None, &track, 0).unwrap();
         assert_eq!(label, expected);
         assert!(decoder.next().is_some());
         let requests = worker.join().unwrap();
@@ -119,7 +119,10 @@ fn changing_quality_discards_ready_and_inflight_prefetch() {
     let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
     let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
     let buf = Buf::from_bytes(include_bytes!("../../../tests/fixtures/silence.mp3"));
-    let audio = || (buf.clone(), Decoded::open(buf.reader()).unwrap(), "MP3".into());
+    let audio = || {
+        let (reader, ctrl) = buf.controlled_reader();
+        (buf.clone(), Decoded::open(reader).unwrap(), ctrl, "MP3".into())
+    };
     let mut key = PrefetchKey::current(&track.id);
     key.quality = key.quality.wrapping_add(1);
     engine.q.queue.push_back(track.clone());

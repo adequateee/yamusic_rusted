@@ -954,7 +954,7 @@ fn action(b: usize, n: i32) {
 // ---------- поиск ----------
 
 fn search_edited(text: String, delay: Duration) {
-    with(|s| {
+    let immediate = with(|s| {
         s.search_seq += 1;
         let seq = s.search_seq;
         let text = text.trim().to_string();
@@ -964,7 +964,7 @@ fn search_edited(text: String, delay: Duration) {
                 e.data = s.cache.get(&e.key).cloned();
                 s.show();
             }
-            return;
+            return None;
         }
         let is_vk = s.stack.last().is_some_and(|e| e.key == Key::VkSearch) || s.vk_mode;
         let run = move || {
@@ -991,11 +991,16 @@ fn search_edited(text: String, delay: Duration) {
         };
         if delay.is_zero() {
             s.search_timer.stop();
-            run();
+            Some(run)
         } else {
             s.search_timer.start(slint::TimerMode::SingleShot, delay, run);
+            None
         }
-    });
+    })
+    .flatten();
+    if let Some(run) = immediate {
+        run();
+    }
 }
 
 // ---------- модели для Slint ----------

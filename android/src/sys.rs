@@ -5,6 +5,7 @@ use jni::objects::{JClass, JObject, JString, JValue};
 use jni::JNIEnv;
 use slint::android::AndroidApp;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 static APP: OnceLock<AndroidApp> = OnceLock::new();
@@ -183,6 +184,27 @@ pub fn storage_permission() -> bool {
     .unwrap_or(false)
 }
 
+/// Запрашивает `POST_NOTIFICATIONS` один раз на Android 13+ (requestCode = 2).
+pub fn request_notification_permission_once() {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if ASKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    with_env(|env, activity| {
+        let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+        if sdk < 33 {
+            return Ok(());
+        }
+        let perm = env.new_string("android.permission.POST_NOTIFICATIONS")?;
+        let granted = env.call_method(activity, "checkSelfPermission", "(Ljava/lang/String;)I", &[JValue::Object(&perm)])?.i()? == 0;
+        if !granted {
+            let perms = env.new_object_array(1, "java/lang/String", &perm)?;
+            env.call_method(activity, "requestPermissions", "([Ljava/lang/String;I)V", &[JValue::Object(&perms), JValue::Int(2)])?;
+        }
+        Ok(())
+    });
+}
+
 /// Включена ли тёмная тема системы.
 pub fn night_mode() -> bool {
     with_env(|env, activity| {
@@ -233,7 +255,7 @@ pub(crate) fn with_env<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
     let mut env = vm.attach_current_thread_permanently().ok()?;
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-    let res = f(&mut env, &activity);
+    let res = env.with_local_frame(32, |env| f(env, &activity));
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_clear();
     }
