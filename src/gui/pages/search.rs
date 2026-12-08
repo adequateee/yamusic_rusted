@@ -1,6 +1,61 @@
 //! Страница поиска.
 
+use serde::{Deserialize, Serialize};
+
 use super::super::*;
+
+const VK_HISTORY_LIMIT: usize = 30;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct VkSearchHistoryItem {
+    title: String,
+    subtitle: String,
+    cover: Option<String>,
+    target: String,
+}
+
+fn vk_history_path() -> std::path::PathBuf {
+    yamusic_core::config::dir().join("vk-search-history.json")
+}
+
+fn load_vk_history() -> Vec<VkSearchHistoryItem> {
+    std::fs::read_to_string(vk_history_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_vk_history(items: &[VkSearchHistoryItem]) {
+    if let Ok(json) = serde_json::to_string_pretty(items) {
+        let _ = std::fs::write(vk_history_path(), json);
+    }
+}
+
+fn push_vk_history(items: &mut Vec<VkSearchHistoryItem>, entry: VkSearchHistoryItem) {
+    let key = entry.target.to_lowercase();
+    items.retain(|x| x.target.to_lowercase() != key);
+    items.insert(0, entry);
+    if items.len() > VK_HISTORY_LIMIT {
+        items.truncate(VK_HISTORY_LIMIT);
+    }
+}
+
+fn vk_history_cards(items: &[VkSearchHistoryItem]) -> Vec<Card> {
+    items
+        .iter()
+        .map(|h| Card {
+            title: h.title.clone(),
+            subtitle: h.subtitle.clone(),
+            year: String::new(),
+            likes: None,
+            covers: h.cover.clone().into_iter().collect(),
+            round: false,
+            explicit: false,
+            target: h.target.clone(),
+            kind: String::new(),
+        })
+        .collect()
+}
 
 impl Ctx {
     pub(in crate::gui) fn refresh_search(self: &Rc<Self>) {
@@ -25,7 +80,12 @@ impl Ctx {
                 app.set_search_mixes(self.card_model("search-mixes", &l.mixes, 112.0));
                 app.set_search_missed(self.card_model("search-missed", &l.missed, 186.0));
                 app.set_search_newpl(self.card_model("search-newpl", &l.new_playlists, 186.0));
-                app.set_search_history(self.card_model("search-history", &l.history, 186.0));
+                if app.get_vk_mode() {
+                    let hist = vk_history_cards(&load_vk_history());
+                    app.set_search_history(self.card_model("search-history", &hist, 186.0));
+                } else {
+                    app.set_search_history(self.card_model("search-history", &l.history, 186.0));
+                }
                 let tracks: Vec<Track> = l.chart.iter().map(|c| c.track.clone()).collect();
                 let rows = Rc::new(VecModel::from(
                     l.chart
@@ -161,10 +221,67 @@ impl Ctx {
                 app.set_sr_albums(self.card_model("sr-albums", &albums, 186.0));
                 app.set_sr_playlists(self.card_model("sr-playlists", &pls, 186.0));
                 self.st.borrow_mut().results = s.tracks.clone();
+                if key.starts_with("vk:search:") && (!s.tracks.is_empty() || !s.playlists.is_empty()) {
+                    let query = key.splitn(4, ':').nth(3).unwrap_or("").trim();
+                    if query.chars().count() >= 2 {
+                        let cover = s
+                            .tracks
+                            .iter()
+                            .find_map(|t| t.cover.clone())
+                            .or_else(|| s.playlists.iter().find_map(|p| p.covers.first().cloned()));
+                        let mut hist = load_vk_history();
+                        push_vk_history(
+                            &mut hist,
+                            VkSearchHistoryItem {
+                                title: query.to_string(),
+                                subtitle: "Поиск VK".into(),
+                                cover,
+                                target: format!("tag:{query}"),
+                            },
+                        );
+                        save_vk_history(&hist);
+                        let cards = vk_history_cards(&hist);
+                        app.set_search_history(self.card_model("search-history", &cards, 186.0));
+                    }
+                }
             }
         }
     }
 
     // ---------- исполнитель ----------
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vk_search_history_deduplicates_and_caps() {
+        let mut items = Vec::new();
+        for i in 0..35 {
+            push_vk_history(
+                &mut items,
+                VkSearchHistoryItem {
+                    title: format!("Query {i}"),
+                    subtitle: "Поиск VK".into(),
+                    cover: None,
+                    target: format!("tag:Query {i}"),
+                },
+            );
+        }
+        assert_eq!(items.len(), VK_HISTORY_LIMIT);
+        assert_eq!(items[0].title, "Query 34");
+        push_vk_history(
+            &mut items,
+            VkSearchHistoryItem {
+                title: "query 20".into(),
+                subtitle: "Поиск VK".into(),
+                cover: None,
+                target: "tag:query 20".into(),
+            },
+        );
+        assert_eq!(items.len(), VK_HISTORY_LIMIT);
+        assert_eq!(items[0].title, "query 20");
+    }
 }
