@@ -7,7 +7,6 @@
 **Неофициальный клиент Яндекс Музыки и VK Музыки на Rust (Slint + CPU Skia) для Windows, Linux и Android: один бинарник без Chromium и Electron.**
 
 [![Релиз](https://img.shields.io/github/v/release/adequateee/yamusic_rusted?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=ffd60a&labelColor=1c1c1f)](https://github.com/adequateee/yamusic_rusted/releases/latest)
-[![Сборка CI](https://img.shields.io/github/actions/workflow/status/adequateee/yamusic_rusted/build.yml?branch=main&label=CI&labelColor=1c1c1f)](https://github.com/adequateee/yamusic_rusted/actions)
 ![Платформы](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20Android-2b2b30?labelColor=1c1c1f)
 [![GPL-3.0](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-GPL--3.0-2b2b30?labelColor=1c1c1f)](LICENSE)
 
