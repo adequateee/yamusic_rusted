@@ -169,10 +169,7 @@ fn card_from_playlist(p: &Playlist) -> Card {
 }
 
 fn track_link(t: &Track) -> String {
-    match &t.album_id {
-        Some(a) => format!("https://music.yandex.ru/album/{a}/track/{}", t.id),
-        None => format!("https://music.yandex.ru/track/{}", t.id),
-    }
+    yamusic_core::api::links::track_link(t)
 }
 
 /// Код для вставки плеера на сайт, как в окне «HTML-код» оригинала.

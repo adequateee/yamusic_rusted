@@ -444,18 +444,7 @@ fn quality_index(q: u8) -> i32 {
 }
 
 pub(crate) fn track_link(t: &Track) -> String {
-    if crate::vk_api::is_vk_track(&t.id) {
-        let mut parts = t.id.strip_prefix("vk:").unwrap_or(&t.id).splitn(3, '_');
-        let owner = parts.next().unwrap_or("");
-        let id = parts.next().unwrap_or("");
-        if !owner.is_empty() && !id.is_empty() {
-            return format!("https://vk.com/audio{owner}_{id}");
-        }
-    }
-    match &t.album_id {
-        Some(a) => format!("https://music.yandex.ru/album/{a}/track/{}", t.id),
-        None => format!("https://music.yandex.ru/track/{}", t.id),
-    }
+    yamusic_core::api::links::track_link(t)
 }
 
 fn tick_sleep(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {

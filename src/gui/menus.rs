@@ -511,6 +511,13 @@ impl Ctx {
                 self.toast("Ссылка скопирована");
             }
             "share-html" => {
+                if crate::vk_api::is_vk_track(&t.id) {
+                    let url = track_link(&t);
+                    let label = if t.artists.is_empty() { t.title.clone() } else { format!("{} — {}", t.artists, t.title) };
+                    sys::copy_text(&format!("<a href=\"{url}\">{label}</a>"));
+                    self.toast("HTML-код скопирован");
+                    return;
+                }
                 let frame = match &t.album_id {
                     Some(a) => format!("album/{a}/track/{}", t.id),
                     None => format!("track/{}", t.id),

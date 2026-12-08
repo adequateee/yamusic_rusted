@@ -584,6 +584,20 @@ impl Ctx {
     pub(in crate::gui) fn list_link(&self, html: bool) -> Option<String> {
         let data = self.list()?;
         let Data::List(l) = &*data else { return None };
+        if let Some(p) = &l.playlist {
+            if p.uid.starts_with("vk_") {
+                let url = yamusic_core::api::links::vk_playlist_link(&p.uid, &p.kind);
+                return Some(if html { format!("<a href=\"{url}\">{}</a>", l.title) } else { url });
+            }
+        }
+        if self.st.borrow().list_key.as_deref() == Some("vk:likes") {
+            let vk_uid = self.st.borrow().net.as_ref().and_then(|n| n.vk()).map(|v| v.uid().to_string()).unwrap_or_default();
+            if !vk_uid.is_empty() {
+                let url = format!("https://vk.com/audios{vk_uid}");
+                return Some(if html { format!("<a href=\"{url}\">{}</a>", l.title) } else { url });
+            }
+            return None;
+        }
         let uid = self.st.borrow().uid.clone();
         let (page, frame) = match (&l.playlist, &l.album) {
             (Some(p), _) => {
