@@ -129,21 +129,8 @@ impl Ctx {
                     let track_model = if sec.tracks.is_empty() {
                         ModelRc::default()
                     } else {
-                        let items: Vec<TrackItem> = sec.tracks.iter().map(|t| self.track_item(t)).collect();
-                        let m = Rc::new(VecModel::from(items));
-                        let size = self.size_for(40.0);
-                        for (ti, t) in sec.tracks.iter().enumerate() {
-                            let Some(uri) = t.cover.as_deref() else { continue };
-                            let mc = m.clone();
-                            self.images.get(&crate::api::pic(uri, size), size, move |img| {
-                                if let Some(mut row) = mc.row_data(ti) {
-                                    row.cover = img.clone();
-                                    mc.set_row_data(ti, row);
-                                }
-                            });
-                        }
                         self.st.borrow_mut().vk_section_tracks.insert(block.clone(), (sec.title.clone(), sec.tracks.clone()));
-                        ModelRc::from(m)
+                        self.track_model(&sec.tracks)
                     };
                     vk_secs.push(VkSearchSection {
                         title: sec.title.clone().into(),

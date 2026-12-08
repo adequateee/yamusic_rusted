@@ -143,6 +143,14 @@ impl Ctx {
     }
 }
 
+pub(super) fn reset() {
+    TA.with(|a| {
+        let mut a = a.borrow_mut();
+        a.0 = a.0.wrapping_add(1);
+        a.1 = None;
+    });
+}
+
 pub(super) fn register(app: &App) {
     // Ссылка в окне одна (альбом), поэтому номер строки не нужен.
     app.on_track_about_link(|_| with_ctx(|c| c.track_about_link()));

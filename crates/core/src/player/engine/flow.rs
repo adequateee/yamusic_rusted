@@ -318,7 +318,7 @@ impl Engine {
         self.ynison_at = Instant::now();
         let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) else { return };
         let _ = self.bg.send(Box::new(move || {
-            if let Err(e) = crate::api::ynison::publish(api.token(), &crate::api::ynison::device_id(), &now) {
+            if let Err(e) = crate::api::ynison::publish(&api.token(), &crate::api::ynison::device_id(), &now) {
                 log(format!("ynison: {e}"));
             }
         }));

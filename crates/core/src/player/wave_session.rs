@@ -120,7 +120,8 @@ pub(super) struct Resume {
 }
 
 pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
-    let p = crate::api::ynison::playing(api.token(), &crate::api::ynison::device_id())?;
+    let token = api.token();
+    let p = crate::api::ynison::playing(&token, &crate::api::ynison::device_id())?;
     let Some(current) = p.track_id() else { return Ok(None) };
     // Волна дальше подберёт треки сама, из её очереди нужен только текущий.
     let ids = if p.entity_type == "RADIO" { vec![current.to_string()] } else { p.track_ids.clone() };

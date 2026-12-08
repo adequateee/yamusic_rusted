@@ -20,6 +20,7 @@ impl Ctx {
 
 
     pub(super) fn load_cover_big(self: &Rc<Self>) {
+        self.ui().global::<App>().set_cover_big(Image::default());
         let Some(t) = self.player.state().track else { return };
         let size = self.size_for(400.0);
         let Some(url) = crate::covers::track_url(&t, size) else { return };
@@ -132,7 +133,10 @@ impl Ctx {
         let active = if (start > 0.0 && pos < start) || end.is_some_and(|e| pos > e) {
             None
         } else {
-            st.lyrics.iter().position(|l| pos >= l.from && l.to.is_none_or(|to| to >= pos))
+            st.lyrics
+                .iter()
+                .rposition(|l| pos >= l.from)
+                .filter(|&i| st.lyrics[i].to.is_none_or(|to| to >= pos))
         };
         if let Some(i) = active {
             st.lyric_target = i as i32;

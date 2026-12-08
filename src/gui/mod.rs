@@ -22,7 +22,7 @@ use crate::api::{album_kind_word, Album, Api, Card, Collection, Pin, Playlist, T
 use crate::config::{log, Config};
 use crate::net::{tracks_word, Data, ListData, Net};
 use crate::player::{After, Cmd, ListKind, Loudness, Player, Repeat, Source, Status};
-use crate::save::{list_dir, save_track, saved_already, Naming};
+use crate::save::{list_dir, save_track, save_vk_track, saved_already, Naming};
 use crate::sprites::Sprite;
 use crate::sys;
 use covers::Images;
@@ -157,6 +157,21 @@ fn track_link(t: &Track) -> String {
     yamusic_core::api::links::track_link(t)
 }
 
+pub(super) fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// Код для вставки плеера на сайт, как в окне «HTML-код» оригинала.
 fn iframe_code(path: &str, w: u32, h: u32, link: &str) -> String {
     format!(
@@ -192,7 +207,9 @@ impl Ctx {
                 ui.global::<App>().set_toast(SharedString::new());
             }
         });
-        self.st.borrow_mut().toast_timer = Some(t);
+        let mut st = self.st.borrow_mut();
+        st.toast_cover_gen = st.toast_cover_gen.wrapping_add(1);
+        st.toast_timer = Some(t);
     }
 
     /// «Сохранено: путь»: клик по тосту показывает файл в папке.
@@ -402,12 +419,15 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             grid_titles: HashMap::new(),
             grid: Vec::new(),
             grid_tab: 0,
+            landing_key: None,
+            landing_titles: HashMap::new(),
             net: None,
             ym_pins: Vec::new(),
             pins: Vec::new(),
             playlists: Vec::new(),
             albums: Vec::new(),
             coll_shown: None,
+            my_artists_top_shown: None,
             pl_tab: 0,
             album_tab: 0,
             list_key: None,
@@ -417,6 +437,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             forward: Vec::new(),
             track_id: None,
             toast_timer: None,
+            toast_cover_gen: 0,
+            cover_view_gen: 0,
             cards: HashMap::new(),
             search_shown: None,
             results_key: None,
@@ -511,8 +533,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let p = player.clone();
     app.on_cycle_repeat(move || {
         let s = p.state();
-        // В волне повторять можно только трек, как у оригинала: «нет ↔ трек».
-        let next = match (s.repeat, s.source.station().is_some()) {
+        // В волне / VK Миксе повторять можно только трек, как у оригинала: «нет ↔ трек».
+        let is_wave = s.source.station().is_some() || s.source == Source::VkMix;
+        let next = match (s.repeat, is_wave) {
             (Repeat::Off, true) => Repeat::One,
             (_, true) => Repeat::Off,
             (Repeat::Off, false) => Repeat::All,
@@ -1137,11 +1160,22 @@ fn register_extra(app: &App) {
             app.set_cover_view(Image::default());
             app.set_cover_open(true);
             let size = c.size_for(600.0);
+            let gen = {
+                let mut st = c.st.borrow_mut();
+                st.cover_view_gen = st.cover_view_gen.wrapping_add(1);
+                st.cover_view_gen
+            };
             let w = c.ui.clone();
             c.images.get(&crate::api::pic(&uri, size), size, move |img| {
-                if let Some(ui) = w.upgrade() {
-                    ui.global::<App>().set_cover_view(img.clone());
-                }
+                with_ctx(|c| {
+                    if c.st.borrow().cover_view_gen == gen {
+                        if let Some(ui) = w.upgrade() {
+                            if ui.global::<App>().get_cover_open() {
+                                ui.global::<App>().set_cover_view(img.clone());
+                            }
+                        }
+                    }
+                });
             });
         })
     });
@@ -1543,7 +1577,11 @@ fn collection_header_distinguishes_its_playback_queue() {
     let episodes = Ctx::list_id(&list, "new-episodes");
     list.kind = ListKind::Likes;
     let likes = Ctx::list_id(&list, "likes");
+    let vk_likes = Ctx::list_id(&list, "vk:likes");
     assert_ne!(dislikes, episodes);
     assert_ne!(dislikes, likes);
     assert_ne!(episodes, likes);
+    assert_ne!(likes, vk_likes);
+    assert_eq!(vk_likes, "vk:likes");
+    assert_eq!(escape_html("A & <B> \"C\" 'D'"), "A &amp; &lt;B&gt; &quot;C&quot; &#39;D&#39;");
 }

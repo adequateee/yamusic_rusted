@@ -398,7 +398,7 @@ component ListContent inherits TouchArea {
                         icon: Icons.more-small;
                         clicked => { App.open-list-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
                     }
-                    if likes && !App.list-vk: HeaderButton { icon: Icons.download-small; clicked => { App.list-download(); } }
+                    if likes: HeaderButton { icon: Icons.download-small; clicked => { App.list-download(); } }
                 }
                 // Не левее ряда кнопок, даже если замер подписей ошибся (#233).
                 Rectangle {

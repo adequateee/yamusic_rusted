@@ -179,6 +179,10 @@ impl Ctx {
             Ok(list) => {
                 let _ = slint::invoke_from_event_loop(move || {
                     with_ctx(|c| {
+                        if c.st.borrow().uid != uid {
+                            return;
+                        }
+                        c.st.borrow_mut().liked_artists = list.iter().map(|a| a.id.clone()).collect();
                         if c.ui().global::<App>().get_page() != Page::Artists {
                             return;
                         }
@@ -208,6 +212,10 @@ impl Ctx {
 
     pub(in crate::gui) fn show_my_top(self: &Rc<Self>) {
         let Some(data) = self.collection() else { return };
+        if self.st.borrow().my_artists_top_shown.as_ref().is_some_and(|d| Arc::ptr_eq(d, &data)) {
+            return;
+        }
+        self.st.borrow_mut().my_artists_top_shown = Some(data.clone());
         if let Data::Collection(c) = &*data {
             self.set_top_artists(c);
         }
@@ -293,10 +301,19 @@ impl Ctx {
         if let Some(uri) = c.stash.as_ref().and_then(|b| b.cover.as_deref()) {
             let size = self.size_for(58.0);
             let w = self.ui.clone();
+            let expected = self.st.borrow().coll_shown.clone();
             self.images.get(&crate::api::pic(uri, size), size, move |img| {
-                if let Some(ui) = w.upgrade() {
-                    ui.global::<App>().set_stash_cover(img.clone());
-                }
+                with_ctx(|c| {
+                    let same = match (&c.st.borrow().coll_shown, &expected) {
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        _ => false,
+                    };
+                    if same {
+                        if let Some(ui) = w.upgrade() {
+                            ui.global::<App>().set_stash_cover(img.clone());
+                        }
+                    }
+                });
             });
         }
         self.update_likes_current();
@@ -331,10 +348,19 @@ impl Ctx {
         if let Some(uri) = &c.likes_cover {
             let size = self.size_for(58.0);
             let w = self.ui.clone();
+            let expected = self.st.borrow().coll_shown.clone();
             self.images.get(&crate::api::pic(uri, size), size, move |img| {
-                if let Some(ui) = w.upgrade() {
-                    ui.global::<App>().set_likes_cover(img.clone());
-                }
+                with_ctx(|c| {
+                    let same = match (&c.st.borrow().coll_shown, &expected) {
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        _ => false,
+                    };
+                    if same {
+                        if let Some(ui) = w.upgrade() {
+                            ui.global::<App>().set_likes_cover(img.clone());
+                        }
+                    }
+                });
             });
         }
 
@@ -344,6 +370,7 @@ impl Ctx {
         app.set_playlist_tabs(names(c.playlist_tabs.iter().map(|t| SharedString::from(t.0.as_str())).collect()));
         app.set_album_tabs(names(c.album_tabs.iter().map(|t| SharedString::from(t.0.as_str())).collect()));
         self.show_playlist_tab();
+        self.show_album_tab();
     }
 
 
@@ -372,7 +399,6 @@ impl Ctx {
         for (i, a) in c.top_artists.iter().enumerate() {
             self.load_cover(&top, i, a.artist.cover.as_deref(), 191.0, |r, img| r.cover = img);
         }
-        self.show_album_tab();
     }
 
 

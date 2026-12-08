@@ -38,12 +38,15 @@ pub(super) struct State {
     pub(super) grid_titles: HashMap<String, String>,
     pub(super) grid: Vec<(String, Vec<Card>)>,
     pub(super) grid_tab: usize,
+    pub(super) landing_key: Option<String>,
+    pub(super) landing_titles: HashMap<String, String>,
     pub(super) net: Option<Net>,
     pub(super) ym_pins: Vec<Pin>,
     pub(super) pins: Vec<Pin>,
     pub(super) playlists: Vec<Playlist>,
     pub(super) albums: Vec<Album>,
     pub(super) coll_shown: Option<Arc<Data>>,
+    pub(super) my_artists_top_shown: Option<Arc<Data>>,
     pub(super) pl_tab: usize,
     pub(super) album_tab: usize,
     pub(super) list_key: Option<String>,
@@ -53,6 +56,8 @@ pub(super) struct State {
     pub(super) forward: Vec<scroll_memory::Visit>,
     pub(super) track_id: Option<String>,
     pub(super) toast_timer: Option<Timer>,
+    pub(super) toast_cover_gen: u64,
+    pub(super) cover_view_gen: u64,
     pub(super) cards: HashMap<String, Vec<Card>>,
     pub(super) search_shown: Option<Arc<Data>>,
     pub(super) results_key: Option<String>,
@@ -86,7 +91,7 @@ pub(super) struct State {
     pub(super) blob_requested: bool,
     pub(super) vibe_key: Option<(bool, Option<[u8; 3]>)>,
     /// Анимация пятна: таймер есть, только пока волна играет на экране.
-    pub(super) trailer: Option<Trailer>,
+    pub(super) trailer: Option<yamusic_core::player::trailer::Trailer>,
     /// Настройки «Моей волны» с сервера, выбранный вариант в каждой группе и картинки вариантов.
     pub(super) wave_tune: Vec<(crate::api::WaveSettingGroup, usize, Vec<Image>)>,
     /// Аккаунт и ключ списка, для которого можно отменить загрузку.
@@ -104,18 +109,5 @@ impl State {
         self.download.as_ref()?.stop_for(&self.uid, self.list_key.as_deref())
     }
 }
-
-/// Трейлер: треки звучат по 12,5 с с середины, потом следующий.
-pub(super) struct Trailer {
-    pub(super) ids: Vec<String>,
-    pub(super) seeked: Option<String>,
-    pub(super) start: f32,
-    pub(super) seek_at: Option<Instant>,
-    pub(super) done: Option<String>,
-    /// Плеер уже переключился на трейлер; до этого чужой трек — не повод его сбрасывать.
-    pub(super) began: bool,
-}
-
-pub(super) const TRAILER_PART: f32 = 12.5;
 
 

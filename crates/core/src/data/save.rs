@@ -184,6 +184,85 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
     })
 }
 
+/// Скачать VK-трек (MP3 или HLS/AAC) в `dir` с тегами ID3 для MP3.
+pub fn save_vk_track(vk: &crate::vk_api::VkApi, dir: &std::path::Path, t: &Track, naming: Naming, stop: &AtomicBool) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let stem = track_file_stem(t, naming);
+    let part = dir.join(format!("{stem}.part"));
+    let mut last = String::new();
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_secs(2 * attempt));
+        }
+        if stop.load(Ordering::Relaxed) {
+            last = STOPPED.into();
+            break;
+        }
+        match vk.download_to(&t.id, &part, stop) {
+            Ok(n) if n > 0 => {
+                last.clear();
+                break;
+            }
+            Ok(_) => last = "пустой файл".into(),
+            Err(e) => last = e,
+        }
+        if stop.load(Ordering::Relaxed) {
+            last = STOPPED.into();
+            break;
+        }
+    }
+    if !last.is_empty() {
+        let _ = std::fs::remove_file(&part);
+        return Err(last);
+    }
+    let tagged = dir.join(format!("{stem}.tagged.part"));
+    let finish = || -> Result<std::path::PathBuf, String> {
+        let mut head = [0u8; 16];
+        {
+            use std::io::Read as _;
+            let mut f = std::fs::File::open(&part).map_err(|e| e.to_string())?;
+            let n = f.read(&mut head).map_err(|e| e.to_string())?;
+            if n < head.len() {
+                return Err("файл слишком короткий".into());
+            }
+        }
+        let ext = audio_ext(&head);
+        let path = dir.join(format!("{stem}.{ext}"));
+        let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
+        if ext == "mp3" {
+            let cover = crate::data::covers::track_url(t, 400).and_then(|u| vk.fetch_cover(&u, 400));
+            let tags = crate::data::tags::Tags { title: &title, artist: &t.artists, album: &t.album_title, year: t.year, track: t.position, cover: cover.as_deref() };
+            let tag = crate::data::tags::id3(&tags);
+            {
+                use std::io::{Read as _, Seek as _, Write as _};
+                let mut src = std::fs::File::open(&part).map_err(|e| e.to_string())?;
+                let file_len = src.metadata().map(|m| m.len()).unwrap_or(0);
+                let mut probe = [0u8; 10];
+                let skip = if src.read_exact(&mut probe).is_ok() {
+                    let s = crate::data::tags::existing_id3_len(&probe) as u64;
+                    if s < file_len { s } else { 0 }
+                } else {
+                    0
+                };
+                src.seek(std::io::SeekFrom::Start(skip)).map_err(|e| e.to_string())?;
+                let mut out = std::fs::File::create(&tagged).map_err(|e| e.to_string())?;
+                out.write_all(&tag).map_err(|e| e.to_string())?;
+                std::io::copy(&mut src, &mut out).map_err(|e| e.to_string())?;
+                out.sync_all().map_err(|e| e.to_string())?;
+            }
+            let _ = std::fs::remove_file(&part);
+            std::fs::rename(&tagged, &path).map_err(|e| e.to_string())?;
+        } else {
+            std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+        }
+        Ok(path)
+    };
+    finish().inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::remove_file(&tagged);
+    })
+}
+
 #[cfg(test)]
 #[test]
 fn album_goes_to_artist_folder() {

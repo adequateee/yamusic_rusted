@@ -8,6 +8,10 @@ thread_local! {
     static TC: RefCell<(Option<Track>, Vec<Track>)> = const { RefCell::new((None, Vec::new())) };
 }
 
+pub(super) fn reset() {
+    TC.with(|c| *c.borrow_mut() = (None, Vec::new()));
+}
+
 impl Ctx {
     pub(super) fn open_track_card(self: &Rc<Self>, t: Track) {
         let Some(net) = self.st.borrow().net.clone() else { return };
@@ -16,7 +20,7 @@ impl Ctx {
         let title = if t.version.is_empty() { t.title.clone() } else { format!("{} {}", t.title, t.version) };
         app.set_track_card_title(title.into());
         app.set_track_card_artists(t.artists.clone().into());
-        app.set_track_card_liked(self.player.is_liked(&t.id));
+        app.set_track_card_id(t.id.as_str().into());
         app.set_track_card_lyrics(ModelRc::default());
         app.set_track_card_lyrics_preview(ModelRc::default());
         app.set_track_card_similar(ModelRc::default());
@@ -29,6 +33,8 @@ impl Ctx {
         let sub = album.as_ref().map(|(_, n)| tracks_word(*n as u64)).unwrap_or_default();
         app.set_track_card_album(if t.album_id.is_some() { t.album_title.clone() } else { String::new() }.into());
         app.set_track_card_album_sub(sub.into());
+        // Обновляем TC до запроса обложки: при cache-hit колбэк вызывается синхронно.
+        TC.with(|c| *c.borrow_mut() = (Some(t.clone()), Vec::new()));
         if let Some(uri) = album.and_then(|(a, _)| a.cover).or_else(|| t.cover.clone()) {
             let size = self.size_for(56.0);
             let weak = self.ui.clone();
@@ -42,7 +48,6 @@ impl Ctx {
             });
         }
         app.set_track_card_open(true);
-        TC.with(|c| *c.borrow_mut() = (Some(t.clone()), Vec::new()));
         if crate::vk_api::is_vk_track(&t.id) {
             return;
         }
@@ -103,10 +108,7 @@ impl Ctx {
                 let title = t.title.clone();
                 self.play_tracks(vec![t], 0, ListKind::Tracks, "track-card", &title);
             }
-            "like" => {
-                self.ui().global::<App>().set_track_card_liked(!self.player.is_liked(&t.id));
-                self.like(t);
-            }
+            "like" => self.like(t),
             "album" => {
                 if let Some(id) = &t.album_id {
                     self.ui().global::<App>().set_track_card_open(false);

@@ -285,6 +285,7 @@ export component Shelf inherits Rectangle {
             item: c;
             visible: self.x + self.width > -1px && self.x < root.width + 1px;
             clicked => { App.open-card(root.block, i); }
+            right-clicked(x, y) => { App.open-card-menu(root.block, i, x, y); }
         }
     }
 }

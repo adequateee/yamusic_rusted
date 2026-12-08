@@ -446,30 +446,33 @@ impl Ctx {
         true
     }
 
-    /// Esc: закрывается самое верхнее — подменю, меню, подсказка, панель аккаунта, окно,
-    /// настройки звука, «О треке»; под полноэкранным плеером — обложка, карточка трека и настройки волны. Сам
-    /// полноэкранный плеер закрывает его FocusScope (`ui/fullscreen.slint`): если закрывать
-    /// поверх нечего, Esc уходит интерфейсу.
+    /// Esc: закрывается самое верхнее в точном z-order `ui/app.slint`. Сам полноэкранный
+    /// плеер закрывает его FocusScope (`ui/fullscreen.slint`): если закрывать поверх нечего,
+    /// Esc уходит интерфейсу.
     fn close_top(&self) -> bool {
         let ui = self.ui();
         let app = ui.global::<App>();
-        if app.get_submenu_open() >= 0 {
-            app.set_submenu_open(-1);
-        } else if app.get_menu_open() {
-            app.set_menu_open(false);
-        } else if app.get_hint_open() {
+        if app.get_hint_open() {
             app.set_hint_open(false);
-        } else if app.get_account_sub() >= 0 {
+        } else if app.get_account_open() && app.get_account_sub() >= 0 {
             app.set_account_sub(-1);
         } else if app.get_account_open() {
             app.set_account_open(false);
+        } else if app.get_menu_open() && app.get_submenu_open() >= 0 {
+            app.set_submenu_open(-1);
+        } else if app.get_menu_open() {
+            app.set_menu_open(false);
+        } else if app.get_vibe_invite_open() {
+            app.set_vibe_invite_open(false);
         } else if app.get_shortcuts_open() {
             app.set_shortcuts_open(false);
-        } else if app.get_eq_open() {
-            app.set_eq_open(false);
         } else if app.get_track_about_open() {
             // «О треке» бывает и поверх полноэкранного плеера: закрывается первым.
             app.set_track_about_open(false);
+        } else if app.get_audio_info_open() && app.get_has_track() {
+            app.set_audio_info_open(false);
+        } else if app.get_eq_open() {
+            app.set_eq_open(false);
         } else if app.get_fullscreen() {
             return false;
         } else if app.get_track_card_open() {

@@ -37,6 +37,7 @@ impl Ctx {
             app.set_eq_open(false);
             app.set_audio_info_open(false);
             app.set_wave_settings_open(false);
+            app.set_vibe_invite_open(false);
             scroll_memory::show(&app, back);
         }
         if page != Page::List {
@@ -117,6 +118,15 @@ impl Ctx {
             }
             Page::Artists => self.refresh_my_artists(),
             Page::Trends | Page::Concerts | Page::Nonmusic => self.refresh_landing(),
+            Page::Landing => {
+                if let Some(k) = key {
+                    let prev = self.st.borrow_mut().landing_key.replace(k.clone());
+                    if prev.as_deref() != Some(k.as_str()) {
+                        self.release_landing();
+                    }
+                }
+                self.refresh_landing();
+            }
             Page::Chart => self.refresh_chart(),
             Page::History => self.enter_history(),
             Page::Grid => {
@@ -147,7 +157,7 @@ impl Ctx {
             }
             Page::Artist => self.refresh_artist(),
             Page::Artists => self.show_my_top(),
-            Page::Trends | Page::Concerts | Page::Nonmusic => self.refresh_landing(),
+            Page::Trends | Page::Concerts | Page::Nonmusic | Page::Landing => self.refresh_landing(),
             Page::Chart => self.refresh_chart(),
             Page::History => self.refresh_history(),
             _ => {}
@@ -268,6 +278,12 @@ impl Ctx {
                 self.navigate(Page::Grid, Some(target.to_string()), true);
             }
             "artist" => self.navigate(Page::Artist, Some(target.to_string()), true),
+            "landing" if !arg.is_empty() => {
+                if !title.is_empty() {
+                    self.st.borrow_mut().landing_titles.entry(arg.to_string()).or_insert_with(|| title.to_string());
+                }
+                self.navigate(Page::Landing, Some(arg.to_string()), true);
+            }
             "tag" => {
                 let ui = self.ui();
                 let app = ui.global::<App>();
@@ -315,6 +331,7 @@ impl Ctx {
             Page::Artist => (Page::Artist, st.artist_key.clone()),
             Page::List => (Page::List, st.list_key.clone()),
             Page::Grid => (Page::Grid, st.grid_key.clone()),
+            Page::Landing => (Page::Landing, st.landing_key.clone()),
             Page::Search if app.get_search_tracks_only() => (Page::Search, Some(SEARCH_TRACK_KIND.into())),
             p => (p, None),
         }
@@ -378,12 +395,13 @@ impl Ctx {
                 st.coll_shown = None;
                 drop(st);
                 app.set_likes_cover(Image::default());
+                app.set_stash_cover(Image::default());
                 app.set_likes_preview(ModelRc::default());
                 app.set_top_artists(ModelRc::default());
                 app.set_playlists(ModelRc::default());
                 app.set_albums(ModelRc::default());
             }
-            Page::Trends | Page::Concerts | Page::Nonmusic => {
+            Page::Trends | Page::Concerts | Page::Nonmusic | Page::Landing => {
                 drop(st);
                 self.release_landing();
             }
@@ -403,6 +421,7 @@ impl Ctx {
                 self.release_history();
             }
             Page::Artists => {
+                st.my_artists_top_shown = None;
                 drop(st);
                 app.set_top_artists(ModelRc::default());
                 app.set_my_artists(ModelRc::default());

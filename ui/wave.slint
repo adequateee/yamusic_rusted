@@ -584,9 +584,12 @@ export component WavePage inherits Rectangle {
                         App.seek(root.drag-progress * App.duration);
                         root.drag-progress = -1;
                     }
+                    if e.kind == PointerEventKind.cancel {
+                        root.drag-progress = -1;
+                    }
                 }
                 moved => {
-                    if self.pressed {
+                    if self.pressed && root.drag-progress >= 0 {
                         root.drag-progress = max(0, min(1, self.mouse-x / self.width));
                     }
                 }

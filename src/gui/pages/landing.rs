@@ -8,6 +8,7 @@ use crate::net::group_digits;
 #[derive(Default)]
 struct LandingState {
     page: Option<Page>,
+    key: Option<String>,
     skeleton: Option<Arc<Data>>,
     tab: HashMap<String, usize>,
     defs: Vec<BlockDef>,
@@ -68,6 +69,15 @@ impl Ctx {
         def.uri.as_ref().map(|u| format!("lblock:{}|{}", def.kind, u))
     }
 
+    fn landing_tab_key(&self, page: Page) -> String {
+        if page == Page::Landing {
+            let k = self.st.borrow().landing_key.clone().unwrap_or_default();
+            format!("Landing:{k}")
+        } else {
+            format!("{page:?}")
+        }
+    }
+
     /// Блоки текущей вкладки: «шапка» скелета, полоса вкладок, блоки вкладки.
     pub(in crate::gui) fn landing_defs(&self, page: Page, sk: Option<&crate::landing::Skeleton>) -> Vec<BlockDef> {
         let def = |kind: &str, title: &str, uri: Option<&str>| BlockDef {
@@ -89,7 +99,7 @@ impl Ctx {
         let shown = |d: &&BlockDef| !st.cfg.hidden_blocks.iter().any(|h| h.id == d.id);
         let mut out: Vec<BlockDef> = sk.head.iter().filter(shown).cloned().collect();
         if !sk.tabs.is_empty() {
-            let key = format!("{page:?}");
+            let key = self.landing_tab_key(page);
             let sel = LS.with(|l| l.borrow().tab.get(&key).copied()).unwrap_or(sk.selected).min(sk.tabs.len() - 1);
             out.push(def("TABS", "", None));
             out.extend(sk.tabs[sel].blocks.iter().filter(shown).cloned());
@@ -121,12 +131,17 @@ impl Ctx {
         let page = app.get_page();
         let Some(net) = self.st.borrow().net.clone() else { return };
         let (title, skel) = match page {
-            Page::Trends => ("Для вас и Тренды", Some("main")),
-            Page::Nonmusic => ("Книги и подкасты", Some("non_music")),
-            Page::Concerts => ("Концерты", None),
+            Page::Trends => ("Для вас и Тренды".to_string(), Some("main".to_string())),
+            Page::Nonmusic => ("Книги и подкасты".to_string(), Some("non_music".to_string())),
+            Page::Concerts => ("Концерты".to_string(), None),
+            Page::Landing => {
+                let Some(id) = self.st.borrow().landing_key.clone() else { return };
+                let fallback = self.st.borrow().landing_titles.get(&id).cloned().unwrap_or_default();
+                (fallback, Some(id))
+            }
             _ => return,
         };
-        app.set_landing_title(crate::i18n::tr(title).into());
+        app.set_landing_title(crate::i18n::tr(&title).into());
         if page == Page::Concerts && app.get_concert_date_bg().size().width == 0 {
             let size = self.size_for(94.0);
             let w = self.ui.clone();
@@ -138,7 +153,7 @@ impl Ctx {
         }
         app.set_landing_location(page == Page::Concerts);
 
-        let sk_data = match skel {
+        let sk_data = match skel.as_deref() {
             Some(id) => match net.get(&format!("skeleton:{id}")) {
                 None => {
                     app.set_landing_loading(true);
@@ -158,12 +173,18 @@ impl Ctx {
             Data::Skeleton(s) => Some(s),
             _ => None,
         });
+        if page == Page::Landing {
+            if let Some(s) = sk.filter(|s| !s.title.is_empty()) {
+                app.set_landing_title(s.title.clone().into());
+            }
+        }
 
         // Новая страница, новый скелет или другая вкладка — модель собирается заново.
         let defs = self.landing_defs(page, sk);
         let same = LS.with(|l| {
             let l = l.borrow();
             l.page == Some(page)
+                && l.key == skel
                 && l.model.is_some()
                 && match (&l.skeleton, &sk_data) {
                     (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -174,7 +195,7 @@ impl Ctx {
         });
         if !same {
             if let Some(sk) = sk {
-                let key = format!("{page:?}");
+                let key = self.landing_tab_key(page);
                 let sel = LS.with(|l| l.borrow().tab.get(&key).copied()).unwrap_or(sk.selected).min(sk.tabs.len().saturating_sub(1));
                 let tabs: Vec<LTab> = sk.tabs.iter().map(|t| LTab { title: crate::i18n::tr(&t.title).into(), subtitle: t.subtitle.clone().into(), ..Default::default() }).collect();
                 let tabs_model = Rc::new(VecModel::from(tabs));
@@ -205,6 +226,7 @@ impl Ctx {
             LS.with(|l| {
                 let mut l = l.borrow_mut();
                 l.page = Some(page);
+                l.key = skel.clone();
                 l.skeleton = sk_data.clone();
                 l.shown = vec![None; defs.len()];
                 l.cards = vec![Vec::new(); defs.len()];
@@ -441,6 +463,7 @@ impl Ctx {
             let mut l = l.borrow_mut();
             l.model = None;
             l.page = None;
+            l.key = None;
             l.shown.clear();
             l.cards.clear();
             l.tracks.clear();
@@ -451,10 +474,21 @@ impl Ctx {
         app.set_landing_tabs(ModelRc::default());
     }
 
+    /// Полный сброс кэшей лендингов и чарта при выходе из аккаунта.
+    pub(in crate::gui) fn reset_landing(&self) {
+        LS.with(|l| *l.borrow_mut() = LandingState::default());
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_landing_blocks(ModelRc::default());
+        app.set_landing_tabs(ModelRc::default());
+        app.set_chart_rows(ModelRc::default());
+    }
+
     pub(in crate::gui) fn landing_select_tab(self: &Rc<Self>, k: usize) {
         let page = self.ui().global::<App>().get_page();
+        let key = self.landing_tab_key(page);
         LS.with(|l| {
-            l.borrow_mut().tab.insert(format!("{page:?}"), k);
+            l.borrow_mut().tab.insert(key, k);
         });
         self.refresh_landing();
     }

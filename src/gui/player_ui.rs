@@ -189,9 +189,13 @@ impl Ctx {
             let wheel = api.wheel(&[]);
             let liked_albums = api.liked_album_ids(&uid);
             let liked_playlists = api.liked_playlist_keys(&uid);
+            let liked_artists = api.liked_artists(&uid);
             let less_ai = api.account_settings().ok().and_then(|v| v.get("aiContentReductionEnabled").and_then(|b| b.as_bool()));
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
+                    if c.st.borrow().uid != uid {
+                        return;
+                    }
                     let Some(ui) = weak.upgrade() else { return };
                     let app = ui.global::<App>();
                     match about {
@@ -199,10 +203,15 @@ impl Ctx {
                             app.set_login(name.into());
                             if let Some(url) = avatar {
                                 let w = weak.clone();
+                                let expected_uid = uid.clone();
                                 c.images.get(&url, 100, move |img| {
-                                    if let Some(ui) = w.upgrade() {
-                                        ui.global::<App>().set_avatar(img.clone());
-                                    }
+                                    with_ctx(|c| {
+                                        if c.st.borrow().uid == expected_uid {
+                                            if let Some(ui) = w.upgrade() {
+                                                ui.global::<App>().set_avatar(img.clone());
+                                            }
+                                        }
+                                    });
                                 });
                             }
                         }
@@ -222,6 +231,17 @@ impl Ctx {
                     match liked_playlists {
                         Ok(keys) => c.st.borrow_mut().liked_playlists = keys.into_iter().collect(),
                         Err(e) => log(format!("понравившиеся плейлисты: {e}")),
+                    }
+                    match liked_artists {
+                        Ok(list) => {
+                            c.st.borrow_mut().liked_artists = list.into_iter().map(|a| a.id).collect();
+                            if app.get_page() == Page::Artist {
+                                if let Some((aid, _)) = c.current_artist() {
+                                    app.set_ar_liked(c.st.borrow().liked_artists.contains(&aid));
+                                }
+                            }
+                        }
+                        Err(e) => log(format!("понравившиеся исполнители: {e}")),
                     }
                     c.update_playlist_cards();
                     if let Some(on) = less_ai {
@@ -256,11 +276,19 @@ impl Ctx {
             self.player.send(Cmd::PlayPause);
             return;
         }
+        let is_vk = id.starts_with("vk:")
+            || id.starts_with("vk-sec-")
+            || tracks.get(start).or_else(|| tracks.first()).is_some_and(|t| crate::vk_api::is_vk_track(&t.id));
+        let after = if is_vk {
+            After::Wave(Source::VkMix)
+        } else {
+            After::Wave(Source::Wave)
+        };
         self.player.send(Cmd::PlayList {
             source: Source::List { kind, id: id.to_string(), title: title.to_string() },
             tracks,
             start,
-            after: After::Wave(Source::Wave),
+            after,
         });
         self.start();
     }
@@ -357,12 +385,17 @@ impl Ctx {
         app.set_toast_cover(Image::default());
         app.set_toast_has_cover(true);
         let size = self.size_for(40.0);
+        let gen = self.st.borrow().toast_cover_gen;
         if let Some(url) = crate::covers::track_url(t, size) {
             let w = self.ui.clone();
             self.images.get(&url, size, move |img| {
-                if let Some(ui) = w.upgrade() {
-                    ui.global::<App>().set_toast_cover(img.clone());
-                }
+                with_ctx(|c| {
+                    if c.st.borrow().toast_cover_gen == gen {
+                        if let Some(ui) = w.upgrade() {
+                            ui.global::<App>().set_toast_cover(img.clone());
+                        }
+                    }
+                });
             });
         }
     }
@@ -383,6 +416,11 @@ impl Ctx {
                 let Data::Collection(c) = &*data else { return None };
                 c.likes_preview.get(i).cloned()
             }
+            "stash" => {
+                let data = self.collection()?;
+                let Data::Collection(c) = &*data else { return None };
+                c.stash.as_ref()?.tracks.get(i).cloned()
+            }
             _ => self.landing_track(block, i),
         }
     }
@@ -396,14 +434,9 @@ impl Ctx {
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| match res {
                     Ok((title, tracks)) => {
-                        c.st.borrow_mut().trailer = Some(Trailer {
-                            ids: tracks.iter().map(|t| t.id.clone()).collect(),
-                            seeked: None,
-                            start: 0.0,
-                            seek_at: None,
-                            done: None,
-                            began: false,
-                        });
+                        c.st.borrow_mut().trailer = Some(yamusic_core::player::trailer::Trailer::new(
+                            tracks.iter().map(|t| t.id.clone()).collect(),
+                        ));
                         c.player.send(Cmd::PlayList {
                             source: Source::List { kind: ListKind::Tracks, id: format!("trailer:{path}"), title },
                             tracks,
@@ -419,60 +452,23 @@ impl Ctx {
     }
 
 
-    /// Трейлер: перемотать на середину, через 12,5 с — следующий, после последнего — пауза.
+    /// Трейлер: перемотать на первую треть, через 12,5 с — следующий, после последнего — пауза.
     pub(super) fn sync_trailer(self: &Rc<Self>, s: &crate::player::Shared) {
-        let Some((ids, seeked, start, seek_at, done, began)) =
-            self.st.borrow().trailer.as_ref().map(|t| (t.ids.clone(), t.seeked.clone(), t.start, t.seek_at, t.done.clone(), t.began))
-        else {
-            return;
+        let tick = {
+            let mut st = self.st.borrow_mut();
+            let Some(tr) = st.trailer.as_mut() else { return };
+            let track_id = s.track.as_ref().map(|t| t.id.as_str()).unwrap_or("");
+            tr.tick(track_id, s, Instant::now())
         };
-        let Some(t) = &s.track else { return };
-        let Some(at) = ids.iter().position(|i| *i == t.id) else {
-            if began {
+        match tick {
+            yamusic_core::player::trailer::Tick::Wait => {}
+            yamusic_core::player::trailer::Tick::Seek(from) => self.player.send(Cmd::Seek(from)),
+            yamusic_core::player::trailer::Tick::Next => self.player.send(Cmd::Next),
+            yamusic_core::player::trailer::Tick::Done { pause } => {
                 self.st.borrow_mut().trailer = None;
-            }
-            return;
-        };
-        if !began {
-            if let Some(tr) = self.st.borrow_mut().trailer.as_mut() {
-                tr.began = true;
-            }
-        }
-        // Позиция пошла — аудио загружено, перемотка дойдёт до плеера.
-        if s.loading || s.duration <= 0.0 || s.position <= 0.0 || done.as_deref() == Some(t.id.as_str()) {
-            return;
-        }
-        if seeked.as_deref() != Some(t.id.as_str()) {
-            let from = (s.duration * 0.33).min((s.duration - TRAILER_PART - 1.0).max(0.0));
-            self.player.send(Cmd::Seek(from));
-            if let Some(tr) = self.st.borrow_mut().trailer.as_mut() {
-                tr.seeked = Some(t.id.clone());
-                tr.start = from;
-                tr.seek_at = Some(Instant::now());
-            }
-            return;
-        }
-        // Перемотка не сработала (или ещё не дошла) — отсчёт от фактической позиции.
-        if s.position + 3.0 < start && seek_at.is_some_and(|a| a.elapsed() > Duration::from_millis(1500)) {
-            if let Some(tr) = self.st.borrow_mut().trailer.as_mut() {
-                tr.start = s.position;
-            }
-            return;
-        }
-        if s.position + 3.0 < start {
-            return;
-        }
-        if s.position >= start + TRAILER_PART {
-            if let Some(tr) = self.st.borrow_mut().trailer.as_mut() {
-                tr.done = Some(t.id.clone());
-            }
-            if at + 1 >= ids.len() {
-                self.st.borrow_mut().trailer = None;
-                if s.playing {
+                if pause {
                     self.player.send(Cmd::PlayPause);
                 }
-            } else {
-                self.player.send(Cmd::Next);
             }
         }
     }
@@ -488,6 +484,11 @@ impl Ctx {
             return;
         }
         let Some(net) = self.st.borrow().net.clone() else { return };
+        let vk = net.vk();
+        if tracks.iter().all(|t| crate::vk_api::is_vk_track(&t.id)) && vk.is_none() {
+            self.toast("Войдите в VK Музыку");
+            return;
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let Some(list_key) = self.st.borrow().list_key.clone() else { return };
         self.st.borrow_mut().download = Some(ListDownload { list_key: ListDownload::key(&net.uid, &list_key), uid: net.uid.clone(), stop: stop.clone() });
@@ -506,7 +507,15 @@ impl Ctx {
                     ok += 1;
                     continue;
                 }
-                match save_track(&api, &dir, t, naming, flac, &stop) {
+                let res = if crate::vk_api::is_vk_track(&t.id) {
+                    match &vk {
+                        Some(vk) => save_vk_track(vk, &dir, t, naming, &stop),
+                        None => Err("Войдите в VK Музыку".into()),
+                    }
+                } else {
+                    save_track(&api, &dir, t, naming, flac, &stop)
+                };
+                match res {
                     Ok(_) => ok += 1,
                     Err(_) if stop.load(Ordering::Relaxed) => break,
                     Err(e) => {

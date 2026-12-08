@@ -87,10 +87,15 @@ impl Ctx {
                 if let Some(uri) = a.and_then(|a| a.artist_cover.clone()) {
                     let size = self.size_for(20.0);
                     let w = self.ui.clone();
+                    let key = self.st.borrow().list_key.clone();
                     self.images.get(&crate::api::pic(&uri, size), size, move |img| {
-                        if let Some(ui) = w.upgrade() {
-                            ui.global::<App>().set_list_artist_cover(img.clone());
-                        }
+                        with_ctx(|c| {
+                            if c.st.borrow().list_key == key {
+                                if let Some(ui) = w.upgrade() {
+                                    ui.global::<App>().set_list_artist_cover(img.clone());
+                                }
+                            }
+                        });
                     });
                 }
             }
@@ -262,7 +267,9 @@ impl Ctx {
             (Some(p), _, _) => format!("{}:{}", p.uid, p.kind),
             (_, Some(a), _) => a.id.clone(),
             (_, _, Some(a)) => a.id.clone(),
-            _ if l.kind == ListKind::Likes => "likes".into(),
+            _ if l.kind == ListKind::Likes => {
+                if page == "vk:likes" { "vk:likes" } else { "likes" }.into()
+            }
             _ => page.to_owned(),
         }
     }
@@ -352,17 +359,28 @@ impl Ctx {
             return;
         }
         let start = self.st.borrow().view.get(i).copied().unwrap_or(0);
-        let wave = match (&l.playlist, &l.album, &l.artist) {
-            (Some(p), _, _) => Source::Seed { station: p.seed(), header: "Моя волна по плейлисту".into(), title: p.title.clone() },
-            (_, Some(a), _) => Source::Seed { station: format!("album:{}", a.id), header: "Моя волна по альбому".into(), title: a.title.clone() },
-            (_, _, Some(a)) => Source::Seed { station: format!("artist:{}", a.id), header: "Моя волна по исполнителю".into(), title: a.name.clone() },
-            _ => Source::Wave,
+        let is_vk = self.st.borrow().list_key.as_deref().is_some_and(|k| k.starts_with("vk:"))
+            || l.tracks.get(start).or_else(|| l.tracks.first()).is_some_and(|t| crate::vk_api::is_vk_track(&t.id));
+        let after = if is_vk {
+            if l.kind == ListKind::Likes {
+                After::Loop
+            } else {
+                After::Wave(Source::VkMix)
+            }
+        } else {
+            let wave = match (&l.playlist, &l.album, &l.artist) {
+                (Some(p), _, _) => Source::Seed { station: p.seed(), header: "Моя волна по плейлисту".into(), title: p.title.clone() },
+                (_, Some(a), _) => Source::Seed { station: format!("album:{}", a.id), header: "Моя волна по альбому".into(), title: a.title.clone() },
+                (_, _, Some(a)) => Source::Seed { station: format!("artist:{}", a.id), header: "Моя волна по исполнителю".into(), title: a.name.clone() },
+                _ => Source::Wave,
+            };
+            After::Wave(wave)
         };
         self.player.send(Cmd::PlayList {
             source: Source::List { kind: l.kind, id: self.shown_list_id(l), title: l.title.clone() },
             tracks: l.tracks.clone(),
             start,
-            after: After::Wave(wave),
+            after,
         });
         self.start();
     }
@@ -424,10 +442,17 @@ impl Ctx {
             }
             app.set_list_title(text.clone().into());
             let target = format!("playlist:{uid}:{kind}");
-            let mut pins = self.st.borrow().pins.clone();
-            if let Some(p) = pins.iter_mut().find(|p| p.target == target) {
-                p.title = text.clone();
-                self.set_pins(pins);
+            let changed = {
+                let mut st = self.st.borrow_mut();
+                if let Some(p) = st.ym_pins.iter_mut().find(|p| p.target == target) {
+                    p.title = text.clone();
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                self.sync_pins();
             }
         } else {
             if text == app.get_list_desc_raw().as_str() {
@@ -452,11 +477,14 @@ impl Ctx {
 
 
     pub(in crate::gui) fn reload_pins(net: &Net) {
+        let uid = net.uid.clone();
         if let Ok(p) = net.api.pins() {
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
-                    c.st.borrow_mut().ym_pins = p;
-                    c.sync_pins();
+                    if c.st.borrow().uid == uid {
+                        c.st.borrow_mut().ym_pins = p;
+                        c.sync_pins();
+                    }
                 })
             });
         }
@@ -550,8 +578,8 @@ impl Ctx {
         let Some(net) = self.st.borrow().net.clone() else { return };
         let target = format!("playlist:{uid}:{kind}");
         if self.is_pinned(&target) {
-            let p: Vec<_> = self.st.borrow().pins.iter().filter(|p| p.target != target).cloned().collect();
-            self.set_pins(p);
+            self.st.borrow_mut().ym_pins.retain(|p| p.target != target);
+            self.sync_pins();
         }
         self.go_back();
         std::thread::spawn(move || {
@@ -560,9 +588,7 @@ impl Ctx {
             }
             net.refresh("playlists");
             net.refresh("collection");
-            if let Ok(p) = net.api.pins() {
-                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_pins(p)));
-            }
+            Self::reload_pins(&net);
         });
     }
 
@@ -587,14 +613,22 @@ impl Ctx {
         if let Some(p) = &l.playlist {
             if p.uid.starts_with("vk_") {
                 let url = yamusic_core::api::links::vk_playlist_link(&p.uid, &p.kind);
-                return Some(if html { format!("<a href=\"{url}\">{}</a>", l.title) } else { url });
+                return Some(if html {
+                    format!("<a href=\"{}\">{}</a>", escape_html(&url), escape_html(&l.title))
+                } else {
+                    url
+                });
             }
         }
         if self.st.borrow().list_key.as_deref() == Some("vk:likes") {
             let vk_uid = self.st.borrow().net.as_ref().and_then(|n| n.vk()).map(|v| v.uid().to_string()).unwrap_or_default();
             if !vk_uid.is_empty() {
                 let url = format!("https://vk.com/audios{vk_uid}");
-                return Some(if html { format!("<a href=\"{url}\">{}</a>", l.title) } else { url });
+                return Some(if html {
+                    format!("<a href=\"{}\">{}</a>", escape_html(&url), escape_html(&l.title))
+                } else {
+                    url
+                });
             }
             return None;
         }
@@ -608,7 +642,16 @@ impl Ctx {
             _ => (format!("users/{uid}/playlists/3"), format!("playlist/{uid}/3")),
         };
         let url = format!("https://music.yandex.ru/{page}");
-        Some(if html { iframe_code(&frame, 614, 450, &format!("<a href=\"{url}\">{}</a>", l.title)) } else { url })
+        Some(if html {
+            iframe_code(
+                &escape_html(&frame),
+                614,
+                450,
+                &format!("<a href=\"{}\">{}</a>", escape_html(&url), escape_html(&l.title)),
+            )
+        } else {
+            url
+        })
     }
 
 }

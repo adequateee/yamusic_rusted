@@ -637,7 +637,7 @@ impl Engine {
                     job();
                 }
                 if let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) {
-                    if let Err(e) = crate::api::ynison::publish(api.token(), &crate::api::ynison::device_id(), &now) {
+                    if let Err(e) = crate::api::ynison::publish(&api.token(), &crate::api::ynison::device_id(), &now) {
                         log(format!("ynison: {e}"));
                     }
                 }

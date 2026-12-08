@@ -151,9 +151,9 @@ impl Ctx {
         if !is_vk && !l.tracks.is_empty() {
             items.push(self.menu_entry("list-playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true));
         }
-        if !is_vk && self.st.borrow().download_stop().is_some() {
+        if self.st.borrow().download_stop().is_some() {
             items.push(self.menu_entry("list-download-stop", "Отменить скачивание", icons.get_m_download(), false));
-        } else if !is_vk && !l.tracks.is_empty() && !likes {
+        } else if !l.tracks.is_empty() && !likes {
             // У «Мне нравится» скачивание вынесено кнопкой в шапку.
             items.push(self.menu_entry("list-download", "Скачать", icons.get_m_download(), false));
         }
@@ -489,8 +489,24 @@ impl Ctx {
             }
             "download" => {
                 let Some(net) = net else { return };
-                let api = net.api.clone();
                 let dir = music_dir(&self.st.borrow().cfg);
+                if crate::vk_api::is_vk_track(&t.id) {
+                    let Some(vk) = net.vk() else {
+                        self.toast("Войдите в VK Музыку");
+                        return;
+                    };
+                    self.toast(format!("Скачиваем «{}»", t.title));
+                    std::thread::spawn(move || {
+                        match save_vk_track(&vk, &dir, &t, Naming::Plain, &AtomicBool::new(false)) {
+                            Ok(p) => {
+                                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.toast_saved(&p)));
+                            }
+                            Err(e) => net.say(format!("Не удалось скачать: {e}")),
+                        }
+                    });
+                    return;
+                }
+                let api = net.api.clone();
                 let flac = self.st.borrow().cfg.download_flac;
                 self.toast(format!("Скачиваем «{}»", t.title));
                 std::thread::spawn(move || {
@@ -518,9 +534,9 @@ impl Ctx {
             }
             "share-html" => {
                 if crate::vk_api::is_vk_track(&t.id) {
-                    let url = track_link(&t);
+                    let url = escape_html(&track_link(&t));
                     let label = if t.artists.is_empty() { t.title.clone() } else { format!("{} — {}", t.artists, t.title) };
-                    sys::copy_text(&format!("<a href=\"{url}\">{label}</a>"));
+                    sys::copy_text(&format!("<a href=\"{url}\">{}</a>", escape_html(&label)));
                     self.toast("HTML-код скопирован");
                     return;
                 }
@@ -528,11 +544,11 @@ impl Ctx {
                     Some(a) => format!("album/{a}/track/{}", t.id),
                     None => format!("track/{}", t.id),
                 };
-                let mut msg = format!("<a href=\"{}\">{}</a>", track_link(&t), t.title);
+                let mut msg = format!("<a href=\"{}\">{}</a>", escape_html(&track_link(&t)), escape_html(&t.title));
                 if let Some(a) = t.artist_list.first() {
-                    msg += &format!(" — <a href=\"https://music.yandex.ru/artist/{}\">{}</a>", a.id, a.name);
+                    msg += &format!(" — <a href=\"https://music.yandex.ru/artist/{}\">{}</a>", escape_html(&a.id), escape_html(&a.name));
                 }
-                sys::copy_text(&iframe_code(&frame, 614, 244, &msg));
+                sys::copy_text(&iframe_code(&escape_html(&frame), 614, 244, &msg));
                 self.toast("HTML-код скопирован");
             }
             "album" => {

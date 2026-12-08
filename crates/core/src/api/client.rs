@@ -234,7 +234,7 @@ pub struct Api {
     #[cfg(test)]
     test_base: Option<String>,
     pub(super) http: Client,
-    token: String,
+    token: std::sync::Arc<std::sync::RwLock<String>>,
 }
 
 impl Api {
@@ -248,7 +248,7 @@ impl Api {
             .expect("http client");
         Api {
             http,
-            token: token.trim().to_string(),
+            token: std::sync::Arc::new(std::sync::RwLock::new(token.trim().to_string())),
             #[cfg(test)]
             test_base: None,
         }
@@ -259,12 +259,17 @@ impl Api {
         Self {
             test_base: Some(base),
             http: Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap(),
-            token: String::new(),
+            token: std::sync::Arc::new(std::sync::RwLock::new(String::new())),
         }
     }
 
-    pub fn token(&self) -> &str {
-        &self.token
+    pub fn token(&self) -> String {
+        self.token.read().unwrap().clone()
+    }
+
+    /// Обновляет OAuth-токен без пересоздания HTTP-клиента (все клоны `Api` видят новый токен).
+    pub fn set_token(&self, token: &str) {
+        *self.token.write().unwrap() = token.trim().to_string();
     }
 
     /// Запрос к API или по адресу из ответа сервера.
@@ -294,8 +299,9 @@ impl Api {
             .request(method, url)
             .header("X-Yandex-Music-Client", client)
             .header("Accept-Language", lang());
-        if trusted && !self.token.is_empty() {
-            rb = rb.header("Authorization", format!("OAuth {}", self.token));
+        let token = self.token();
+        if trusted && !token.is_empty() {
+            rb = rb.header("Authorization", format!("OAuth {token}"));
         }
         rb
     }

@@ -547,12 +547,12 @@ impl VkApi {
         Ok(into_playlist(pl))
     }
 
-    /// Запрашивает свежую ссылку воспроизведения и открывает поток (MP3 либо HLS `.m3u8`).
-    pub fn open_track(&self, track_id: &str) -> Res<(Arc<Buf>, String)> {
+    /// Запрашивает свежую ссылку воспроизведения (MP3 или HLS `.m3u8`).
+    pub fn track_url(&self, track_id: &str) -> Res<String> {
         let raw = parse_vk_track_id(track_id)?;
         let audios: Vec<VkAudio> = self.call("audio.getById", &[("audios", raw.as_str())])?;
         let restricted = audios.iter().any(|a| is_restricted(&a.content_restricted));
-        let url = audios
+        audios
             .into_iter()
             .find_map(|a| a.url.filter(|u| !u.is_empty()))
             .ok_or_else(|| {
@@ -561,7 +561,72 @@ impl VkApi {
                 } else {
                     "VK не выдал ссылку на аудио (возможно, трек изъят или нужна повторная авторизация)".to_string()
                 }
-            })?;
+            })
+    }
+
+    /// Скачивает VK-трек (прямой MP3 или расшифрованный HLS/AAC поток) в файл `path`.
+    pub fn download_to(&self, track_id: &str, path: &std::path::Path, stop: &std::sync::atomic::AtomicBool) -> Res<u64> {
+        use std::io::{Read as _, Write as _};
+        use std::sync::atomic::Ordering;
+        if stop.load(Ordering::Relaxed) {
+            return Err(crate::api::STOPPED.into());
+        }
+        let url = self.track_url(track_id)?;
+        let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+        if url.contains(".m3u8") {
+            let mut sink = FileHlsSink { file: &mut file, stop, written: 0 };
+            stream_hls_to(&self.http, &url, &mut sink)?;
+            if stop.load(Ordering::Relaxed) {
+                return Err(crate::api::STOPPED.into());
+            }
+            let written = sink.written;
+            file.sync_all().map_err(|e| e.to_string())?;
+            return Ok(written);
+        }
+        let mut resp = self
+            .http
+            .get(&url)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .send()
+            .map_err(|e| format!("VK аудио: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("VK аудио: HTTP {}", resp.status()));
+        }
+        let mut buf = [0u8; 64 * 1024];
+        let mut total = 0u64;
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return Err(crate::api::STOPPED.into());
+            }
+            let n = resp.read(&mut buf).map_err(|e| format!("VK аудио: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            total += n as u64;
+        }
+        file.sync_all().map_err(|e| e.to_string())?;
+        Ok(total)
+    }
+
+    /// Скачивает обложку по URL (включая `cover-lookup://...`).
+    pub(crate) fn fetch_cover(&self, url: &str, size: u32) -> Option<Vec<u8>> {
+        if url.starts_with(crate::data::covers::LOOKUP_PREFIX) {
+            return crate::data::covers::fetch_bytes(&self.http, url, size);
+        }
+        self.http
+            .get(url)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(|r| r.bytes())
+            .ok()
+            .map(|b| b.to_vec())
+    }
+
+    /// Запрашивает свежую ссылку воспроизведения и открывает поток (MP3 либо HLS `.m3u8`).
+    pub fn open_track(&self, track_id: &str) -> Res<(Arc<Buf>, String)> {
+        let url = self.track_url(track_id)?;
 
         if url.contains(".m3u8") {
             let http = self.http.clone();
@@ -880,9 +945,48 @@ fn parse_catalog_sections(resp: &serde_json::Value, section: &serde_json::Value)
     out
 }
 
+trait HlsSink {
+    fn stopped(&self) -> bool;
+    fn push(&mut self, bytes: &[u8]) -> Res<()>;
+}
+
+impl HlsSink for crate::audio::stream::ProduceSink<'_> {
+    fn stopped(&self) -> bool {
+        crate::audio::stream::ProduceSink::stopped(self)
+    }
+    fn push(&mut self, bytes: &[u8]) -> Res<()> {
+        crate::audio::stream::ProduceSink::push(self, bytes)
+    }
+}
+
+struct FileHlsSink<'a> {
+    file: &'a mut std::fs::File,
+    stop: &'a std::sync::atomic::AtomicBool,
+    written: u64,
+}
+
+impl HlsSink for FileHlsSink<'_> {
+    fn stopped(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn push(&mut self, bytes: &[u8]) -> Res<()> {
+        use std::io::Write as _;
+        if self.stopped() {
+            return Err(crate::api::STOPPED.into());
+        }
+        self.file.write_all(bytes).map_err(|e| e.to_string())?;
+        self.written += bytes.len() as u64;
+        Ok(())
+    }
+}
+
 /// Скачивает HLS `.m3u8` (мастер или медиа), расшифровывает AES-128 при наличии `#EXT-X-KEY`
 /// и вынимает элементарный аудиопоток из MPEG-TS сегментов прямо во время воспроизведения.
 fn stream_hls(http: &Client, url: &str, sink: &mut crate::audio::stream::ProduceSink<'_>) -> Res<()> {
+    stream_hls_to(http, url, sink)
+}
+
+fn stream_hls_to(http: &Client, url: &str, sink: &mut impl HlsSink) -> Res<()> {
     let mut cur_url = url.to_string();
     let mut body = fetch_text(http, &cur_url)?;
     // Если отдали мастер-плейлист, переходим к первому варианту потока.

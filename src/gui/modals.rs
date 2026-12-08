@@ -3,21 +3,29 @@
 use super::*;
 
 impl Ctx {
+    pub(super) fn login_gen() -> &'static std::sync::atomic::AtomicU64 {
+        static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        &GEN
+    }
+
     /// Показать экран входа и запросить код устройства; дальше поток ждёт подтверждения.
     pub(super) fn login_start(self: &Rc<Self>) {
-        static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        let gen = Self::login_gen().fetch_add(1, Ordering::SeqCst) + 1;
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_logged_out(true);
         app.set_login_code(SharedString::new());
+        app.set_login_code_chars(ModelRc::default());
         app.set_login_error(SharedString::new());
         let weak = self.ui.clone();
         std::thread::spawn(move || {
-            let alive = || GEN.load(Ordering::SeqCst) == gen;
+            let alive = || Self::login_gen().load(Ordering::SeqCst) == gen;
             let set = move |code: String, err: String| {
                 let w = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
+                    if Self::login_gen().load(Ordering::SeqCst) != gen {
+                        return;
+                    }
                     if let Some(ui) = w.upgrade() {
                         let app = ui.global::<App>();
                         let chars: Vec<SharedString> = code.chars().map(|c| SharedString::from(c.to_string())).collect();
@@ -29,8 +37,16 @@ impl Ctx {
             };
             let dc = match crate::auth::device_code(env!("APP_NAME"), sys::hostname().as_deref()) {
                 Ok(dc) => dc,
-                Err(e) => return set(String::new(), format!("Не удалось получить код: {e}")),
+                Err(e) => {
+                    if alive() {
+                        set(String::new(), format!("Не удалось получить код: {e}"));
+                    }
+                    return;
+                }
             };
+            if !alive() {
+                return;
+            }
             set(dc.user_code.clone(), String::new());
             let deadline = Instant::now() + Duration::from_secs(dc.expires_in);
             while alive() && Instant::now() < deadline {
@@ -40,9 +56,20 @@ impl Ctx {
                 }
                 match crate::auth::poll(&dc.device_code) {
                     crate::auth::Poll::Pending => continue,
-                    crate::auth::Poll::Failed(e) => return set(String::new(), format!("Вход не удался: {e}")),
+                    crate::auth::Poll::Failed(e) => {
+                        if alive() {
+                            set(String::new(), format!("Вход не удался: {e}"));
+                        }
+                        return;
+                    }
                     crate::auth::Poll::Done(t) => {
-                        let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.login_done(t)));
+                        if alive() {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if Self::login_gen().load(Ordering::SeqCst) == gen {
+                                    with_ctx(|c| c.login_done(t));
+                                }
+                            });
+                        }
                         return;
                     }
                 }
@@ -55,6 +82,7 @@ impl Ctx {
 
 
     pub(super) fn login_done(self: &Rc<Self>, t: crate::auth::Token) {
+        Self::login_gen().fetch_add(1, Ordering::SeqCst);
         {
             let mut st = self.st.borrow_mut();
             st.cfg.token = Some(t.access.clone());
@@ -68,6 +96,8 @@ impl Ctx {
         let app = ui.global::<App>();
         app.set_logged_out(false);
         app.set_login_code(SharedString::new());
+        app.set_login_code_chars(ModelRc::default());
+        app.set_login_error(SharedString::new());
         self.player.send(Cmd::Login(t.access));
     }
 
@@ -86,13 +116,24 @@ impl Ctx {
             Ok(t) => {
                 let _ = slint::invoke_from_event_loop(move || {
                     with_ctx(|c| {
-                        let mut st = c.st.borrow_mut();
-                        st.cfg.token = Some(t.access);
-                        if t.refresh.is_some() {
-                            st.cfg.refresh_token = t.refresh;
+                        let net = {
+                            let mut st = c.st.borrow_mut();
+                            if st.cfg.refresh_token.as_deref() != Some(refresh.as_str()) {
+                                return;
+                            }
+                            st.cfg.token = Some(t.access.clone());
+                            if t.refresh.is_some() {
+                                st.cfg.refresh_token = t.refresh;
+                            }
+                            st.cfg.token_expires = t.expires_in.map(|s| crate::config::now_secs() + s);
+                            st.cfg.save();
+                            st.net.clone()
+                        };
+                        // Обновляем токен на лету без Cmd::Login, чтобы не рвать воспроизведение.
+                        if let Some(net) = net {
+                            net.api.set_token(&t.access);
                         }
-                        st.cfg.token_expires = t.expires_in.map(|s| crate::config::now_secs() + s);
-                        st.cfg.save();
+                        c.player.send(Cmd::UpdateToken(t.access));
                     })
                 });
             }
@@ -102,6 +143,7 @@ impl Ctx {
 
 
     pub(super) fn logout(self: &Rc<Self>) {
+        Self::login_gen().fetch_add(1, Ordering::SeqCst);
         crate::covers::set_yandex_api(None);
         self.player.send(Cmd::Logout);
         {
@@ -112,6 +154,9 @@ impl Ctx {
                     Err(e) => log(format!("выход: токен не отозван: {e}")),
                 });
             }
+            if let Some(d) = st.download.take() {
+                d.stop.store(true, Ordering::Relaxed);
+            }
             st.cfg.forget_token();
             st.cfg.forget_refresh();
             st.cfg.token_expires = None;
@@ -119,20 +164,107 @@ impl Ctx {
             st.net = None;
             st.started = false;
             st.uid.clear();
+            st.wheel.clear();
+            st.ym_pins.clear();
             st.pins.clear();
+            st.liked_albums.clear();
             st.liked_playlists.clear();
+            st.liked_artists.clear();
+            st.disliked_artists = None;
             st.pending_playlist_likes.clear();
             st.playlist_card_menu = None;
             st.play_target_request = st.play_target_request.wrapping_add(1);
+            st.playlists.clear();
+            st.albums.clear();
+            st.coll_shown = None;
+            st.my_artists_top_shown = None;
+            st.list_key = None;
+            st.list_shown = None;
+            st.view.clear();
+            st.cards.clear();
+            st.search_shown = None;
+            st.results_key = None;
+            st.results_shown = None;
+            st.results.clear();
+            st.search_timer = None;
+            st.chart.clear();
+            st.vk_section_tracks.clear();
+            st.artist_key = None;
+            st.artist_shown = None;
+            st.artist_tracks.clear();
+            st.menu_track = None;
+            st.menu_playlists.clear();
+            st.menu_image = None;
+            st.rename_key = None;
+            st.grid_key = None;
+            st.grid_titles.clear();
+            st.grid.clear();
+            st.grid_tab = 0;
+            st.landing_key = None;
+            st.landing_titles.clear();
+            st.queue_ids.clear();
+            st.trailer = None;
+            st.lyrics_for = None;
+            st.lyrics_track = None;
+            st.lyrics.clear();
+            st.lyrics_static = false;
+            st.lyric_target = -1;
+            st.lyrics_wheel_timer = None;
+            st.lyrics_mouse_timer = None;
+            st.analysis_shown = None;
+            st.plays_sent = 0;
+            st.wave_tune.clear();
+            st.track_id = None;
+            st.toast_cover_gen = st.toast_cover_gen.wrapping_add(1);
+            st.cover_view_gen = st.cover_view_gen.wrapping_add(1);
             st.history.clear();
             st.forward.clear();
         }
+        track_card::reset();
+        track_about::reset();
+        self.reset_landing();
+        self.release_history();
+        self.tracks.set_vec(Vec::new());
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_login(SharedString::new());
         app.set_avatar(Image::default());
+        app.set_plus(false);
         app.set_pins(ModelRc::default());
+        app.set_wheel(ModelRc::default());
+        app.set_wave_settings(ModelRc::default());
+        app.set_queue(ModelRc::default());
+        app.set_lyrics(ModelRc::default());
+        app.set_likes_preview(ModelRc::default());
+        app.set_likes_cover(Image::default());
+        app.set_stash_tracks(ModelRc::default());
+        app.set_stash_cover(Image::default());
+        app.set_vibe_rooms(ModelRc::default());
+        app.set_top_artists(ModelRc::default());
+        app.set_my_artists(ModelRc::default());
+        app.set_playlists(ModelRc::default());
+        app.set_albums(ModelRc::default());
+        app.set_search_text(SharedString::new());
+        app.set_searching(false);
+        app.set_sr_tracks(ModelRc::default());
+        app.set_sr_artists(ModelRc::default());
+        app.set_sr_albums(ModelRc::default());
+        app.set_sr_playlists(ModelRc::default());
+        app.set_vk_search_sections(ModelRc::default());
         app.set_fullscreen(false);
+        app.set_menu_open(false);
+        app.set_submenu_open(-1);
+        app.set_account_open(false);
+        app.set_account_sub(-1);
+        app.set_track_card_open(false);
+        app.set_track_about_open(false);
+        app.set_eq_open(false);
+        app.set_audio_info_open(false);
+        app.set_wave_settings_open(false);
+        app.set_vibe_invite_open(false);
+        app.set_cover_open(false);
+        app.set_cover_view(Image::default());
+        app.set_cover_big(Image::default());
         self.navigate(Page::Wave, None, false);
         self.login_start();
     }
@@ -176,12 +308,16 @@ impl Ctx {
         net.set_vk(Some(vk.clone()));
         self.player.send(Cmd::Vk(Some(vk.clone())));
         let weak = self.ui.clone();
+        let expected_tok = tok.clone();
         std::thread::spawn(move || {
             let Ok(u) = vk.user_info() else { return };
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
                     {
                         let mut st = c.st.borrow_mut();
+                        if st.cfg.vk_token.as_deref() != Some(expected_tok.as_str()) {
+                            return;
+                        }
                         let need_save = st.cfg.vk_user_id.as_deref() != Some(u.uid.as_str())
                             || st.cfg.vk_name.as_deref() != Some(u.name.as_str());
                         if need_save {
@@ -192,7 +328,7 @@ impl Ctx {
                         if let Some(net) = &st.net {
                             if net.vk().is_some_and(|v| v.uid != u.uid) {
                                 let updated = crate::vk_api::VkApi::new(
-                                    st.cfg.vk_token.as_deref().unwrap_or(""),
+                                    &expected_tok,
                                     &st.cfg.vk_client,
                                     &u.uid,
                                 );
@@ -206,10 +342,15 @@ impl Ctx {
                     }
                     if let Some(url) = u.avatar {
                         let w = weak.clone();
+                        let tok_check = expected_tok.clone();
                         c.images.get(&url, 100, move |img| {
-                            if let Some(ui) = w.upgrade() {
-                                ui.global::<App>().set_vk_avatar(img.clone());
-                            }
+                            with_ctx(|c| {
+                                if c.st.borrow().cfg.vk_token.as_deref() == Some(tok_check.as_str()) {
+                                    if let Some(ui) = w.upgrade() {
+                                        ui.global::<App>().set_vk_avatar(img.clone());
+                                    }
+                                }
+                            });
                         });
                     }
                 });
@@ -229,10 +370,14 @@ impl Ctx {
         {
             let mut st = self.st.borrow_mut();
             st.coll_shown = None;
+            st.my_artists_top_shown = None;
             st.search_shown = None;
+            st.search_timer = None;
             st.results_key = None;
             st.results_shown = None;
             st.results.clear();
+            st.chart.clear();
+            st.vk_section_tracks.clear();
             st.list_key = None;
             st.list_shown = None;
             st.grid_key = None;
@@ -244,6 +389,12 @@ impl Ctx {
         app.set_sr_artists(ModelRc::default());
         app.set_sr_albums(ModelRc::default());
         app.set_sr_playlists(ModelRc::default());
+        app.set_search_mixes(ModelRc::default());
+        app.set_search_missed(ModelRc::default());
+        app.set_search_newpl(ModelRc::default());
+        app.set_search_history(ModelRc::default());
+        app.set_search_chart(ModelRc::default());
+        app.set_vk_search_sections(ModelRc::default());
         app.set_playlists(ModelRc::default());
         app.set_playlist_tabs(ModelRc::default());
         app.set_albums(ModelRc::default());
@@ -252,6 +403,9 @@ impl Ctx {
         app.set_likes_preview(ModelRc::default());
         app.set_likes_subtitle(SharedString::new());
         app.set_likes_cover(Image::default());
+        app.set_stash_tracks(ModelRc::default());
+        app.set_stash_cover(Image::default());
+        app.set_vibe_rooms(ModelRc::default());
         app.set_grid_tabs(ModelRc::default());
         app.set_grid_cards(ModelRc::default());
 
@@ -276,6 +430,12 @@ impl Ctx {
                 self.navigate(page, None, false);
             } else {
                 self.navigate(Page::Wave, None, false);
+            }
+        }
+        if !(vk_mode && logged_out) {
+            let query = app.get_search_text().to_string();
+            if !query.trim().is_empty() {
+                self.search_now(query);
             }
         }
     }
@@ -306,6 +466,9 @@ impl Ctx {
             let set_ui = move |loading: bool, svg: Option<Vec<u8>>, status: String, err: String| {
                 let w = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
+                    if Self::vk_qr_gen().load(Ordering::SeqCst) != gen {
+                        return;
+                    }
                     if let Some(ui) = w.upgrade() {
                         let app = ui.global::<App>();
                         app.set_vk_qr_loading(loading);
@@ -344,10 +507,15 @@ impl Ctx {
             let svg = match crate::vk_auth::qr_svg(&sess.auth_url) {
                 Ok(v) => v,
                 Err(e) => {
-                    set_ui(false, None, String::new(), e);
+                    if alive() {
+                        set_ui(false, None, String::new(), e);
+                    }
                     return;
                 }
             };
+            if !alive() {
+                return;
+            }
             set_ui(
                 false,
                 Some(svg),
@@ -363,21 +531,34 @@ impl Ctx {
                 match crate::vk_auth::qr_poll(&sess) {
                     crate::vk_auth::QrPoll::Pending => continue,
                     crate::vk_auth::QrPoll::Scanned => {
-                        set_ui(false, None, "QR-код отсканирован — подтвердите вход на телефоне".into(), String::new());
+                        if alive() {
+                            set_ui(false, None, "QR-код отсканирован — подтвердите вход на телефоне".into(), String::new());
+                        }
                     }
                     crate::vk_auth::QrPoll::NeedOtp => {
-                        let w2 = weak_otp.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = w2.upgrade() {
-                                let app = ui.global::<App>();
-                                app.set_vk_qr_need_otp(true);
-                                app.set_vk_qr_status("Введите 6-значный код с экрана телефона".into());
-                                app.set_vk_qr_error(SharedString::new());
-                            }
-                        });
+                        if alive() {
+                            let w2 = weak_otp.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if Self::vk_qr_gen().load(Ordering::SeqCst) != gen {
+                                    return;
+                                }
+                                if let Some(ui) = w2.upgrade() {
+                                    let app = ui.global::<App>();
+                                    app.set_vk_qr_need_otp(true);
+                                    app.set_vk_qr_status("Введите 6-значный код с экрана телефона".into());
+                                    app.set_vk_qr_error(SharedString::new());
+                                }
+                            });
+                        }
                     }
                     crate::vk_auth::QrPoll::Done(tok) => {
-                        let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.vk_login_done(tok)));
+                        if alive() {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if Self::vk_qr_gen().load(Ordering::SeqCst) == gen {
+                                    with_ctx(|c| c.vk_login_done(tok));
+                                }
+                            });
+                        }
                         return;
                     }
                     crate::vk_auth::QrPoll::Expired => {
@@ -406,13 +587,14 @@ impl Ctx {
             self.ui().global::<App>().set_vk_qr_error("QR-сессия не найдена — обновите QR".into());
             return;
         };
+        let gen = Self::vk_qr_gen().load(Ordering::SeqCst);
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_vk_qr_otp_busy(true);
         app.set_vk_qr_error(SharedString::new());
         std::thread::spawn(move || {
             let res = crate::vk_auth::qr_validate_otp(&sess, &code);
-            let immediate_tok = if res.is_ok() {
+            let immediate_tok = if res.is_ok() && Self::vk_qr_gen().load(Ordering::SeqCst) == gen {
                 match crate::vk_auth::qr_poll(&sess) {
                     crate::vk_auth::QrPoll::Done(t) => Some(t),
                     _ => None,
@@ -421,6 +603,9 @@ impl Ctx {
                 None
             };
             let _ = slint::invoke_from_event_loop(move || {
+                if Self::vk_qr_gen().load(Ordering::SeqCst) != gen {
+                    return;
+                }
                 with_ctx(|c| {
                     let ui = c.ui();
                     let app = ui.global::<App>();
@@ -847,12 +1032,17 @@ impl Ctx {
         app.set_toast_cover(Image::default());
         app.set_toast_has_cover(true);
         let size = self.size_for(40.0);
+        let gen = self.st.borrow().toast_cover_gen;
         if let Some(url) = cover.map(|c| crate::api::pic(c, size)) {
             let w = self.ui.clone();
             self.images.get(&url, size, move |img| {
-                if let Some(ui) = w.upgrade() {
-                    ui.global::<App>().set_toast_cover(img.clone());
-                }
+                with_ctx(|c| {
+                    if c.st.borrow().toast_cover_gen == gen {
+                        if let Some(ui) = w.upgrade() {
+                            ui.global::<App>().set_toast_cover(img.clone());
+                        }
+                    }
+                });
             });
         }
     }
@@ -867,7 +1057,13 @@ impl Ctx {
         std::thread::spawn(move || {
             let Ok(list) = net.api.disliked_artists(&uid) else { return };
             let ids = list.into_iter().map(|a| a.id).collect();
-            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.st.borrow_mut().disliked_artists = Some(ids)));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    if c.st.borrow().uid == uid {
+                        c.st.borrow_mut().disliked_artists = Some(ids);
+                    }
+                });
+            });
         });
     }
 

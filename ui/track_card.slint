@@ -77,7 +77,7 @@ export component TrackCard inherits Rectangle {
                 spacing: 12px;
                 alignment: start;
                 HeaderButton { primary: true; icon: Icons.play-small; text: T.t("Слушать"); clicked => { App.track-card-action("play"); } }
-                HeaderButton { icon: App.track-card-liked ? Icons.liked-small : Icons.like-small; clicked => { App.track-card-action("like"); } }
+                HeaderButton { icon: App.track-liked(App.track-card-id, App.likes-revision) ? Icons.liked-small : Icons.like-small; clicked => { App.track-card-action("like"); } }
                 more := HeaderButton {
                     icon: Icons.more-small;
                     clicked => { App.track-card-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px); }

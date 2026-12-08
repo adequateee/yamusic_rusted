@@ -278,16 +278,19 @@ component Poster inherits Rectangle {
         height: 16px;
         mouse-cursor: MouseCursor.pointer;
         pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.drag = max(0, min(1, self.mouse-x / self.width));
             }
-            if e.kind == PointerEventKind.up && root.drag >= 0 {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag >= 0 {
                 App.seek(root.drag * App.duration);
+                root.drag = -1;
+            }
+            if e.kind == PointerEventKind.cancel {
                 root.drag = -1;
             }
         }
         moved => {
-            if self.pressed {
+            if self.pressed && root.drag >= 0 {
                 root.drag = max(0, min(1, self.mouse-x / self.width));
             }
         }
