@@ -3,6 +3,7 @@
 //! другом клиенте.
 
 use std::net::TcpStream;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tungstenite::client::IntoClientRequest;
@@ -51,9 +52,11 @@ pub fn device_id() -> String {
 /// Состояние плеера с сервера. Подключаемся «тенью»: в списке устройств нас не видно, и чужое
 /// состояние мы не перезаписываем.
 pub fn playing(token: &str, device_id: &str) -> Res<Playing> {
-    let (mut ws, state) = connect(token, device_id)?;
-    let _ = ws.close(None);
-    parse(&state).ok_or_else(|| "ynison: пустое состояние".into())
+    retry_transient(|| {
+        let (mut ws, state) = connect(token, device_id)?;
+        let _ = ws.close(None);
+        parse(&state).ok_or_else(|| "пустое состояние".into())
+    })
 }
 
 /// Трек в очереди, которую видят другие клиенты.
@@ -80,6 +83,10 @@ pub struct Now {
 
 /// Записать, что играет здесь: оригинал и следующий запуск продолжат с этого места.
 pub fn publish(token: &str, device_id: &str, now: &Now) -> Res<()> {
+    retry_transient(|| publish_once(token, device_id, now))
+}
+
+fn publish_once(token: &str, device_id: &str, now: &Now) -> Res<()> {
     let (mut ws, _) = connect(token, device_id)?;
     let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let version = json!({ "device_id": device_id, "version": ts, "timestamp_ms": ts });
@@ -142,11 +149,45 @@ pub fn publish(token: &str, device_id: &str, now: &Now) -> Res<()> {
         "player_action_timestamp_ms": ts,
         "activity_interception_type": "DO_NOT_INTERCEPT_BY_DEFAULT",
     });
-    ws.send(Message::text(update.to_string())).map_err(|e| format!("ynison: {e}"))?;
-    // Сервер отвечает новым общим состоянием; без ответа обновление могло не дойти.
-    read_json(&mut ws)?;
+    ws.send(Message::text(update.to_string())).map_err(|e| format!("{e}"))?;
+    // Сервер отвечает новым общим состоянием; иногда Ynison закрывает TLS без close_notify сразу после приёма.
+    match read_json(&mut ws) {
+        Ok(_) => {}
+        Err(e) if is_tls_eof(&e) => {}
+        Err(e) => return Err(e),
+    }
     let _ = ws.close(None);
     Ok(())
+}
+
+fn is_tls_eof(err: &str) -> bool {
+    err.contains("close_notify") || err.contains("unexpected end of file")
+}
+
+fn is_transient(err: &str) -> bool {
+    is_tls_eof(err)
+        || err.contains("Connection reset")
+        || err.contains("Broken pipe")
+        || err.contains("timed out")
+        || err.contains("Unable to connect")
+}
+
+fn retry_transient<T>(mut f: impl FnMut() -> Res<T>) -> Res<T> {
+    let mut last = match f() {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    for attempt in 1..=2 {
+        if !is_transient(&last) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(350 * attempt));
+        match f() {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 /// Соединение с Ynison и текущее состояние, которое сервер присылает первым.
@@ -156,32 +197,44 @@ fn connect(token: &str, device_id: &str) -> Res<(Socket, Value)> {
     let mut redirect = open(REDIRECT, token, &protocol)?;
     let to = read_json(&mut redirect)?;
     let _ = redirect.close(None);
-    let host = to.get("host").and_then(Value::as_str).ok_or("ynison: нет host")?;
+    let host = to.get("host").and_then(Value::as_str).ok_or("нет host")?;
     protocol["Ynison-Redirect-Ticket"] = to.get("redirect_ticket").cloned().unwrap_or_default();
     protocol["Ynison-Session-Id"] = to.get("session_id").cloned().unwrap_or_default();
 
     let mut ws = open(&format!("wss://{host}/ynison_state.YnisonStateService/PutYnisonState"), token, &protocol)?;
-    ws.send(Message::text(shadow_hello(device_id).to_string())).map_err(|e| format!("ynison: {e}"))?;
+    ws.send(Message::text(shadow_hello(device_id).to_string())).map_err(|e| format!("{e}"))?;
     let state = read_json(&mut ws)?;
     Ok((ws, state))
 }
 
 fn open(url: &str, token: &str, protocol: &Value) -> Res<Socket> {
-    let header = |v: String| HeaderValue::from_str(&v).map_err(|e| format!("ynison: {e}"));
-    let mut req = url.into_client_request().map_err(|e| format!("ynison: {e}"))?;
+    let header = |v: String| HeaderValue::from_str(&v).map_err(|e| format!("{e}"));
+    let mut req = url.into_client_request().map_err(|e| format!("{e}"))?;
     let h = req.headers_mut();
     h.insert("Sec-WebSocket-Protocol", header(format!("Bearer, v2, {protocol}"))?);
     h.insert("Origin", HeaderValue::from_static("https://music.yandex.ru"));
     h.insert("Authorization", header(format!("OAuth {token}"))?);
-    let (ws, _) = tungstenite::connect(req).map_err(|e| format!("ynison: {e}"))?;
+    let (mut ws, _) = tungstenite::connect(req).map_err(|e| format!("{e}"))?;
+    let timeout = Some(Duration::from_secs(10));
+    match ws.get_mut() {
+        MaybeTlsStream::Plain(s) => {
+            let _ = s.set_read_timeout(timeout);
+            let _ = s.set_write_timeout(timeout);
+        }
+        MaybeTlsStream::Rustls(s) => {
+            let _ = s.get_mut().set_read_timeout(timeout);
+            let _ = s.get_mut().set_write_timeout(timeout);
+        }
+        _ => {}
+    }
     Ok(ws)
 }
 
 fn read_json(ws: &mut Socket) -> Res<Value> {
     loop {
-        match ws.read().map_err(|e| format!("ynison: {e}"))? {
-            Message::Text(t) => return serde_json::from_str(&t).map_err(|e| format!("ynison: {e}")),
-            Message::Close(f) => return Err(format!("ynison закрыл соединение: {f:?}")),
+        match ws.read().map_err(|e| format!("{e}"))? {
+            Message::Text(t) => return serde_json::from_str(&t).map_err(|e| format!("{e}")),
+            Message::Close(f) => return Err(format!("сервер закрыл соединение: {f:?}")),
             _ => {}
         }
     }
@@ -213,7 +266,7 @@ fn shadow_hello(device_id: &str) -> Value {
             },
             "device": {
                 "capabilities": { "can_be_player": false, "can_be_remote_controller": false, "volume_granularity": 0 },
-                "info": { "device_id": device_id, "type": "WEB", "title": "Яндекс Музыка RS", "app_name": "Chrome" },
+                "info": { "device_id": device_id, "type": "WEB", "title": "Яндекс Музыка Rusted", "app_name": "Chrome" },
                 "volume_info": { "volume": 0 },
                 "is_shadow": true,
             },
