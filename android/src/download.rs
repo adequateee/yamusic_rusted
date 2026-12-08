@@ -44,7 +44,12 @@ pub fn start(api: Arc<Api>, folder: &Path, naming: Naming, tracks: Vec<Track>) {
                 ok += 1;
                 continue;
             }
-            match save_track(&api, &tmp, t, naming, flac, &AtomicBool::new(false)).and_then(|file| move_to(&file, &dir)) {
+            let res = save_track(&api, &tmp, t, naming, flac, &AtomicBool::new(false)).and_then(|file| {
+                move_to(&file, &dir).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&file);
+                })
+            });
+            match res {
                 Ok(path) => {
                     sys::scan_file(&path);
                     ok += 1;
@@ -70,7 +75,10 @@ fn move_to(file: &Path, dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let dst = dir.join(file.file_name().ok_or("пустое имя файла")?);
     if std::fs::rename(file, &dst).is_err() {
-        std::fs::copy(file, &dst).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::copy(file, &dst) {
+            let _ = std::fs::remove_file(&dst);
+            return Err(e.to_string());
+        }
         let _ = std::fs::remove_file(file);
     }
     Ok(dst)

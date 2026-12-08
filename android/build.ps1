@@ -19,9 +19,12 @@ $sdk = @($env:ANDROID_HOME, [Environment]::GetEnvironmentVariable('ANDROID_HOME'
 if (-not $sdk) { throw 'ANDROID_HOME не задан' }
 # Slint собирает свой Java-помощник и ищет android.jar по этой переменной.
 $env:ANDROID_HOME = $sdk
-$ndk = Get-ChildItem "$sdk\ndk" -Directory | Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty FullName
-$bt = Get-ChildItem "$sdk\build-tools" -Directory | Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty FullName
-$platform = Get-ChildItem "$sdk\platforms" -Directory | Sort-Object { [int]($_.Name -replace 'android-', '') } | Select-Object -Last 1 -ExpandProperty FullName
+$ndk = Get-ChildItem "$sdk\ndk" -Directory | Where-Object { $_.Name -match '^\d+(\.\d+){1,3}$' } | Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty FullName
+$bt = Get-ChildItem "$sdk\build-tools" -Directory | Where-Object { $_.Name -match '^\d+(\.\d+){1,3}$' } | Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty FullName
+$platform = Get-ChildItem "$sdk\platforms" -Directory | Where-Object { $_.Name -match '^android-\d+$' } | Sort-Object { [int]($_.Name -replace 'android-', '') } | Select-Object -Last 1 -ExpandProperty FullName
+if (-not $ndk) { throw 'Android NDK не найден' }
+if (-not $bt) { throw 'Android build-tools не найдены' }
+if (-not $platform) { throw 'Android platform не найдена' }
 if (-not $env:JAVA_HOME) { $env:JAVA_HOME = 'E:\Android\android-studio\jbr' }
 
 $triple = @{ 'x86_64' = 'x86_64-linux-android'; 'arm64-v8a' = 'aarch64-linux-android' }[$Abi]
@@ -63,9 +66,13 @@ Remove-Item $gen, $classes, "$out\res", "$out\java" -Recurse -Force -ErrorAction
 # aapt2 и javac не открывают файлы с кириллицей в пути.
 Copy-Item "$here\res" "$out\res" -Recurse
 Copy-Item "$here\java" "$out\java" -Recurse
+Copy-Item "$here\AndroidManifest.xml" "$out\AndroidManifest.xml" -Force
 & "$bt\aapt2.exe" compile --dir "$out\res" -o "$out\res.zip"
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 compile упал' }
-& "$bt\aapt2.exe" link -o $unsigned --debug-mode --manifest "$here\AndroidManifest.xml" -I "$platform\android.jar" --java $gen "$out\res.zip"
+$linkArgs = @('link', '-o', $unsigned)
+if ($DebugBuild) { $linkArgs += '--debug-mode' }
+$linkArgs += @('--manifest', "$out\AndroidManifest.xml", '-I', "$platform\android.jar", '--java', $gen, "$out\res.zip")
+& "$bt\aapt2.exe" @linkArgs
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 link упал' }
 
 # Java нужен только сервису шторки: у NativeActivity своего кода нет.

@@ -49,22 +49,32 @@ impl Apk {
         file.seek(SeekFrom::Start(len - tail_len)).ok()?;
         let mut tail = vec![0u8; tail_len as usize];
         file.read_exact(&mut tail).ok()?;
-        let eocd = tail.windows(4).rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])?;
         let u16_at = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
         let u32_at = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        let eocd = (0..=tail.len().checked_sub(22)?).rev().find(|&i| {
+            tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06]
+                && i + 22 + u16_at(&tail, i + 20) as usize == tail.len()
+        })?;
         let count = u16_at(&tail, eocd + 10) as usize;
         let dir_size = u32_at(&tail, eocd + 12) as usize;
         let dir_offset = u32_at(&tail, eocd + 16) as u64;
+        if dir_offset.checked_add(dir_size as u64)? > len {
+            return None;
+        }
 
         let mut dir = vec![0u8; dir_size];
         file.seek(SeekFrom::Start(dir_offset)).ok()?;
         file.read_exact(&mut dir).ok()?;
-        let mut entries = HashMap::with_capacity(count);
+        let mut entries = HashMap::with_capacity(count.min(dir_size / 46));
         let mut at = 0;
         while at + 46 <= dir.len() && u32_at(&dir, at) == 0x0201_4b50 {
             let name_len = u16_at(&dir, at + 28) as usize;
             let extra_len = u16_at(&dir, at + 30) as usize;
             let comment_len = u16_at(&dir, at + 32) as usize;
+            let next = at.checked_add(46)?.checked_add(name_len)?.checked_add(extra_len)?.checked_add(comment_len)?;
+            if next > dir.len() {
+                return None;
+            }
             let name = String::from_utf8_lossy(dir.get(at + 46..at + 46 + name_len)?).into_owned();
             entries.insert(
                 name,
@@ -75,7 +85,7 @@ impl Apk {
                     size: u32_at(&dir, at + 24) as u64,
                 },
             );
-            at += 46 + name_len + extra_len + comment_len;
+            at = next;
         }
         Some(Apk { file, entries })
     }

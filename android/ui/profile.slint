@@ -274,16 +274,17 @@ component EqSlider inherits Rectangle {
     in property <bool> enabled;
     callback changed(float);
     property <float> k: (root.value + 12) / 24;
+    property <length> span: max(1px, root.height - 16px);
     width: 28px;
     Rectangle {
         y: 8px;
         width: 4px;
-        height: root.height - 16px;
+        height: root.span;
         border-radius: 2px;
         background: T.fg.with-alpha(0.10);
     }
     Rectangle {
-        y: 8px + (1 - root.k) * (root.height - 16px) - 8px;
+        y: 8px + (1 - root.k) * root.span - 8px;
         width: 22px;
         height: 22px;
         border-radius: 11px;
@@ -293,11 +294,13 @@ component EqSlider inherits Rectangle {
         enabled: root.enabled;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
-                root.changed(-12 + (1 - max(0, min(1, (self.mouse-y - 8px) / (root.height - 16px)))) * 24);
+                root.changed(-12 + (1 - max(0, min(1, (self.mouse-y - 8px) / root.span))) * 24);
             }
         }
         moved => {
-            root.changed(-12 + (1 - max(0, min(1, (self.mouse-y - 8px) / (root.height - 16px)))) * 24);
+            if self.pressed {
+                root.changed(-12 + (1 - max(0, min(1, (self.mouse-y - 8px) / root.span))) * 24);
+            }
         }
     }
 }

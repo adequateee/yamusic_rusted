@@ -52,6 +52,11 @@ pub fn start(player: Player) {
     let (tx, rx) = channel();
     let _ = WAKE.set(tx);
     std::thread::spawn(move || {
+        let http = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new());
         let mut shown: Option<Shown> = None;
         let mut cover: (String, Option<Vec<u8>>) = Default::default();
         while rx.recv().is_ok() {
@@ -83,10 +88,9 @@ pub fn start(player: Player) {
             if cover.0 != t.id {
                 let bytes = crate::covers::track_url(&t, 400).and_then(|u| {
                     if u.starts_with(crate::covers::LOOKUP_PREFIX) {
-                        let http = reqwest::blocking::Client::new();
                         crate::covers::fetch_bytes(&http, &u, 400)
                     } else {
-                        download(&u)
+                        download(&http, &u)
                     }
                 });
                 cover = (t.id.clone(), bytes);
@@ -107,8 +111,8 @@ pub fn start(player: Player) {
     });
 }
 
-fn download(url: &str) -> Option<Vec<u8>> {
-    let resp = reqwest::blocking::get(url).ok()?.error_for_status().ok()?;
+fn download(http: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
+    let resp = http.get(url).send().ok()?.error_for_status().ok()?;
     resp.bytes().ok().map(|b| b.to_vec())
 }
 
@@ -180,8 +184,8 @@ extern "system" fn on_action(_env: JNIEnv, _class: JClass, code: jint) {
     let Some(p) = PLAYER.get() else { return };
     let s = p.state();
     match code {
-        0 if !s.playing => p.send(Cmd::PlayPause),
-        1 if s.playing => p.send(Cmd::PlayPause),
+        0 => p.send(Cmd::Resume),
+        1 if !s.paused => p.send(Cmd::PlayPause),
         2 => p.send(Cmd::Next),
         3 => p.send(Cmd::Prev),
         4 => {
@@ -196,6 +200,6 @@ extern "system" fn on_action(_env: JNIEnv, _class: JClass, code: jint) {
 
 extern "system" fn on_seek(_env: JNIEnv, _class: JClass, ms: jlong) {
     if let Some(p) = PLAYER.get() {
-        p.send(Cmd::Seek(ms as f32 / 1000.0));
+        p.send(Cmd::Seek(ms.max(0) as f32 / 1000.0));
     }
 }

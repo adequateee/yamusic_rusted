@@ -17,11 +17,22 @@ const SUPPORT_CHAT: &str =
     "https://yandex.ru/chat?context=%7B%22entrypoint%22%3A%22web_desktop%22%7D#/user/ee219503-b69b-9484-405b-6877a510e13c";
 
 static VK_QR_GEN: AtomicU64 = AtomicU64::new(0);
+static VK_ATTACH_GEN: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static API: RefCell<Option<Arc<Api>>> = const { RefCell::new(None) };
     static RELEASE_PAGE: RefCell<String> = const { RefCell::new(String::new()) };
     static VK_QR_SESSION: RefCell<Option<QrSession>> = const { RefCell::new(None) };
+    static EQ_SAVE_TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
+}
+
+fn read_ui_gains(ui: &App) -> [f32; 10] {
+    let model = ui.global::<Prof>().get_eq_gains();
+    let mut gains = [0.0f32; 10];
+    for (idx, slot) in gains.iter_mut().enumerate() {
+        *slot = model.row_data(idx).unwrap_or(0.0);
+    }
+    gains
 }
 
 /// Картинки тем из APK оригинала.
@@ -120,9 +131,12 @@ pub fn bind(ui: &App, player: &Player) {
 
     let (weak, pl) = (ui.as_weak(), player.clone());
     p.on_eq_changed(move || {
+        EQ_SAVE_TIMER.with(|t| *t.borrow_mut() = None);
         let Some(ui) = weak.upgrade() else { return };
         let mut c = Config::load();
         c.eq_on = ui.global::<Prof>().get_eq_on();
+        c.eq_gains = read_ui_gains(&ui);
+        c.eq_preset = ui.global::<Prof>().get_eq_preset().max(0) as usize;
         pl.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
         c.save();
     });
@@ -130,19 +144,36 @@ pub fn bind(ui: &App, player: &Player) {
     let (weak, pl) = (ui.as_weak(), player.clone());
     p.on_eq_band(move |i, v| {
         let Some(ui) = weak.upgrade() else { return };
-        let mut c = Config::load();
-        let Some(g) = c.eq_gains.get_mut(i.max(0) as usize) else { return };
-        *g = (v * 2.0).round() / 2.0;
-        c.eq_preset = 0;
+        let idx = i.max(0) as usize;
+        if idx >= 10 {
+            return;
+        }
+        let gain = (v * 2.0).round() / 2.0;
         let p = ui.global::<Prof>();
-        p.get_eq_gains().set_row_data(i as usize, *g);
+        if p.get_eq_gains().row_data(idx) == Some(gain) && p.get_eq_preset() == 0 {
+            return;
+        }
+        p.get_eq_gains().set_row_data(idx, gain);
         p.set_eq_preset(0);
-        pl.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
-        c.save();
+        let gains = read_ui_gains(&ui);
+        pl.eq.set(p.get_eq_on(), 1.0, &gains);
+        // Отложенная запись в config.json, чтобы не переписывать файл на каждом пикселе свайпа.
+        let w = weak.clone();
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::SingleShot, Duration::from_millis(300), move || {
+            let Some(ui) = w.upgrade() else { return };
+            let mut c = Config::load();
+            c.eq_on = ui.global::<Prof>().get_eq_on();
+            c.eq_gains = read_ui_gains(&ui);
+            c.eq_preset = ui.global::<Prof>().get_eq_preset().max(0) as usize;
+            c.save();
+        });
+        EQ_SAVE_TIMER.with(|t| *t.borrow_mut() = Some(timer));
     });
 
     let (weak, pl) = (ui.as_weak(), player.clone());
     p.on_eq_pick(move |i| {
+        EQ_SAVE_TIMER.with(|t| *t.borrow_mut() = None);
         let Some(ui) = weak.upgrade() else { return };
         let i = (i.max(0) as usize).min(eq::PRESETS.len() - 1);
         let mut c = Config::load();
@@ -150,6 +181,8 @@ pub fn bind(ui: &App, player: &Player) {
         // «Своя настройка» оставляет то, что накручено руками.
         if i > 0 {
             c.eq_gains = eq::PRESETS[i].1;
+        } else {
+            c.eq_gains = read_ui_gains(&ui);
         }
         let p = ui.global::<Prof>();
         p.set_eq_preset(i as i32);
@@ -207,6 +240,7 @@ pub fn bind(ui: &App, player: &Player) {
 
 /// Подключить сохранённый токен VK Музыки при запуске / после входа.
 pub fn attach_vk_from_cfg(ui: &App, player: &Player) {
+    let gen = VK_ATTACH_GEN.fetch_add(1, SeqCst) + 1;
     let c = Config::load();
     let p = ui.global::<Prof>();
     let now = ui.global::<Now>();
@@ -231,16 +265,23 @@ pub fn attach_vk_from_cfg(ui: &App, player: &Player) {
 
     let weak = ui.as_weak();
     let pl = player.clone();
+    let expected_tok = tok.clone();
     std::thread::spawn(move || {
         let Ok(u) = vk.user_info() else { return };
         let _ = slint::invoke_from_event_loop(move || {
+            if VK_ATTACH_GEN.load(SeqCst) != gen {
+                return;
+            }
             let mut c = Config::load();
+            if c.vk_token.as_deref() != Some(expected_tok.as_str()) {
+                return;
+            }
             if c.vk_user_id.as_deref() != Some(u.uid.as_str()) || c.vk_name.as_deref() != Some(u.name.as_str()) {
                 c.vk_user_id = Some(u.uid.clone());
                 c.vk_name = Some(u.name.clone());
                 c.save();
             }
-            let updated = VkApi::new(c.vk_token.as_deref().unwrap_or(""), &c.vk_client, &u.uid);
+            let updated = VkApi::new(&expected_tok, &c.vk_client, &u.uid);
             crate::pages::set_vk(Some(updated.clone()));
             crate::now::set_vk(Some(updated.clone()));
             pl.send(Cmd::Vk(Some(updated)));
@@ -250,8 +291,10 @@ pub fn attach_vk_from_cfg(ui: &App, player: &Player) {
                 let w = ui.as_weak();
                 crate::IMAGES.with(|imgs| {
                     imgs.get(&url, 120, move |img| {
-                        if let Some(ui) = w.upgrade() {
-                            ui.global::<Prof>().set_vk_avatar(img.clone());
+                        if VK_ATTACH_GEN.load(SeqCst) == gen {
+                            if let Some(ui) = w.upgrade() {
+                                ui.global::<Prof>().set_vk_avatar(img.clone());
+                            }
                         }
                     });
                 });
@@ -279,6 +322,9 @@ pub fn start_vk_qr(ui: &App, player: Player) {
         let set_ui = |loading: bool, svg: Option<Vec<u8>>, url: Option<String>, status: String, err: String| {
             let w = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
+                if VK_QR_GEN.load(SeqCst) != gen {
+                    return;
+                }
                 if let Some(ui) = w.upgrade() {
                     let p = ui.global::<Prof>();
                     p.set_vk_qr_loading(loading);
@@ -319,10 +365,15 @@ pub fn start_vk_qr(ui: &App, player: Player) {
         let svg = match qr_svg(&sess.auth_url) {
             Ok(v) => v,
             Err(e) => {
-                set_ui(false, None, None, String::new(), e);
+                if alive() {
+                    set_ui(false, None, None, String::new(), e);
+                }
                 return;
             }
         };
+        if !alive() {
+            return;
+        }
         set_ui(
             false,
             Some(svg),
@@ -339,26 +390,38 @@ pub fn start_vk_qr(ui: &App, player: Player) {
             match qr_poll(&sess) {
                 QrPoll::Pending => continue,
                 QrPoll::Scanned => {
-                    set_ui(false, None, None, "Подтвердите вход в приложении VK".into(), String::new());
+                    if alive() {
+                        set_ui(false, None, None, "Подтвердите вход в приложении VK".into(), String::new());
+                    }
                 }
                 QrPoll::NeedOtp => {
-                    let w = weak.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = w.upgrade() {
-                            let p = ui.global::<Prof>();
-                            p.set_vk_qr_need_otp(true);
-                            p.set_vk_qr_status("Введите 6-значный код".into());
-                            p.set_vk_qr_error("".into());
-                        }
-                    });
+                    if alive() {
+                        let w = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if VK_QR_GEN.load(SeqCst) != gen {
+                                return;
+                            }
+                            if let Some(ui) = w.upgrade() {
+                                let p = ui.global::<Prof>();
+                                p.set_vk_qr_need_otp(true);
+                                p.set_vk_qr_status("Введите 6-значный код".into());
+                                p.set_vk_qr_error("".into());
+                            }
+                        });
+                    }
                 }
                 QrPoll::Done(tok) => {
-                    let (w, pl) = (weak.clone(), player.clone());
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = w.upgrade() {
-                            vk_login_done(&ui, &pl, tok);
-                        }
-                    });
+                    if alive() {
+                        let (w, pl) = (weak.clone(), player.clone());
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if VK_QR_GEN.load(SeqCst) != gen {
+                                return;
+                            }
+                            if let Some(ui) = w.upgrade() {
+                                vk_login_done(&ui, &pl, tok);
+                            }
+                        });
+                    }
                     return;
                 }
                 QrPoll::Expired => {
@@ -388,6 +451,7 @@ fn submit_vk_otp(weak: &slint::Weak<App>, player: &Player, code: String) {
         }
         return;
     };
+    let gen = VK_QR_GEN.load(SeqCst);
     if let Some(ui) = weak.upgrade() {
         let p = ui.global::<Prof>();
         p.set_vk_qr_otp_busy(true);
@@ -396,7 +460,7 @@ fn submit_vk_otp(weak: &slint::Weak<App>, player: &Player, code: String) {
     let (w, pl) = (weak.clone(), player.clone());
     std::thread::spawn(move || {
         let res = qr_validate_otp(&sess, &code);
-        let immediate_tok = if res.is_ok() {
+        let immediate_tok = if res.is_ok() && VK_QR_GEN.load(SeqCst) == gen {
             match qr_poll(&sess) {
                 QrPoll::Done(t) => Some(t),
                 _ => None,
@@ -405,6 +469,9 @@ fn submit_vk_otp(weak: &slint::Weak<App>, player: &Player, code: String) {
             None
         };
         let _ = slint::invoke_from_event_loop(move || {
+            if VK_QR_GEN.load(SeqCst) != gen {
+                return;
+            }
             let Some(ui) = w.upgrade() else { return };
             let p = ui.global::<Prof>();
             p.set_vk_qr_otp_busy(false);
@@ -440,12 +507,17 @@ fn vk_login_done(ui: &App, player: &Player, tok: VkToken) {
     p.set_vk_qr_url("".into());
     p.set_vk_qr_status("".into());
     p.set_vk_qr_error("".into());
-    attach_vk_from_cfg(ui, player);
-    crate::pages::refresh_vk();
+    if !ui.get_logged_in() {
+        crate::enter_vk_only(ui, player);
+    } else {
+        attach_vk_from_cfg(ui, player);
+        crate::pages::refresh_vk();
+    }
 }
 
 fn vk_logout(ui: &App, player: &Player) {
     VK_QR_GEN.fetch_add(1, SeqCst);
+    VK_ATTACH_GEN.fetch_add(1, SeqCst);
     let mut c = Config::load();
     c.forget_vk_token();
     c.save();
@@ -458,11 +530,16 @@ fn vk_logout(ui: &App, player: &Player) {
     p.set_vk_name("".into());
     p.set_vk_avatar(Image::default());
     ui.global::<Now>().set_vk_logged_in(false);
-    crate::pages::refresh_vk();
+    if !ui.get_yandex_logged_in() {
+        crate::return_to_login(ui, player);
+    } else {
+        crate::pages::refresh_vk();
+    }
 }
 
 /// Имя, логин, аватар и «Меньше ИИ» вошедшего аккаунта.
 pub fn start(ui: &App, api: Arc<Api>) {
+    let expected = api.clone();
     API.with(|a| *a.borrow_mut() = Some(api.clone()));
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -470,6 +547,9 @@ pub fn start(ui: &App, api: Arc<Api>) {
         let login = api.account().map(|a| a.login).unwrap_or_default();
         let less_ai = api.account_settings().ok().and_then(|v| v.get("aiContentReductionEnabled").and_then(|b| b.as_bool()));
         let _ = slint::invoke_from_event_loop(move || {
+            if !API.with(|a| a.borrow().as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &expected))) {
+                return;
+            }
             let Some(ui) = weak.upgrade() else { return };
             let p = ui.global::<Prof>();
             p.set_login(login.into());
@@ -483,10 +563,13 @@ pub fn start(ui: &App, api: Arc<Api>) {
                     if let Some(url) = avatar {
                         let url = url.replace("islands-retina-50", "islands-200");
                         let weak = ui.as_weak();
+                        let expected_avatar = expected.clone();
                         crate::IMAGES.with(|i| {
                             i.get(&url, 160, move |img| {
-                                if let Some(ui) = weak.upgrade() {
-                                    ui.global::<Prof>().set_avatar(img.clone());
+                                if API.with(|a| a.borrow().as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &expected_avatar))) {
+                                    if let Some(ui) = weak.upgrade() {
+                                        ui.global::<Prof>().set_avatar(img.clone());
+                                    }
                                 }
                             })
                         });

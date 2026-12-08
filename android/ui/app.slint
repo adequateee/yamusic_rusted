@@ -54,8 +54,11 @@ component LoginScreen inherits Rectangle {
     in property <string> code;
     in property <string> hint;
     in property <image> logo;
+    in property <image> vk-logo;
     callback open-login();
     callback retry();
+    callback open-vk-login();
+    changed code => { self.copied = false; }
 
     Flickable {
         content-width: self.width;
@@ -130,6 +133,45 @@ component LoginScreen inherits Rectangle {
                     clicked => { root.copy-code(); }
                 }
             }
+            if root.code == "" && root.hint != "Получаем код…": Rectangle {
+                height: 56px;
+                border-radius: 28px;
+                background: retry-ta.pressed ? #ffffff33 : #ffffff1a;
+                Text {
+                    text: "Получить новый код";
+                    color: #fff;
+                    font-size: 17px;
+                    font-weight: 500;
+                }
+                retry-ta := TouchArea {
+                    clicked => { root.retry(); }
+                }
+            }
+            Rectangle {
+                height: 56px;
+                border-radius: 28px;
+                background: vk-ta.pressed ? #1d44cc : #2756ff;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Image {
+                        y: 16px;
+                        width: 24px;
+                        height: 24px;
+                        source: root.vk-logo;
+                    }
+                    Text {
+                        text: "Войти через VK Музыку";
+                        color: #fff;
+                        font-size: 17px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+                vk-ta := TouchArea {
+                    clicked => { root.open-vk-login(); }
+                }
+            }
         }
     }
     // У Slint нет функции «положить в буфер», а у поля ввода есть copy().
@@ -170,6 +212,7 @@ export component App inherits EdgeSwipeGuard {
 
     in property <Icons> icons;
     in property <bool> logged-in;
+    in property <bool> yandex-logged-in;
 
     property <bool> rail: root.width >= 600px && root.height >= 300px;
     property <bool> wide-wave: root.width >= 540px && root.width > root.height;
@@ -213,8 +256,10 @@ export component App inherits EdgeSwipeGuard {
         code: root.login-code;
         hint: root.login-hint;
         logo: root.icons.logo;
+        vk-logo: root.icons.vk-logo;
         open-login => { root.open-login(); }
         retry => { root.retry-login(); }
+        open-vk-login => { Now.open-vk-login(); }
     }
 
     if root.logged-in: wave := Rectangle {
@@ -709,22 +754,43 @@ export component App inherits EdgeSwipeGuard {
             width: 1px;
             background: Pages.shown ? T.line : #ffffff1a;
         }
-        for item[i] in [
-            { icon: Now.vk-mode ? root.icons.vk-mix : root.icons.tab-wave, label: Now.vk-mode ? "VK Микс" : "Моя волна" },
-            { icon: root.icons.tab-home, label: "Обзор" },
-            { icon: root.icons.tab-concerts, label: "Концерты" },
-            { icon: root.icons.tab-collection, label: "Коллекция" }
-        ]: TabIcon {
-            x: root.rail ? (nav.width - self.width) / 2 : (nav.width / 4) * (i + 0.5) - self.width / 2;
-            y: root.rail ? (nav.height - 4 * self.height) / 2 + i * self.height : 8px;
-            icon: item.icon;
-            label: item.label;
-            rail: root.rail;
-            selected: root.tab == i;
-            tint: Pages.shown ? (self.selected ? T.fg : T.fg.with-alpha(0.55)) : (self.selected ? #ff0 : #ffffffa6);
-            clicked => {
-                Prof.screen = 0;
-                root.tab-clicked(i);
+        if root.yandex-logged-in: Rectangle {
+            for item[i] in [
+                { id: 0, icon: Now.vk-mode ? root.icons.vk-mix : root.icons.tab-wave, label: Now.vk-mode ? "VK Микс" : "Моя волна" },
+                { id: 1, icon: root.icons.tab-home, label: "Обзор" },
+                { id: 2, icon: root.icons.tab-concerts, label: "Концерты" },
+                { id: 3, icon: root.icons.tab-collection, label: "Коллекция" }
+            ]: TabIcon {
+                x: root.rail ? (nav.width - self.width) / 2 : (nav.width / 4) * (i + 0.5) - self.width / 2;
+                y: root.rail ? (nav.height - 4 * self.height) / 2 + i * self.height : 8px;
+                icon: item.icon;
+                label: item.label;
+                rail: root.rail;
+                selected: root.tab == item.id;
+                tint: Pages.shown ? (self.selected ? T.fg : T.fg.with-alpha(0.55)) : (self.selected ? #ff0 : #ffffffa6);
+                clicked => {
+                    Prof.screen = 0;
+                    root.tab-clicked(item.id);
+                }
+            }
+        }
+        if !root.yandex-logged-in: Rectangle {
+            for item[i] in [
+                { id: 0, icon: root.icons.vk-mix, label: "VK Микс" },
+                { id: 1, icon: root.icons.tab-home, label: "Обзор" },
+                { id: 3, icon: root.icons.tab-collection, label: "Коллекция" }
+            ]: TabIcon {
+                x: root.rail ? (nav.width - self.width) / 2 : (nav.width / 3) * (i + 0.5) - self.width / 2;
+                y: root.rail ? (nav.height - 3 * self.height) / 2 + i * self.height : 8px;
+                icon: item.icon;
+                label: item.label;
+                rail: root.rail;
+                selected: root.tab == item.id;
+                tint: Pages.shown ? (self.selected ? T.fg : T.fg.with-alpha(0.55)) : (self.selected ? #ff0 : #ffffffa6);
+                clicked => {
+                    Prof.screen = 0;
+                    root.tab-clicked(item.id);
+                }
             }
         }
     }

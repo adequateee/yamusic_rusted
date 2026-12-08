@@ -8,7 +8,7 @@ uniform float vSceneOffsetY;
 uniform vec3 vColor[6];
 
 float blob(vec2 p, float r, float t, float seed) {
-    float a = atan(p.y, p.x);
+    float a = dot(p, p) > 1e-8 ? atan(p.y, p.x) : 0.0;
     float edge = 1.0
         + 0.14 * sin(a * 3.0 + t * 0.8 + seed)
         + 0.08 * sin(a * 5.0 - t * 1.1 + seed * 2.3);

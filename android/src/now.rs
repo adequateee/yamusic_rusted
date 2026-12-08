@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 struct State {
     ui: slint::Weak<App>,
-    api: Arc<Api>,
+    api: Option<Arc<Api>>,
     images: Images,
     uid: String,
     track: Option<Track>,
@@ -73,7 +73,7 @@ fn deliver<T: Send + 'static>(id: String, res: api::Res<T>, what: &'static str, 
     });
 }
 
-pub fn start(ui: &App, api: Arc<Api>, images: Images) {
+pub fn start(ui: &App, api: Option<Arc<Api>>, images: Images) {
     NOW.with(|n| {
         *n.borrow_mut() = Some(State {
             ui: ui.as_weak(),
@@ -91,20 +91,48 @@ pub fn start(ui: &App, api: Arc<Api>, images: Images) {
     });
 }
 
+/// Сбросить состояние плеера и трека при выходе.
+pub fn clear(ui: &App) {
+    NOW.with(|n| *n.borrow_mut() = None);
+    PLAYING.with(|p| p.borrow_mut().clear());
+    let now = ui.global::<Now>();
+    now.set_has_track(false);
+    now.set_track_id("".into());
+    now.set_title("".into());
+    now.set_version("".into());
+    now.set_artists("".into());
+    now.set_artist("".into());
+    now.set_cover(Image::default());
+    now.set_cover_big(Image::default());
+    now.set_avatar(Image::default());
+    now.set_cutout(Image::default());
+    now.set_lyrics(ModelRc::default());
+    now.set_lyric(-1);
+    now.set_has_lyrics(false);
+    now.set_artist_cards(ModelRc::default());
+    now.set_similar(ModelRc::default());
+    now.set_playlists(ModelRc::default());
+    now.set_queue(ModelRc::default());
+}
+
 /// Плеер узнал аккаунт: подтянуть плейлисты и понравившихся исполнителей.
 pub fn set_uid(uid: &str) {
     with(|s| {
         if s.uid == uid || uid.is_empty() {
             return;
         }
+        let Some(api) = s.api.clone() else { return };
         s.uid = uid.to_string();
         load_playlists(s);
-        let (api, uid) = (s.api.clone(), uid.to_string());
+        let uid = uid.to_string();
         std::thread::spawn(move || {
             let liked = api.liked_artists(&uid);
             let disliked = api.disliked_artists(&uid);
             let _ = slint::invoke_from_event_loop(move || {
                 with(|s| {
+                    if s.uid != uid {
+                        return;
+                    }
                     match liked {
                         Ok(a) => {
                             s.liked_artists = a.into_iter().map(|a| a.id).collect();
@@ -123,13 +151,19 @@ pub fn set_uid(uid: &str) {
 }
 
 fn load_playlists(s: &State) {
-    let (api, uid) = (s.api.clone(), s.uid.clone());
+    let Some(api) = s.api.clone() else { return };
+    let uid = s.uid.clone();
     std::thread::spawn(move || {
         let res = api.playlists(&uid);
         let _ = slint::invoke_from_event_loop(move || {
-            with(|s| match res {
-                Ok(list) => s.set_playlists(list),
-                Err(e) => log(format!("плейлисты: {e}")),
+            with(|s| {
+                if s.uid != uid {
+                    return;
+                }
+                match res {
+                    Ok(list) => s.set_playlists(list),
+                    Err(e) => log(format!("плейлисты: {e}")),
+                }
             });
         });
     });
@@ -186,7 +220,8 @@ pub fn track_changed(track: Option<&Track>) {
         image_url(s, first.and_then(|a| a.cover.as_ref()).map(|u| api::pic(u, px(52.0))), px(52.0), Pic::Avatar);
         image_url(s, first.and_then(|a| a.cutout.as_ref()).map(|u| api::pic(u, px(355.0))), px(355.0), Pic::Cutout);
 
-        if crate::vk_api::is_vk_track(&t.id) {
+        let is_vk = crate::vk_api::is_vk_track(&t.id);
+        if is_vk {
             let (api, vk, id, artists, title) = (
                 s.api.clone(),
                 VK_API.with(|v| v.borrow().clone()),
@@ -196,7 +231,7 @@ pub fn track_changed(track: Option<&Track>) {
             );
             std::thread::spawn(move || {
                 let vk_lyrics = vk.as_ref().and_then(|v| v.lyrics(&id).ok()).filter(|l| !l.synced.is_empty() || !l.text.is_empty());
-                let res = match vk_lyrics.or_else(|| crate::net::lookup_yandex_lyrics(&api, &artists, &title)) {
+                let res = match vk_lyrics.or_else(|| api.as_ref().and_then(|a| crate::net::lookup_yandex_lyrics(a, &artists, &title))) {
                     Some(l) => Ok(l),
                     None => Ok(api::Lyrics::default()),
                 };
@@ -213,21 +248,23 @@ pub fn track_changed(track: Option<&Track>) {
                 });
             });
         } else if t.lyrics {
-            let (api, id) = (s.api.clone(), t.id.clone());
-            std::thread::spawn(move || {
-                let res = api.lyrics(&id);
-                deliver(id, res, "текст песни", |s, ui, l| {
-                    let lines: Vec<slint::SharedString> = if l.synced.is_empty() {
-                        l.text.iter().map(|x| x.as_str().into()).collect()
-                    } else {
-                        l.synced.iter().map(|x| x.text.as_str().into()).collect()
-                    };
-                    s.synced = l.synced;
-                    let now = ui.global::<Now>();
-                    now.set_has_lyrics(!lines.is_empty());
-                    now.set_lyrics(ModelRc::new(VecModel::from(lines)));
+            if let Some(api) = s.api.clone() {
+                let id = t.id.clone();
+                std::thread::spawn(move || {
+                    let res = api.lyrics(&id);
+                    deliver(id, res, "текст песни", |s, ui, l| {
+                        let lines: Vec<slint::SharedString> = if l.synced.is_empty() {
+                            l.text.iter().map(|x| x.as_str().into()).collect()
+                        } else {
+                            l.synced.iter().map(|x| x.text.as_str().into()).collect()
+                        };
+                        s.synced = l.synced;
+                        let now = ui.global::<Now>();
+                        now.set_has_lyrics(!lines.is_empty());
+                        now.set_lyrics(ModelRc::new(VecModel::from(lines)));
+                    });
                 });
-            });
+            }
         }
 
         let artists: Vec<String> = t
@@ -238,18 +275,24 @@ pub fn track_changed(track: Option<&Track>) {
             .take(4)
             .collect();
         if !artists.is_empty() {
-            let (api, id) = (s.api.clone(), t.id.clone());
-            std::thread::spawn(move || {
-                let res: api::Res<Vec<_>> = Ok(artists.iter().filter_map(|a| api.artist_brief(a).ok()).collect());
-                deliver(id, res, "исполнители трека", |s, ui, list| s.set_artists(ui, list));
-            });
+            if let Some(api) = s.api.clone() {
+                let id = t.id.clone();
+                std::thread::spawn(move || {
+                    let res: api::Res<Vec<_>> = Ok(artists.iter().filter_map(|a| api.artist_brief(a).ok()).collect());
+                    deliver(id, res, "исполнители трека", |s, ui, list| s.set_artists(ui, list));
+                });
+            }
         }
 
-        let (api, id) = (s.api.clone(), t.id.clone());
-        std::thread::spawn(move || {
-            let res = api.similar_tracks(&id);
-            deliver(id, res, "похожие треки", |s, ui, list| s.set_similar(ui, list));
-        });
+        if !is_vk {
+            if let Some(api) = s.api.clone() {
+                let id = t.id.clone();
+                std::thread::spawn(move || {
+                    let res = api.similar_tracks(&id);
+                    deliver(id, res, "похожие треки", |s, ui, list| s.set_similar(ui, list));
+                });
+            }
+        }
     });
 }
 
@@ -259,7 +302,7 @@ pub fn lyric_at(pos: f32) -> i32 {
 }
 
 pub fn api() -> Option<Arc<Api>> {
-    with(|s| s.api.clone())
+    with(|s| s.api.clone()).flatten()
 }
 
 pub fn similar() -> Vec<Track> {
@@ -306,7 +349,8 @@ pub fn toggle_artist(id: &str) -> bool {
             s.disliked_artists.remove(&id);
         }
         refresh_liked(s);
-        let (api, uid) = (s.api.clone(), s.uid.clone());
+        let Some(api) = s.api.clone() else { return !remove };
+        let uid = s.uid.clone();
         std::thread::spawn(move || {
             if let Err(e) = api.like_entity(&uid, "artists", &id, remove) {
                 log(format!("лайк исполнителя: {e}"));
@@ -331,7 +375,8 @@ pub fn toggle_artist_dislike(id: &str) -> bool {
         } else if s.liked_artists.remove(&id) {
             refresh_liked(s);
         }
-        let (api, uid) = (s.api.clone(), s.uid.clone());
+        let Some(api) = s.api.clone() else { return !remove };
+        let uid = s.uid.clone();
         std::thread::spawn(move || {
             if let Err(e) = api.dislike_artist(&uid, &id, remove) {
                 log(format!("дизлайк исполнителя: {e}"));

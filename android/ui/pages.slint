@@ -408,9 +408,11 @@ component ArtistHead inherits Rectangle {
             clicked => { root.action(2); }
         }
         RoundButton {
-            icon: root.icons.dislike;
-            tint: root.block.disliked ? #ff0 : #fff;
-            label: "Не нравится";
+            icon: root.icons.share;
+            fill: #ffffff33;
+            tint: #fffbe6;
+            label-color: #fffbe6;
+            label: "Поделиться";
             clicked => { root.action(3); }
         }
     }
@@ -502,9 +504,11 @@ component AlbumHead inherits Rectangle {
             clicked => { root.action(2); }
         }
         RoundButton {
-            icon: root.icons.dislike;
-            tint: root.block.disliked ? #ff0 : #fff;
-            label: "Не нравится";
+            icon: root.icons.share;
+            fill: #ffffff33;
+            tint: #fffbe6;
+            label-color: #fffbe6;
+            label: "Поделиться";
             clicked => { root.action(3); }
         }
     }
@@ -909,7 +913,7 @@ component BlockView inherits Rectangle {
                 clip: true;
                 background: c.bg;
                 Image {
-                    width: promo.width;
+                    width: promo.w;
                     height: parent.height;
                     source: c.cover2;
                     image-fit: cover;
@@ -922,7 +926,7 @@ component BlockView inherits Rectangle {
                     source: c.cover;
                 }
                 Rectangle {
-                    x: promo.width - 16px - 124px;
+                    x: promo.w - 16px - 124px;
                     y: parent.height - 16px - 48px;
                     width: 124px;
                     height: 48px;
@@ -950,7 +954,7 @@ component BlockView inherits Rectangle {
             }
             Text {
                 y: promo.w * 0.56 + 10px;
-                width: promo.width;
+                width: promo.w;
                 text: c.title;
                 color: T.fg;
                 font-size: 18px;
@@ -959,7 +963,7 @@ component BlockView inherits Rectangle {
             }
             Text {
                 y: promo.w * 0.56 + 34px;
-                width: promo.width;
+                width: promo.w;
                 text: c.subtitle;
                 color: T.fg.with-alpha(0.50);
                 font-size: 15px;
@@ -1423,7 +1427,7 @@ component BlockView inherits Rectangle {
                         width: 22px;
                         height: 22px;
                         source: root.icons.play-small;
-                        colorize: T.fg;
+                        colorize: #000;
                     }
                 }
             }
@@ -1452,7 +1456,7 @@ component BlockView inherits Rectangle {
                 width: 36px;
                 height: 36px;
                 source: root.icons.play;
-                colorize: T.fg;
+                colorize: #000;
             }
             TouchArea {
                 clicked => { Pages.action(root.index, 2); }

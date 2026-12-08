@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 struct Home {
     ui: slint::Weak<App>,
+    api: Arc<Api>,
     images: Images,
     blobs: Blobs,
     wheel: Vec<WheelItem>,
@@ -27,18 +28,29 @@ fn with_home<R>(f: impl FnOnce(&mut Home) -> R) -> Option<R> {
 
 /// Вошли в аккаунт: загрузить колесо.
 pub fn start(ui: &App, api: Arc<Api>, images: Images) {
+    let expected = api.clone();
     HOME.with(|h| {
-        *h.borrow_mut() = Some(Home { ui: ui.as_weak(), images, blobs: Blobs::default(), wheel: Vec::new() });
+        *h.borrow_mut() = Some(Home { ui: ui.as_weak(), api: api.clone(), images, blobs: Blobs::default(), wheel: Vec::new() });
     });
     std::thread::spawn(move || {
         let wheel = api.wheel(&[]);
         let _ = slint::invoke_from_event_loop(move || match wheel {
             Ok(items) => {
-                with_home(|h| h.set_wheel(items));
+                with_home(|h| {
+                    if Arc::ptr_eq(&h.api, &expected) {
+                        h.set_wheel(items);
+                    }
+                });
             }
             Err(e) => log(format!("колесо: {e}")),
         });
     });
+}
+
+/// Сброс колеса при выходе из аккаунта.
+pub fn clear(ui: &App) {
+    HOME.with(|h| *h.borrow_mut() = None);
+    ui.set_wheel(ModelRc::default());
 }
 
 /// Карточка колеса по номеру.

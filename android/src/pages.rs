@@ -233,7 +233,7 @@ fn parts_of(block: usize, b: &Block) -> Vec<Part> {
 
 struct St {
     ui: slint::Weak<App>,
-    api: Arc<Api>,
+    api: Option<Arc<Api>>,
     vk: Option<VkApi>,
     vk_mode: bool,
     player: Player,
@@ -250,6 +250,8 @@ struct St {
 thread_local! {
     static ST: RefCell<Option<St>> = const { RefCell::new(None) };
     static ARTIST_LIST: RefCell<Vec<api::Named>> = RefCell::default();
+    // Вне ST: `IMAGES.get` при cache-hit вызывает колбэк синхронно внутри `with(|s| ...)`.
+    static VIEWER_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> Option<R> {
@@ -303,8 +305,11 @@ impl Key {
     }
 }
 
-pub fn start(ui: &App, api: Arc<Api>, player: Player) {
+pub fn start(ui: &App, api: Option<Arc<Api>>, player: Player) {
     ST.with(|s| {
+        if let Some(old) = s.borrow_mut().take() {
+            old.search_timer.stop();
+        }
         *s.borrow_mut() = Some(St {
             ui: ui.as_weak(),
             api,
@@ -320,11 +325,11 @@ pub fn start(ui: &App, api: Arc<Api>, player: Player) {
             menu_track: None,
         })
     });
-    ui.on_tab_clicked(|t| tab(t));
+    ui.on_tab_clicked(tab);
     let p = ui.global::<Pages>();
     p.on_back(back);
     p.on_open_search(|| {
-        let vk = with(|s| s.vk_mode).unwrap_or(false);
+        let vk = with(|s| s.vk_mode || s.api.is_none()).unwrap_or(false);
         push(if vk { Key::VkSearch } else { Key::Search });
     });
     p.on_card(|b, i| card(part(b).0, i as usize));
@@ -353,6 +358,25 @@ pub fn start(ui: &App, api: Arc<Api>, player: Player) {
     });
 }
 
+/// Полный сброс стека страниц и таймера поиска при выходе.
+pub fn clear(ui: &App) {
+    VIEWER_GEN.with(|g| g.set(g.get().wrapping_add(1)));
+    ST.with(|s| {
+        if let Some(old) = s.borrow_mut().take() {
+            old.search_timer.stop();
+        }
+    });
+    ARTIST_LIST.with(|list| list.borrow_mut().clear());
+    let p = ui.global::<Pages>();
+    p.set_shown(false);
+    p.set_menu_open(false);
+    p.set_pick_open(false);
+    p.set_artists_open(false);
+    p.set_viewer_open(false);
+    p.set_viewer(Image::default());
+    p.set_query("".into());
+}
+
 /// Открыть исполнителя (для VK-треков ищем профиль на Яндекс Музыке по имени).
 pub fn open_artist(artist: &api::Named) {
     if !artist.id.is_empty() && !artist.id.starts_with("vk:") {
@@ -363,7 +387,10 @@ pub fn open_artist(artist: &api::Named) {
     if raw.is_empty() {
         return;
     }
-    let Some(api) = with(|s| s.api.clone()) else { return };
+    let Some(api) = with(|s| s.api.clone()).flatten() else {
+        toast("Войдите в Яндекс Музыку для открытия профиля исполнителя");
+        return;
+    };
     let query = raw.to_string();
     std::thread::spawn(move || {
         let mut candidates = vec![query.clone()];
@@ -422,13 +449,17 @@ fn tab(t: i32) {
             s.show();
             return;
         }
+        if t == 2 && s.api.is_none() {
+            return;
+        }
         s.tab = t;
         ui.set_tab(t);
         s.stack.clear();
+        let vk = s.vk_mode || s.api.is_none();
         let key = match t {
-            1 => if s.vk_mode { Key::VkHome } else { Key::Home },
+            1 => if vk { Key::VkHome } else { Key::Home },
             2 => Key::Concerts,
-            _ => if s.vk_mode { Key::VkCollection } else { Key::Collection },
+            _ => if vk { Key::VkCollection } else { Key::Collection },
         };
         s.open(key);
     });
@@ -490,7 +521,7 @@ impl St {
         }
         let (api, vk, uid) = (self.api.clone(), self.vk.clone(), now::uid());
         std::thread::spawn(move || {
-            let res = fetch(&api, vk.as_ref(), &uid, &key);
+            let res = fetch(api.as_deref(), vk.as_ref(), &uid, &key);
             let _ = slint::invoke_from_event_loop(move || {
                 with(|s| s.loaded(id, key, res));
             });
@@ -737,6 +768,7 @@ fn menu(b: usize, i: usize) {
         let Some(ui) = s.ui.upgrade() else { return };
         let pages = ui.global::<Pages>();
         let mut row = prow(&t, None);
+        let expected_id = t.id.clone();
         pages.set_menu_track(row.clone());
         pages.set_menu_liked(s.player.is_liked(&t.id));
         pages.set_menu_open(true);
@@ -745,9 +777,13 @@ fn menu(b: usize, i: usize) {
             let weak = s.ui.clone();
             IMAGES.with(|images| {
                 images.get(&url, px, move |img| {
+                    // Без обращения к ST: при cache-hit колбэк вызывается синхронно внутри with().
                     if let Some(ui) = weak.upgrade() {
-                        row.cover = img.clone();
-                        ui.global::<Pages>().set_menu_track(row.clone());
+                        let p = ui.global::<Pages>();
+                        if p.get_menu_open() && p.get_menu_track().id.as_str() == expected_id {
+                            row.cover = img.clone();
+                            p.set_menu_track(row.clone());
+                        }
                     }
                 })
             });
@@ -795,6 +831,11 @@ fn menu_action(n: i32) {
 
 fn pick(i: usize) {
     let Some((t, api)) = with(|s| s.menu_track.clone().map(|t| (t, s.api.clone()))).flatten() else { return };
+    if crate::vk_api::is_vk_track(&t.id) {
+        toast("Добавление треков VK в плейлисты Яндекса недоступно");
+        return;
+    }
+    let Some(api) = api else { return };
     let Some((uid, list)) = now::playlist(i) else { return };
     std::thread::spawn(move || match api.add_to_playlist(&uid, &list.kind, &[t]) {
         Ok(()) => {
@@ -848,12 +889,22 @@ fn action(b: usize, n: i32) {
                 pages.set_viewer_bg(color(block.bg, Color::from_rgb_u8(0x55, 0x55, 0x55)));
                 pages.set_viewer(Image::default());
                 pages.set_viewer_open(true);
+                let gen = VIEWER_GEN.with(|g| {
+                    let next = g.get().wrapping_add(1);
+                    g.set(next);
+                    next
+                });
                 if let Some(uri) = &block.image {
                     let weak = s.ui.clone();
                     IMAGES.with(|images| {
                         images.get(&api::pic(uri, 1000), 1000, move |img| {
-                            if let Some(ui) = weak.upgrade() {
-                                ui.global::<Pages>().set_viewer(img.clone());
+                            if VIEWER_GEN.with(|g| g.get()) == gen {
+                                if let Some(ui) = weak.upgrade() {
+                                    let p = ui.global::<Pages>();
+                                    if p.get_viewer_open() {
+                                        p.set_viewer(img.clone());
+                                    }
+                                }
                             }
                         })
                     });
@@ -886,7 +937,8 @@ fn action(b: usize, n: i32) {
                 s.rebuild_block(b);
             }
             (1, Entity::Artist(id)) => {
-                let (api, p) = (s.api.clone(), s.player.clone());
+                let Some(api) = s.api.clone() else { return };
+                let p = s.player.clone();
                 let id = id.clone();
                 std::thread::spawn(move || match api.trailer(&format!("artists/{id}")) {
                     Ok((title, tracks)) => {
@@ -914,8 +966,9 @@ fn action(b: usize, n: i32) {
                     Entity::Playlist(u, id) => ("playlists", format!("{u}:{id}")),
                     _ => unreachable!(),
                 };
+                let Some(api) = s.api.clone() else { return };
                 let remove = block.liked;
-                let (api, uid) = (s.api.clone(), now::uid());
+                let uid = now::uid();
                 std::thread::spawn(move || {
                     if let Err(e) = api.like_entity(&uid, what, &key, remove) {
                         log(format!("лайк: {e}"));
@@ -929,6 +982,10 @@ fn action(b: usize, n: i32) {
                 s.rebuild_block(b);
             }
             (6, _) => {
+                let Some(api) = s.api.clone() else {
+                    toast("Войдите в Яндекс Музыку для скачивания");
+                    return;
+                };
                 let tracks = d.tracks().to_vec();
                 let artist = matches!(d.entity, Entity::Album(_)).then(|| {
                     d.head
@@ -937,7 +994,7 @@ fn action(b: usize, n: i32) {
                         .unwrap_or_default()
                 });
                 let (folder, naming) = list_dir(artist.as_deref(), &d.title);
-                crate::download::start(s.api.clone(), &folder, naming, tracks);
+                crate::download::start(api, &folder, naming, tracks);
             }
             (3, Entity::Album(id)) => sys::share(&format!("https://music.yandex.ru/album/{id}")),
             (3, Entity::Playlist(u, k)) if u.starts_with("vk_") => {
@@ -966,13 +1023,13 @@ fn search_edited(text: String, delay: Duration) {
             }
             return None;
         }
-        let is_vk = s.stack.last().is_some_and(|e| e.key == Key::VkSearch) || s.vk_mode;
+        let is_vk = s.stack.last().is_some_and(|e| e.key == Key::VkSearch) || s.vk_mode || s.api.is_none();
         let run = move || {
             let Some((api, vk)) = with(|s| (s.api.clone(), s.vk.clone())) else { return };
             let text = text.clone();
             std::thread::spawn(move || {
                 let res_key = if is_vk { Key::VkResults(text) } else { Key::Results(text) };
-                let res = fetch(&api, vk.as_ref(), "", &res_key);
+                let res = fetch(api.as_deref(), vk.as_ref(), "", &res_key);
                 let _ = slint::invoke_from_event_loop(move || {
                     with(|s| {
                         if s.search_seq != seq {
@@ -1272,8 +1329,10 @@ fn landing_block(kind: &str, title: &str, more: bool, uri: &str, b: LBlock) -> B
     out
 }
 
+type SkeletonBlocks = (Vec<landing::BlockDef>, Vec<(String, Vec<landing::BlockDef>)>);
+
 /// Скелет мобильного клиента: блоки над вкладками и блоки каждой вкладки.
-fn skeleton(api: &Api, id: &str) -> Result<(Vec<landing::BlockDef>, Vec<(String, Vec<landing::BlockDef>)>), String> {
+fn skeleton(api: &Api, id: &str) -> Result<SkeletonBlocks, String> {
     let v = api.get_raw(&format!("/landing/skeleton/{id}?showWizard=false"))?;
     let sk = landing::parse_skeleton(&v, None);
     Ok((sk.head, sk.tabs.into_iter().map(|t| (t.title, t.blocks)).collect()))
@@ -1308,8 +1367,83 @@ pub fn tracks_word(n: u64) -> String {
     crate::net::tracks_word(n)
 }
 
-fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &Key) -> Result<PageData, String> {
+fn fetch(api: Option<&Api>, vk: Option<&VkApi>, uid: &str, key: &Key) -> Result<PageData, String> {
     let mut d = match key {
+        Key::VkHome => {
+            let vk = vk.ok_or_else(|| "Войдите в VK Музыку (раздел Профиль)".to_string())?;
+            let recs = vk.recommendations(25).unwrap_or_default();
+            let pls = vk.playlists_all().unwrap_or_default();
+            let cards: Vec<LCard> = pls.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
+            let head = vec![
+                Block::tracks("Рекомендации VK", recs),
+                Block::cards(CARDS, "Плейлисты VK", cards).more(Key::VkPlaylists),
+            ];
+            PageData { has_search: true, ..PageData::new("VK Музыка", head) }
+        }
+        Key::VkCollection => {
+            let vk = vk.ok_or_else(|| "Войдите в VK Музыку (раздел Профиль)".to_string())?;
+            let (total, preview) = vk.my_audios_preview(8)?;
+            let playlists = vk.playlists_all().unwrap_or_default();
+            let likes = Block { subtitle: tracks_word(total), more: Some(Key::VkLikes), ..Block::new(LIKES_HEAD, "Мои аудиозаписи VK") };
+            let preview_block = Block::tracks("", preview.into_iter().take(5).collect());
+            let cards: Vec<LCard> = playlists.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
+            let head = vec![
+                likes,
+                preview_block,
+                Block::cards(ROWS, "Плейлисты VK", cards).more(Key::VkPlaylists),
+            ];
+            PageData { has_search: true, ..PageData::new("Коллекция VK", head) }
+        }
+        Key::VkLikes => {
+            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
+            let tracks = vk.my_audios_all()?;
+            PageData { has_search: true, ..PageData::new("Мои аудиозаписи VK", vec![Block::new(PLAY, ""), Block::tracks("", tracks)]) }
+        }
+        Key::VkPlaylists => {
+            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
+            let pls = vk.playlists_all()?;
+            let cards: Vec<LCard> = pls.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
+            PageData { has_search: true, ..PageData::new("Плейлисты VK", vec![Block::cards(ROWS, "", cards)]) }
+        }
+        Key::VkPlaylist(owner, k) => {
+            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
+            let (id, ak) = k.split_once(':').map_or((k.as_str(), None), |(id, ak)| (id, Some(ak)));
+            let owner_clean = owner.strip_prefix("vk_").unwrap_or(owner);
+            let tracks = vk.playlist_tracks(owner_clean, id, ak)?;
+            let pl = vk.playlist_info(owner_clean, id, ak).ok();
+            let title = pl.as_ref().map(|p| p.title.clone()).unwrap_or_else(|| "Плейлист VK".into());
+            let cover = pl.and_then(|p| p.covers.into_iter().next()).or_else(|| tracks.first().and_then(|t| t.cover.clone()));
+            let sub = tracks_word(tracks.len() as u64);
+            let head = Block { subtitle: sub, image: cover, ..Block::new(LIST_HEAD, &title) };
+            PageData { entity: Entity::Playlist(owner.clone(), k.clone()), ..PageData::new(&title, vec![head, Block::tracks("", tracks)]) }
+        }
+        Key::VkSearch => {
+            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
+            let recs = vk.recommendations(12).unwrap_or_default();
+            let mut head = Vec::new();
+            if !recs.is_empty() {
+                head.push(Block::tracks("Рекомендации VK", recs));
+            }
+            PageData::new("", head)
+        }
+        Key::VkResults(q) => {
+            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
+            let tracks = vk.search_audios(q, 80)?;
+            let playlists = vk.search_playlists(q, 20).unwrap_or_default();
+            let pl_cards: Vec<LCard> = playlists.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
+            let mut head = vec![
+                Block::tracks("Треки VK", tracks),
+                Block::cards(CARDS, "Плейлисты VK", pl_cards),
+            ];
+            head.retain(|b| !b.is_empty());
+            if head.is_empty() {
+                head.push(Block { text: format!("По запросу «{q}» ничего не нашлось"), ..Block::new(EMPTY, "") });
+            }
+            PageData { head, ..Default::default() }
+        }
+        other => {
+            let api = api.ok_or_else(|| "Войдите в Яндекс Музыку".to_string())?;
+            match other {
         Key::Home => {
             let (_, tabs) = skeleton(api, "main")?;
             let defs = tabs.into_iter().next().map(|t| t.1).unwrap_or_default();
@@ -1507,77 +1641,8 @@ fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &Key) -> Result<PageData
             };
             PageData::new(title, vec![block])
         }
-        Key::VkHome => {
-            let vk = vk.ok_or_else(|| "Войдите в VK Музыку (раздел Профиль)".to_string())?;
-            let recs = vk.recommendations(25).unwrap_or_default();
-            let pls = vk.playlists_all().unwrap_or_default();
-            let cards: Vec<LCard> = pls.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
-            let head = vec![
-                Block::tracks("Рекомендации VK", recs),
-                Block::cards(CARDS, "Плейлисты VK", cards).more(Key::VkPlaylists),
-            ];
-            PageData { has_search: true, ..PageData::new("VK Музыка", head) }
-        }
-        Key::VkCollection => {
-            let vk = vk.ok_or_else(|| "Войдите в VK Музыку (раздел Профиль)".to_string())?;
-            let (total, preview) = vk.my_audios_preview(8)?;
-            let playlists = vk.playlists_all().unwrap_or_default();
-            let likes = Block { subtitle: tracks_word(total), more: Some(Key::VkLikes), ..Block::new(LIKES_HEAD, "Мои аудиозаписи VK") };
-            let preview_block = Block::tracks("", preview.into_iter().take(5).collect());
-            let cards: Vec<LCard> = playlists.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
-            let head = vec![
-                likes,
-                preview_block,
-                Block::cards(ROWS, "Плейлисты VK", cards).more(Key::VkPlaylists),
-            ];
-            PageData { has_search: true, ..PageData::new("Коллекция VK", head) }
-        }
-        Key::VkLikes => {
-            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
-            let tracks = vk.my_audios_all()?;
-            PageData { has_search: true, ..PageData::new("Мои аудиозаписи VK", vec![Block::new(PLAY, ""), Block::tracks("", tracks)]) }
-        }
-        Key::VkPlaylists => {
-            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
-            let pls = vk.playlists_all()?;
-            let cards: Vec<LCard> = pls.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
-            PageData { has_search: true, ..PageData::new("Плейлисты VK", vec![Block::cards(ROWS, "", cards)]) }
-        }
-        Key::VkPlaylist(owner, k) => {
-            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
-            let (id, ak) = k.split_once(':').map_or((k.as_str(), None), |(id, ak)| (id, Some(ak)));
-            let owner_clean = owner.strip_prefix("vk_").unwrap_or(owner);
-            let tracks = vk.playlist_tracks(owner_clean, id, ak)?;
-            let pl = vk.playlist_info(owner_clean, id, ak).ok();
-            let title = pl.as_ref().map(|p| p.title.clone()).unwrap_or_else(|| "Плейлист VK".into());
-            let cover = pl.and_then(|p| p.covers.into_iter().next()).or_else(|| tracks.first().and_then(|t| t.cover.clone()));
-            let sub = tracks_word(tracks.len() as u64);
-            let head = Block { subtitle: sub, image: cover, ..Block::new(LIST_HEAD, &title) };
-            PageData { entity: Entity::Playlist(owner.clone(), k.clone()), ..PageData::new(&title, vec![head, Block::tracks("", tracks)]) }
-        }
-        Key::VkSearch => {
-            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
-            let recs = vk.recommendations(12).unwrap_or_default();
-            let mut head = Vec::new();
-            if !recs.is_empty() {
-                head.push(Block::tracks("Рекомендации VK", recs));
+        Key::VkHome | Key::VkCollection | Key::VkLikes | Key::VkPlaylists | Key::VkPlaylist(_, _) | Key::VkSearch | Key::VkResults(_) => unreachable!(),
             }
-            PageData::new("", head)
-        }
-        Key::VkResults(q) => {
-            let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
-            let tracks = vk.search_audios(q, 80)?;
-            let playlists = vk.search_playlists(q, 20).unwrap_or_default();
-            let pl_cards: Vec<LCard> = playlists.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
-            let mut head = vec![
-                Block::tracks("Треки VK", tracks),
-                Block::cards(CARDS, "Плейлисты VK", pl_cards),
-            ];
-            head.retain(|b| !b.is_empty());
-            if head.is_empty() {
-                head.push(Block { text: format!("По запросу «{q}» ничего не нашлось"), ..Block::new(EMPTY, "") });
-            }
-            PageData { head, ..Default::default() }
         }
     };
     if d.head.is_empty() && d.tabs.is_empty() {
@@ -1726,7 +1791,8 @@ fn playlist_header_toggles_only_its_own_queue() {
     let track = api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
     let mut page = PageData::new("Плейлист", vec![Block::tracks("", vec![track.clone()])]);
     page.entity = Entity::Playlist("10".into(), "2".into());
-    let mut now = Shared { track: Some(track), ..Default::default() };
+    let mut now = Shared::default();
+    now.track = Some(track);
     for (kind, id, expected) in [
         (ListKind::Playlist, "10:2", true),
         (ListKind::Playlist, "11:2", false),

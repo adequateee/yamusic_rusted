@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 slint::include_modules!();
 
 static UI: std::sync::OnceLock<slint::Weak<App>> = std::sync::OnceLock::new();
+static LOGIN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Короткое сообщение над мини-плеером, с любого потока.
 pub fn toast(text: impl Into<String>) {
@@ -121,31 +122,39 @@ fn run() -> Result<(), slint::PlatformError> {
     let shader = match original::Apk::open_installed() {
         Some(mut apk) => {
             original::register_fonts(&mut apk);
-            // В другой версии оригинала иконку могут переименовать: тогда берём её из веб-версии.
-            let mut sprite = None;
-            set_icons(&ui, load_icons(|name| {
-                apk.icon(name).and_then(|svg| slint::Image::load_from_svg_data(svg.as_bytes()).ok()).or_else(|| {
-                    log(format!("иконки {name} нет в оригинале, берём с music.yandex.ru"));
-                    let sprite = sprite.get_or_insert_with(|| crate::assets::Sprite::load(&mut crate::assets::Source::open()));
-                    web_icon(sprite.as_ref()?, name)
-                })
-            }));
-            original::wave_shader(&mut apk)
+            // Иконки из APK выставляем синхронно; недостающие докачаем из веб-версии в фоне (без ANR).
+            let mut missing = Vec::new();
+            let icons = load_icons(|name| {
+                if let Some(img) = apk.icon(name).and_then(|svg| slint::Image::load_from_svg_data(svg.as_bytes()).ok()) {
+                    return Some(img);
+                }
+                if let Some(img) = own_icon(name) {
+                    return Some(img);
+                }
+                missing.push(name.to_string());
+                None
+            });
+            set_icons(&ui, icons);
+            if !missing.is_empty() {
+                load_web_assets_async(&ui, false, Some(missing));
+            }
+            original::wave_shader(&mut apk).unwrap_or_else(|| include_str!("wave.frag").to_string())
         }
         None => {
             log("Яндекс Музыка не установлена: шрифты и иконки с music.yandex.ru, волна своя");
-            load_web_assets(&ui);
+            // Встроенные SVG выставляем сразу синхронно; сеть — в фоновом потоке, чтобы избежать ANR.
+            set_icons(&ui, load_icons(own_icon));
+            ui.global::<T>().set_display_font("YS Text".into());
+            load_web_assets_async(&ui, true, None);
             // Свой фон: три мягких пятна из палитры настроения кружат над заголовком.
             // Комментарии в .frag только латиницей: часть драйверов GLSL ES не берёт остальное.
-            Some(include_str!("wave.frag").to_string())
+            include_str!("wave.frag").to_string()
         }
     };
     profile::load_pictures(&ui);
 
     let wave: Rc<RefCell<Option<wave_gl::Wave>>> = Default::default();
-    if let Some(src) = shader {
-        install_wave(&ui, src, wave.clone());
-    }
+    install_wave(&ui, shader, wave.clone());
 
     let weak = ui.as_weak();
     let player = Player::spawn(std::sync::Arc::new(move || {
@@ -158,14 +167,20 @@ fn run() -> Result<(), slint::PlatformError> {
         });
     }));
 
+    let sleep: Rc<RefCell<SleepTimer>> = Default::default();
+    let queue_cache: Rc<RefCell<Vec<String>>> = Default::default();
+    let analysis_cache: AnalysisCache = Default::default();
     // Громкость на телефоне задают кнопки системы, своего ползунка у оригинала нет.
     player.send(Cmd::Volume(1.0));
     media::start(player.clone());
     profile::bind(&ui, &player);
     {
-        let (weak, p) = (ui.as_weak(), player.clone());
+        let (weak, p, sleep_c, q_c, a_c) = (ui.as_weak(), player.clone(), sleep.clone(), queue_cache.clone(), analysis_cache.clone());
         ui.global::<Prof>().on_logout(move || {
             let Some(ui) = weak.upgrade() else { return };
+            *sleep_c.borrow_mut() = SleepTimer::default();
+            q_c.borrow_mut().clear();
+            *a_c.borrow_mut() = None;
             logout(&ui, &p);
         });
     }
@@ -175,11 +190,12 @@ fn run() -> Result<(), slint::PlatformError> {
     if let Some(token) = cfg.token {
         logged_in(&ui, &token, &player);
         player.send(Cmd::Login(token));
+    } else if cfg.vk_token.is_some() {
+        enter_vk_only(&ui, &player);
     } else {
         start_login(&ui, player.clone());
     }
 
-    let sleep: Rc<RefCell<SleepTimer>> = Default::default();
     bind_player(&ui, &player, &sleep);
     {
         let (weak, pl) = (ui.as_weak(), player.clone());
@@ -187,6 +203,10 @@ fn run() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             let now = ui.global::<Now>();
             let next = !now.get_vk_mode();
+            if !next && !ui.get_yandex_logged_in() {
+                return_to_login(&ui, &pl);
+                return;
+            }
             now.set_vk_mode(next);
             pages::set_vk_mode(next);
             if next && !now.get_vk_logged_in() {
@@ -244,8 +264,8 @@ fn run() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         let player = player.clone();
         let wave = wave.clone();
-        let queue: Rc<RefCell<Vec<String>>> = Default::default();
-        let analysis: Rc<RefCell<Option<(Option<crate::analyze::TrackAnalysis>, String)>>> = Default::default();
+        let queue = queue_cache.clone();
+        let analysis = analysis_cache.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
                 sync(&ui, &player, &wave, &queue, &analysis);
@@ -264,25 +284,50 @@ fn run() -> Result<(), slint::PlatformError> {
 }
 
 fn logged_in(ui: &App, token: &str, player: &Player) {
+    LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let api = Arc::new(Api::new(token));
     crate::covers::set_yandex_api(Some((*api).clone()));
     let images = IMAGES.with(|i| i.clone());
     home::start(ui, api.clone(), images.clone());
-    pages::start(ui, api.clone(), player.clone());
-    now::start(ui, api.clone(), images);
-    let p = player.clone();
-    let a = api.clone();
-    ui.global::<Now>().on_download(move || {
-        if let Some(t) = p.state().track {
-            download::start(a.clone(), std::path::Path::new(""), crate::save::Naming::Plain, vec![t]);
-        }
-    });
+    pages::start(ui, Some(api.clone()), player.clone());
+    now::start(ui, Some(api.clone()), images);
     profile::start(ui, api);
     profile::attach_vk_from_cfg(ui, player);
+    ui.set_yandex_logged_in(true);
     ui.set_logged_in(true);
 }
 
+/// Вход в приложение только через VK Музыку (без аккаунта Яндекса).
+pub(crate) fn enter_vk_only(ui: &App, player: &Player) {
+    LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    crate::covers::set_yandex_api(None);
+    let images = IMAGES.with(|i| i.clone());
+    home::clear(ui);
+    pages::start(ui, None, player.clone());
+    now::start(ui, None, images);
+    ui.global::<Now>().set_vk_mode(true);
+    pages::set_vk_mode(true);
+    profile::attach_vk_from_cfg(ui, player);
+    ui.set_yandex_logged_in(false);
+    ui.set_logged_in(true);
+}
+
+/// Возврат на экран входа (например, после выхода из VK в VK-only режиме).
+pub(crate) fn return_to_login(ui: &App, player: &Player) {
+    ui.set_started(false);
+    ui.set_yandex_logged_in(false);
+    ui.global::<Now>().set_vk_mode(false);
+    now::clear(ui);
+    pages::clear(ui);
+    home::clear(ui);
+    profile::clear(ui);
+    IMAGES.with(|i| i.clear());
+    ui.set_tab(0);
+    start_login(ui, player.clone());
+}
+
 fn logout(ui: &App, player: &Player) {
+    LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     crate::covers::set_yandex_api(None);
     player.send(Cmd::Logout);
     let mut c = Config::load();
@@ -297,9 +342,15 @@ fn logout(ui: &App, player: &Player) {
     c.forget_refresh();
     c.token_expires = None;
     c.save();
+    ui.set_started(false);
+    ui.set_yandex_logged_in(false);
+    ui.global::<Now>().set_vk_mode(false);
+    now::clear(ui);
+    pages::clear(ui);
+    home::clear(ui);
     profile::clear(ui);
+    IMAGES.with(|i| i.clear());
     ui.set_tab(0);
-    ui.global::<Pages>().set_shown(false);
     start_login(ui, player.clone());
 }
 
@@ -339,7 +390,11 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     let p = player.clone();
     now.on_track_wave(move || {
         let Some(t) = p.state().track else { return };
-        p.send(Cmd::Wave(Source::Seed { station: format!("track:{}", t.id), header: "Моя волна по треку".into(), title: t.title }));
+        if vk_api::is_vk_track(&t.id) {
+            p.send(Cmd::VkMix);
+        } else {
+            p.send(Cmd::Wave(Source::Seed { station: format!("track:{}", t.id), header: "Моя волна по треку".into(), title: t.title }));
+        }
         p.send(Cmd::Resume);
     });
     let p = player.clone();
@@ -347,6 +402,15 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
         if let Some(t) = p.state().track {
             sys::share(&track_link(&t));
         }
+    });
+    let p = player.clone();
+    now.on_download(move || {
+        let Some(t) = p.state().track else { return };
+        let Some(api) = now::api() else {
+            toast("Войдите в Яндекс Музыку для скачивания");
+            return;
+        };
+        download::start(api, std::path::Path::new(""), crate::save::Naming::Plain, vec![t]);
     });
     let p = player.clone();
     now.on_trailer(move || {
@@ -377,7 +441,12 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     });
     let p = player.clone();
     now.on_add_to_playlist(move |i| {
-        let (Some(t), Some((uid, list)), Some(api)) = (p.state().track, now::playlist(i as usize), now::api()) else { return };
+        let Some(t) = p.state().track else { return };
+        if vk_api::is_vk_track(&t.id) {
+            toast("Добавление треков VK в плейлисты Яндекса недоступно");
+            return;
+        }
+        let (Some((uid, list)), Some(api)) = (now::playlist(i as usize), now::api()) else { return };
         std::thread::spawn(move || match api.add_to_playlist(&uid, &list.kind, &[t]) {
             Ok(()) => {
                 let _ = slint::invoke_from_event_loop(now::reload_playlists);
@@ -403,9 +472,14 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
         }
     });
     now.on_open_playlists(|| pages::open("playlists"));
-    let p = player.clone();
+    let (p, weak) = (player.clone(), ui.as_weak());
     now.on_back_to_wave(move || {
-        p.send(Cmd::Wave(Source::Wave));
+        let vk = weak.upgrade().is_some_and(|ui| ui.global::<Now>().get_vk_mode() || !ui.get_yandex_logged_in());
+        if vk {
+            p.send(Cmd::VkMix);
+        } else {
+            p.send(Cmd::Wave(Source::Wave));
+        }
         p.send(Cmd::Resume);
     });
     let p = player.clone();
@@ -471,13 +545,15 @@ fn tick_sleep(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     now.set_timer_left(now::time(left.ceil()).into());
 }
 
+type AnalysisCache = Rc<RefCell<Option<(Option<crate::analyze::TrackAnalysis>, String)>>>;
+
 /// Состояние плеера → свойства окна и сцена волны.
 fn sync(
     ui: &App,
     player: &Player,
     wave: &Rc<RefCell<Option<wave_gl::Wave>>>,
     queue: &Rc<RefCell<Vec<String>>>,
-    analysis_cache: &Rc<RefCell<Option<(Option<crate::analyze::TrackAnalysis>, String)>>>,
+    analysis_cache: &AnalysisCache,
 ) {
     let s = player.state();
     now::set_uid(&s.uid);
@@ -598,14 +674,19 @@ fn set_queue(ui: &App, tracks: &[Track]) {
 
 /// Вход по коду: показать код, открыть ya.ru/device, ждать подтверждения в фоне.
 fn start_login(ui: &App, player: Player) {
+    let gen = LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     ui.set_logged_in(false);
     ui.set_login_code("".into());
     ui.set_login_hint("Получаем код…".into());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
+        let alive = || LOGIN_GEN.load(std::sync::atomic::Ordering::SeqCst) == gen;
         let set = |code: String, hint: String| {
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
+                if LOGIN_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+                    return;
+                }
                 if let Some(ui) = weak.upgrade() {
                     ui.set_login_code(code.into());
                     ui.set_login_hint(hint.into());
@@ -614,25 +695,47 @@ fn start_login(ui: &App, player: Player) {
         };
         let code = match auth::device_code(env!("APP_NAME"), sys::hostname().as_deref()) {
             Ok(c) => c,
-            Err(e) => return set(String::new(), format!("Не удалось получить код: {e}")),
+            Err(e) => {
+                if alive() {
+                    set(String::new(), format!("Не удалось получить код: {e}"));
+                }
+                return;
+            }
         };
+        if !alive() {
+            return;
+        }
         set(code.user_code.clone(), "Откройте ya.ru/device и введите этот код. Можно на этом же телефоне.".into());
         let deadline = std::time::Instant::now() + Duration::from_secs(code.expires_in);
-        while std::time::Instant::now() < deadline {
+        while alive() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_secs(code.interval));
+            if !alive() {
+                return;
+            }
             match auth::poll(&code.device_code) {
                 auth::Poll::Pending => continue,
-                auth::Poll::Failed(e) => return set(String::new(), e),
+                auth::Poll::Failed(e) => {
+                    if alive() {
+                        set(String::new(), e);
+                    }
+                    return;
+                }
                 auth::Poll::Done(token) => {
-                    let mut c = Config::load();
-                    c.token = Some(token.access.clone());
-                    c.refresh_token = token.refresh;
-                    c.token_expires = token.expires_in.map(|s| config::now_secs() + s);
-                    c.save();
-                    player.send(Cmd::Login(token.access.clone()));
+                    if !alive() {
+                        return;
+                    }
                     let weak = weak.clone();
                     let player = player.clone();
                     let _ = slint::invoke_from_event_loop(move || {
+                        if LOGIN_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+                            return;
+                        }
+                        let mut c = Config::load();
+                        c.token = Some(token.access.clone());
+                        c.refresh_token = token.refresh;
+                        c.token_expires = token.expires_in.map(|s| config::now_secs() + s);
+                        c.save();
+                        player.send(Cmd::Login(token.access.clone()));
                         if let Some(ui) = weak.upgrade() {
                             logged_in(&ui, &token.access, &player);
                         }
@@ -641,7 +744,9 @@ fn start_login(ui: &App, player: Player) {
                 }
             }
         }
-        set(String::new(), "Код истёк. Откройте приложение заново.".into());
+        if alive() {
+            set(String::new(), "Код истёк. Нажмите «Получить новый код».".into());
+        }
     });
 }
 
@@ -650,25 +755,98 @@ fn set_icons(ui: &App, icons: Icons) {
     ui.global::<Now>().set_icons(icons);
 }
 
-/// Те же файлы, что берёт десктоп без оригинала. Шрифта YS Display в веб-версии нет.
-fn load_web_assets(ui: &App) {
-    let mut src = crate::assets::Source::open();
-    register_web_fonts(&mut src);
-    ui.global::<T>().set_display_font("YS Text".into());
-    let Some(sprite) = crate::assets::Sprite::load(&mut src) else {
-        log("спрайт иконок music.yandex.ru не скачался");
-        return;
-    };
-    set_icons(ui, load_icons(|name| web_icon(&sprite, name)));
+fn own_icon(name: &str) -> Option<slint::Image> {
+    let (_, svg) = OWN_ICONS.iter().find(|(android, _)| *android == name)?;
+    slint::Image::load_from_svg_data(svg.as_bytes()).ok()
 }
 
-fn register_web_fonts(src: &mut crate::assets::Source) {
-    use slint::fontique_012::fontique;
-    let mut collection = slint::fontique_012::shared_collection();
-    for name in crate::assets::FONTS {
-        if let Some(sfnt) = src.read(&format!("app/fonts/{name}.woff")).and_then(|w| crate::assets::woff_to_sfnt(&w)) {
-            collection.register_fonts(fontique::Blob::new(std::sync::Arc::new(sfnt)), None);
+/// Скачивание шрифтов и спрайта иконок веб-версии в фоне: сеть не блокирует UI-поток (без ANR),
+/// а регистрация шрифтов и сборка `slint::Image` идут уже в `invoke_from_event_loop`.
+fn load_web_assets_async(ui: &App, load_fonts: bool, only_missing: Option<Vec<String>>) {
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let mut src = crate::assets::Source::open();
+        let fonts: Vec<Vec<u8>> = if load_fonts {
+            crate::assets::FONTS
+                .iter()
+                .filter_map(|name| src.read(&format!("app/fonts/{name}.woff")).and_then(|w| crate::assets::woff_to_sfnt(&w)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let sprite = crate::assets::Sprite::load(&mut src);
+        if sprite.is_none() {
+            log("спрайт иконок music.yandex.ru не скачался");
         }
+        let _ = slint::invoke_from_event_loop(move || {
+            if !fonts.is_empty() {
+                use slint::fontique_012::fontique;
+                let mut collection = slint::fontique_012::shared_collection();
+                for sfnt in fonts {
+                    collection.register_fonts(fontique::Blob::new(std::sync::Arc::new(sfnt)), None);
+                }
+            }
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(sprite) = sprite else { return };
+            match only_missing {
+                None => set_icons(&ui, load_icons(|name| web_icon(&sprite, name))),
+                Some(missing) => {
+                    let mut icons = ui.get_icons();
+                    for name in &missing {
+                        if let Some(img) = web_icon(&sprite, name) {
+                            set_icon_field(&mut icons, name, img);
+                        }
+                    }
+                    set_icons(&ui, icons);
+                }
+            }
+        });
+    });
+}
+
+fn set_icon_field(icons: &mut Icons, name: &str, img: slint::Image) {
+    match name {
+        "ic_yandex_music_logo_ru" => icons.logo = img,
+        "ic_search_24" => icons.search = img,
+        "ic_play_32" => icons.play = img,
+        "ic_pause_32" => icons.pause = img,
+        "ic_like_unactive_24" => icons.like = img,
+        "ic_like_active_24" => icons.liked = img,
+        "ic_android_my_wibe" => icons.tab_wave = img,
+        "ic_landing_default" => icons.tab_home = img,
+        "ic_android_concerts_light_theme_default" => icons.tab_concerts = img,
+        "ic_android_my_music_test_default" => icons.tab_collection = img,
+        "ic_arrow_mid_down_24" => icons.chevron_down = img,
+        "ui_kit_ic_list_24" => icons.queue = img,
+        "ic_share_new_24" => icons.share = img,
+        "ic_more_24" => icons.more = img,
+        "ic_dislike_24" => icons.dislike = img,
+        "ic_repeat_default_40" => icons.repeat = img,
+        "ic_repeat_active_1_40" => icons.repeat_one = img,
+        "ic_lyrics_default_40" => icons.lyrics = img,
+        "ui_kit_ic_download_24" => icons.download = img,
+        "ic_timer_24" => icons.timer = img,
+        "ui_kit_ic_filter_24" => icons.sound = img,
+        "ic_listeners_16" => icons.listeners = img,
+        "ui_kit_ic_circle_attention_outline_16" => icons.explicit = img,
+        "ui_kit_ic_add_24" => icons.add = img,
+        "ui_kit_ic_full_screen_24" => icons.fullscreen = img,
+        "ic_arrow_right_small" => icons.arrow_right = img,
+        "ui_kit_ic_done_24" => icons.check = img,
+        "ic_tracklyrics_24" => icons.text = img,
+        "ic_trailer_24" => icons.trailer = img,
+        "ui_kit_ic_play_24" => icons.play_small = img,
+        "ic_chart_crown_20" => icons.chart = img,
+        "ic_book_24" => icons.book = img,
+        "ui_kit_ic_kids_24" => icons.kids = img,
+        "ic_podcast_24" => icons.podcast = img,
+        "ic_clip_24" => icons.clip = img,
+        "ic_playlist_24" => icons.playlist = img,
+        "ic_album_24" => icons.album = img,
+        "ui_kit_ic_profile_24" => icons.profile = img,
+        "ic_logout_24" => icons.logout = img,
+        "ui_kit_ic_open_new_24" => icons.open = img,
+        _ => {}
     }
 }
 
@@ -830,9 +1008,20 @@ fn install_wave(ui: &App, fragment: String, wave: Rc<RefCell<Option<wave_gl::Wav
             };
             // SAFETY: Slint вызывает колбэк с текущим контекстом GL своего окна.
             let gl = unsafe { glow::Context::from_loader_function_cstr(|name| get_proc_address(name)) };
-            match unsafe { wave_gl::Wave::new(gl, &fragment) } {
+            let fns = unsafe { wave_gl::Attrib0Fns::load(|name| get_proc_address(name)) };
+            let fallback = include_str!("wave.frag");
+            match unsafe { wave_gl::Wave::new(gl, fns, &fragment) } {
                 Ok(w) => *wave.borrow_mut() = Some(w),
-                Err(e) => log(format!("волна: {e}")),
+                Err(err) => {
+                    let (gl, e) = *err;
+                    log(format!("волна: {e}"));
+                    if fragment != fallback {
+                        match unsafe { wave_gl::Wave::new(gl, fns, fallback) } {
+                            Ok(w) => *wave.borrow_mut() = Some(w),
+                            Err(err2) => log(format!("волна (fallback): {}", err2.1)),
+                        }
+                    }
+                }
             }
         }
         slint::RenderingState::BeforeRendering => {

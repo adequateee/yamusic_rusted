@@ -529,8 +529,8 @@ export component QualitySheet inherits Sheet {
 export component TimerSheet inherits Sheet {
     in-out property <int> minutes: 30;
     in-out property <bool> end-of-track;
-    // Центр циферблата и радиусы кольца и подписей.
-    property <length> cx: self.width / 2;
+    // Центр циферблата внутри панели шторки шириной min(width, 520px).
+    property <length> cx: min(self.width, 520px) / 2;
     property <length> cy: 325.8px;
     property <length> r: 132px;
     property <float> turn: min(root.minutes, 59.99) / 60;
@@ -600,7 +600,7 @@ export component TimerSheet inherits Sheet {
         height: 2 * root.r;
         viewbox-width: 2 * root.r / 1px;
         viewbox-height: 2 * root.r / 1px;
-        stroke: #1a1a1a;
+        stroke: T.strong;
         stroke-width: 3px;
         commands: "M " + (root.r / 1px) + " 1.5 A " + (root.r / 1px - 1.5) + " " + (root.r / 1px - 1.5) + " 0 " + (root.turn > 0.5 ? 1 : 0) + " 1 " + (root.r / 1px + (root.r / 1px - 1.5) * Math.sin(root.turn * 360deg)) + " " + (root.r / 1px - (root.r / 1px - 1.5) * Math.cos(root.turn * 360deg));
         opacity: root.end-of-track ? 0.4 : 1;
@@ -611,7 +611,7 @@ export component TimerSheet inherits Sheet {
         width: 19px;
         height: 19px;
         border-radius: 9.5px;
-        background: #1a1a1a;
+        background: T.strong;
         opacity: root.end-of-track ? 0.4 : 1;
     }
     for i in 12: Text {

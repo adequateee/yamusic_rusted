@@ -20,6 +20,7 @@
     </queries>
 
     <application
+        android:allowBackup="false"
         android:label="Яндекс Музыка Rusted"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
