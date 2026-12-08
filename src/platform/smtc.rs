@@ -242,6 +242,7 @@ fn run(
     }))?;
 
     let mut last_track: Option<String> = None;
+    let mut last_cover: Option<String> = None;
     let mut last_status: Option<MediaPlaybackStatus> = None;
     let mut last_duration: f32 = 0.0;
     let mut last_pos: Option<(Instant, f32)> = None;
@@ -250,16 +251,21 @@ fn run(
         pump_messages();
         let s = player.state();
         let id = s.track.as_ref().map(|t| t.id.clone());
+        let cover = s.track.as_ref().and_then(smtc_cover_url);
         let track_changed = id != last_track;
+        let cover_changed = !track_changed && cover != last_cover;
 
-        if track_changed {
+        if track_changed || cover_changed {
             let has = s.track.is_some();
-            let _ = smtc.SetIsNextEnabled(has);
-            let _ = smtc.SetIsPreviousEnabled(has);
-            update_metadata(&smtc, s.track.as_ref());
+            if track_changed {
+                let _ = smtc.SetIsNextEnabled(has);
+                let _ = smtc.SetIsPreviousEnabled(has);
+                last_duration = 0.0;
+                last_pos = None;
+            }
+            update_metadata(&smtc, s.track.as_ref(), cover.as_deref());
             last_track = id;
-            last_duration = 0.0;
-            last_pos = None;
+            last_cover = cover;
         }
 
         let st = playback_status(&s);
@@ -308,7 +314,12 @@ fn effective_duration(s: &Shared) -> f32 {
     }
 }
 
-fn update_metadata(smtc: &SystemMediaTransportControls, track: Option<&Track>) {
+fn smtc_cover_url(t: &Track) -> Option<String> {
+    yamusic_core::data::covers::track_url(t, 400)
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+}
+
+fn update_metadata(smtc: &SystemMediaTransportControls, track: Option<&Track>, cover_url: Option<&str>) {
     let Ok(updater) = smtc.DisplayUpdater() else { return };
     let _ = updater.ClearAll();
     let Some(t) = track else {
@@ -328,8 +339,8 @@ fn update_metadata(smtc: &SystemMediaTransportControls, track: Option<&Track>) {
             let _ = music.SetAlbumTitle(&HSTRING::from(&t.album_title));
         }
     }
-    if let Some(url) = t.cover_url(400) {
-        if let Ok(uri) = Uri::CreateUri(&HSTRING::from(&url)) {
+    if let Some(url) = cover_url {
+        if let Ok(uri) = Uri::CreateUri(&HSTRING::from(url)) {
             if let Ok(thumb) = RandomAccessStreamReference::CreateFromUri(&uri) {
                 let _ = updater.SetThumbnail(&thumb);
             }

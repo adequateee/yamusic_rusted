@@ -73,9 +73,22 @@ async fn run(player: Player, on_event: impl Fn(Event) + 'static) -> mpris_server
     let f = on_event.clone();
     server.connect_seek(move |_, offset| f(Event::SeekBy(secs(offset))));
     let f = on_event.clone();
-    server.connect_set_position(move |_, _, pos| f(Event::Seek(secs(pos))));
+    let p = player.clone();
+    server.connect_set_position(move |_, id, pos| {
+        if pos.as_micros() < 0 {
+            return;
+        }
+        let matches = p.state().track.as_ref().is_some_and(|t| track_id(&t.id) == id);
+        if matches {
+            f(Event::Seek(secs(pos)));
+        }
+    });
     let f = on_event.clone();
-    server.connect_set_volume(move |_, v| f(Event::Volume(v.clamp(0.0, 1.0) as f32)));
+    server.connect_set_volume(move |_, v| {
+        if v.is_finite() {
+            f(Event::Volume(v.clamp(0.0, 1.0) as f32));
+        }
+    });
     let f = on_event.clone();
     server.connect_set_loop_status(move |_, status| f(Event::Repeat(repeat_of(status))));
     let f = on_event.clone();

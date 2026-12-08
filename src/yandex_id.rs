@@ -59,6 +59,9 @@ pub fn download() -> Result<Svgs, String> {
 
     let page = get(PAGE)?;
     let assets = between(&page, "__ASSETS_URL__ = \"", "\"").ok_or("на странице нет адреса ресурсов")?;
+    if !assets.starts_with("https://") {
+        return Err("небезопасный __ASSETS_URL__".into());
+    }
     let app_url = attr_ending(&page, "src=\"", "/app.js").ok_or("на странице нет app.js")?;
     let css_url = attr_ending(&page, "href=\"", ".css").ok_or("на странице нет стилей")?;
     let app = get(&app_url)?;
@@ -138,10 +141,40 @@ fn attr_ending(s: &str, prefix: &str, suffix: &str) -> Option<String> {
 }
 
 /// Вызов `jsx("svg", …)` (React после сборки), внутри которого есть контур `mark`.
-/// Кусок кончается там, где начинается следующая иконка.
+/// Ограничиваем кусок балансом скобок `(` / `)`, чтобы не захватывать чужие JSX-элементы дальше по файлу.
 fn svg_around(src: &str, mark: &str) -> Option<String> {
     let at = src.find(&format!("d:\"{mark}"))?;
     let start = src[..at].rfind("(\"svg\",")?;
+    let bytes = src.as_bytes();
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escape = false;
+    let mut i = start;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'"' | b'\'' | b'`' => quote = Some(b),
+                b'(' => depth += 1,
+                b')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(src[start..=i].to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
     let end = src[at..].find("(\"svg\",").map_or(src.len(), |e| at + e);
     Some(src[start..end].to_string())
 }

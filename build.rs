@@ -83,9 +83,25 @@ END
     }
 
     fn find_rc() -> Option<PathBuf> {
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                let cand = dir.join("rc.exe");
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
         let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
-        let mut vers: Vec<PathBuf> = std::fs::read_dir(kits).ok()?.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        vers.sort();
-        vers.into_iter().rev().map(|v| v.join("x64").join("rc.exe")).find(|p| p.exists())
+        let mut vers: Vec<(Vec<u32>, PathBuf)> = std::fs::read_dir(kits)
+            .ok()?
+            .filter_map(|e| {
+                let path = e.ok()?.path();
+                let name = path.file_name()?.to_str()?;
+                let nums: Vec<u32> = name.split('.').map(|p| p.parse::<u32>().ok()).collect::<Option<_>>()?;
+                Some((nums, path))
+            })
+            .collect();
+        vers.sort_by(|a, b| a.0.cmp(&b.0));
+        vers.into_iter().rev().map(|(_, v)| v.join("x64").join("rc.exe")).find(|p| p.exists())
     }
 }

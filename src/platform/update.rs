@@ -27,17 +27,33 @@ fn old_path(exe: &Path) -> PathBuf {
     exe.with_extension("old.exe")
 }
 
+/// Максимальный размер скачиваемого exe (256 МиБ).
+const MAX_EXE_SIZE: u64 = 256 * 1024 * 1024;
+
 /// Скачать новый exe, проверить SHA-256 и подменить запущенный файл.
 pub fn install(r: &Release) -> Result<PathBuf, String> {
+    use std::io::Read as _;
     let (url, size, sha) = r.exe.as_ref().ok_or("у релиза нет exe")?;
+    if !url.starts_with("https://") {
+        return Err("небезопасный адрес обновления".into());
+    }
+    if *size == 0 || *size > MAX_EXE_SIZE {
+        return Err("недопустимый размер файла обновления".into());
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bytes = http_client(APP)?
+    let resp = http_client(APP)?
         .get(url)
         .timeout(Duration::from_secs(600))
         .send()
         .and_then(|r| r.error_for_status())
-        .and_then(|r| r.bytes())
         .map_err(|e| format!("загрузка: {}", yamusic_core::config::chain(&e)))?;
+    if resp.url().scheme() != "https" {
+        return Err("редирект обновления на небезопасный адрес".into());
+    }
+    let mut bytes = Vec::with_capacity((*size as usize).min(16 * 1024 * 1024));
+    resp.take(*size + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("загрузка: {e}"))?;
     if bytes.len() as u64 != *size {
         return Err("файл скачался не целиком".into());
     }
@@ -55,6 +71,7 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
     }
     if let Err(e) = std::fs::rename(&new, &exe) {
         let _ = std::fs::rename(&old, &exe);
+        let _ = std::fs::remove_file(&new);
         return Err(format!("не удалось заменить exe: {e}"));
     }
     #[cfg(windows)]
@@ -62,13 +79,26 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
-/// Запустить обновлённый exe. Он дождётся, пока этот процесс закроется.
+/// Запустить обновлённый exe. При ошибке запуска откатывает подмену `old -> exe`.
 pub fn relaunch(exe: &Path) -> Result<(), String> {
-    std::process::Command::new(exe)
-        .arg(AFTER_UPDATE)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("новая версия не запустилась: {e}"))
+    match std::process::Command::new(exe).arg(AFTER_UPDATE).spawn() {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            let old = old_path(exe);
+            if old.exists() {
+                let broken = exe.with_extension("failed.exe");
+                let _ = std::fs::remove_file(&broken);
+                if std::fs::rename(exe, &broken).is_ok() {
+                    if std::fs::rename(&old, exe).is_ok() {
+                        let _ = std::fs::remove_file(&broken);
+                    } else {
+                        let _ = std::fs::rename(&broken, exe);
+                    }
+                }
+            }
+            Err(format!("новая версия не запустилась: {e}"))
+        }
+    }
 }
 
 /// Убрать exe прошлой версии, оставшийся после обновления.

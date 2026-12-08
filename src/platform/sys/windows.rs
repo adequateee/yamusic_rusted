@@ -3,7 +3,6 @@
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
@@ -16,7 +15,7 @@ use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 fn h(x: isize) -> HWND {
@@ -52,10 +51,21 @@ pub fn prepare(w: &slint::Window) {
     set_icon(hwnd);
 }
 
-static ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+const WND_SUBCLASS_ID: usize = 2;
 
-unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
     match msg {
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, Some(wnd_proc), WND_SUBCLASS_ID);
+            return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
         WM_NCCALCSIZE if wparam != 0 => {
             if IsZoomed(hwnd) != 0 {
                 use windows_sys::Win32::Graphics::Gdi::{
@@ -74,25 +84,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_NCPAINT => return 0,
         _ => {}
     }
-    let orig = ORIG_WNDPROC.load(Ordering::Acquire);
-    if orig != 0 {
-        let f: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = std::mem::transmute(orig);
-        CallWindowProcW(Some(f), hwnd, msg, wparam, lparam)
-    } else {
-        DefWindowProcW(hwnd, msg, wparam, lparam)
-    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
 }
 
 fn install_wndproc(hwnd: isize) {
-    if hwnd == 0 || ORIG_WNDPROC.load(Ordering::Acquire) != 0 {
+    if hwnd == 0 {
         return;
     }
     unsafe {
-        let cur = GetWindowLongPtrW(h(hwnd), GWLP_WNDPROC);
-        if cur != 0 && cur != wnd_proc as *const () as isize {
-            ORIG_WNDPROC.store(cur, Ordering::Release);
-            SetWindowLongPtrW(h(hwnd), GWLP_WNDPROC, wnd_proc as *const () as isize);
-        }
+        SetWindowSubclass(h(hwnd), Some(wnd_proc), WND_SUBCLASS_ID, 0);
     }
 }
 
@@ -364,7 +364,9 @@ pub fn set_glass(w: &slint::Window, on: bool, dark: bool) {
 
 /// Системный диалог выбора картинки (JPEG, PNG). `None` — пользователь отказался.
 pub fn pick_image(owner: &slint::Window, title: &str) -> Option<String> {
-    use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
     let filter: Vec<u16> = "Изображения (*.jpg, *.png)\0*.jpg;*.jpeg;*.png\0\0".encode_utf16().collect();
     let title = wide(title);
     let mut buf = vec![0u16; 1024];
@@ -376,7 +378,7 @@ pub fn pick_image(owner: &slint::Window, title: &str) -> Option<String> {
         ofn.lpstrFile = buf.as_mut_ptr();
         ofn.nMaxFile = buf.len() as u32;
         ofn.lpstrTitle = title.as_ptr();
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
         if GetOpenFileNameW(&mut ofn) == 0 {
             return None;
         }
@@ -388,7 +390,8 @@ pub fn pick_image(owner: &slint::Window, title: &str) -> Option<String> {
 /// Системный диалог выбора аудиофайлов, можно несколько. Пусто — пользователь отказался.
 pub fn pick_audio(owner: &slint::Window, title: &str) -> Vec<String> {
     use windows_sys::Win32::UI::Controls::Dialogs::{
-        GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
+        OPENFILENAMEW,
     };
     let filter: Vec<u16> = format!("{}\0{AUDIO}\0\0", crate::i18n::tr("Аудиофайлы")).encode_utf16().collect();
     let title = wide(title);
@@ -401,7 +404,7 @@ pub fn pick_audio(owner: &slint::Window, title: &str) -> Vec<String> {
         ofn.lpstrFile = buf.as_mut_ptr();
         ofn.nMaxFile = buf.len() as u32;
         ofn.lpstrTitle = title.as_ptr();
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_NOCHANGEDIR;
         if GetOpenFileNameW(&mut ofn) == 0 {
             return Vec::new();
         }
@@ -574,13 +577,26 @@ pub fn claim_instance() -> bool {
     }
 }
 
+fn is_our_window(hwnd: isize) -> bool {
+    if hwnd == 0 || !is_window(hwnd) {
+        return false;
+    }
+    let mut title = [0u16; 256];
+    let n = unsafe { GetWindowTextW(h(hwnd), title.as_mut_ptr(), title.len() as i32) };
+    if n <= 0 {
+        return false;
+    }
+    let text = String::from_utf16_lossy(&title[..n as usize]);
+    text == env!("APP_NAME") || text.starts_with(env!("APP_NAME"))
+}
+
 /// Второй запуск: показать окно работающего экземпляра.
 pub fn wake_existing() {
     if crate::tray::wake_existing() {
         return;
     }
     let hwnd: isize = std::fs::read_to_string(crate::config::dir().join("hwnd")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-    if hwnd != 0 && is_window(hwnd) {
+    if is_our_window(hwnd) {
         show(hwnd);
         force_foreground(hwnd);
     }

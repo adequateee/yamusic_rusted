@@ -75,11 +75,9 @@ fn notify_data(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
 }
 
 impl Tray {
-    fn add_icon(&self) {
-        let nid = notify_data(self.hwnd, self.icon);
+    fn finish_add_icon(&self, added: bool, err: Option<std::io::Error>) {
         unsafe {
-            // У уже стоящего значка NIM_ADD возвращает ошибку.
-            if Shell_NotifyIconW(NIM_ADD, &nid) != 0 || Shell_NotifyIconW(NIM_MODIFY, &nid) != 0 {
+            if added {
                 KillTimer(self.hwnd, RETRY_TIMER);
                 if self.failed.replace(0) > 0 {
                     log("значок в трее добавлен");
@@ -89,7 +87,9 @@ impl Tray {
             let failed = self.failed.get() + 1;
             self.failed.set(failed);
             if failed == 1 {
-                log(format!("значок в трее не добавлен: {}", std::io::Error::last_os_error()));
+                if let Some(e) = err {
+                    log(format!("значок в трее не добавлен: {e}"));
+                }
             }
             if failed < RETRY_MAX {
                 SetTimer(self.hwnd, RETRY_TIMER, RETRY_MS, None);
@@ -129,10 +129,11 @@ pub fn install(on_event: impl Fn(Event) + 'static, state: impl Fn() -> MenuState
         let msg = wide("TaskbarCreated");
         let taskbar_created = RegisterWindowMessageW(msg.as_ptr());
         allow_message(hwnd, WM_TRAY);
+        allow_message(hwnd, WM_WAKE);
         allow_message(hwnd, taskbar_created);
         let tray = Tray { hwnd, icon, taskbar_created, failed: Cell::new(0), on_event: Rc::new(on_event), state: Box::new(state) };
-        tray.add_icon();
         TRAY.with(|t| *t.borrow_mut() = Some(tray));
+        add_again();
     }
 }
 
@@ -153,9 +154,9 @@ pub fn wake_existing() -> bool {
         if h.is_null() {
             return false;
         }
-        PostMessageW(h, WM_WAKE, 0, 0);
         // Иначе Windows не даст чужому окну выйти на передний план.
         windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX);
+        PostMessageW(h, WM_WAKE, 0, 0);
         true
     }
 }
@@ -170,7 +171,7 @@ pub fn emit(e: Event) {
 }
 
 fn show_menu(hwnd: HWND) {
-    let Some(s) = TRAY.with(|t| t.borrow().as_ref().map(|t| (t.state)())) else { return };
+    let Some(s) = TRAY.with(|t| t.try_borrow().ok().and_then(|t| t.as_ref().map(|t| (t.state)()))) else { return };
     let tr = crate::i18n::tr;
     unsafe {
         let menu = CreatePopupMenu();
@@ -221,9 +222,23 @@ fn show_menu(hwnd: HWND) {
 }
 
 fn add_again() {
+    let Some((hwnd, icon)) = TRAY.with(|t| t.try_borrow().ok().and_then(|t| t.as_ref().map(|t| (t.hwnd, t.icon)))) else {
+        return;
+    };
+    let nid = notify_data(hwnd, icon);
+    // Вызываем Shell_NotifyIconW вне заимствования RefCell, т.к. он может рекурсивно войти в wndproc.
+    let (added, err) = unsafe {
+        if Shell_NotifyIconW(NIM_ADD, &nid) != 0 || Shell_NotifyIconW(NIM_MODIFY, &nid) != 0 {
+            (true, None)
+        } else {
+            (false, Some(std::io::Error::last_os_error()))
+        }
+    };
     TRAY.with(|t| {
         if let Ok(t) = t.try_borrow() {
-            t.iter().for_each(Tray::add_icon);
+            if let Some(tray) = t.as_ref() {
+                tray.finish_add_icon(added, err);
+            }
         }
     });
 }
@@ -247,7 +262,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         _ => {
-            if TRAY.with(|t| t.borrow().as_ref().is_some_and(|t| t.taskbar_created == msg && msg != 0)) {
+            if TRAY.with(|t| t.try_borrow().ok().is_some_and(|t| t.as_ref().is_some_and(|t| t.taskbar_created == msg && msg != 0))) {
                 add_again();
                 return 0;
             }

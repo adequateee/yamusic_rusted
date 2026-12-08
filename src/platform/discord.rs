@@ -61,9 +61,14 @@ fn open_pipe(i: u32) -> Option<Pipe> {
 #[cfg(unix)]
 fn open_pipe(i: u32) -> Option<Pipe> {
     let dirs = ["XDG_RUNTIME_DIR", "TMPDIR"].into_iter().filter_map(std::env::var_os).map(std::path::PathBuf::from);
-    dirs.chain([std::path::PathBuf::from("/tmp")])
+    let stream = dirs
+        .chain([std::path::PathBuf::from("/tmp")])
         .flat_map(|d| ["", "app/com.discordapp.Discord", "snap.discord"].map(|sub| d.join(sub).join(format!("discord-ipc-{i}"))))
-        .find_map(|p| Pipe::connect(p).ok())
+        .find_map(|p| Pipe::connect(p).ok())?;
+    let timeout = Some(Duration::from_secs(3));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+    Some(stream)
 }
 
 fn now_ms() -> i64 {
@@ -92,8 +97,17 @@ impl Conn {
                 continue;
             };
             let mut c = Conn { pipe, nonce: 0 };
-            c.send(0, &json!({ "v": 1, "client_id": app_id }))?;
-            let (op, v) = c.recv()?;
+            if let Err(e) = c.send(0, &json!({ "v": 1, "client_id": app_id })) {
+                last = e;
+                continue;
+            }
+            let (op, v) = match c.recv() {
+                Ok(pair) => pair,
+                Err(e) => {
+                    last = e;
+                    continue;
+                }
+            };
             if op == 1 && v.get("evt").and_then(|e| e.as_str()) == Some("READY") {
                 return Ok(c);
             }
@@ -355,6 +369,8 @@ impl Discord {
                     Ok(c) => {
                         conn = Some(c);
                         shown = None;
+                        display_type_ok = true;
+                        listening_ok = true;
                         sends.clear(); // у нового соединения свежий лимит
                         self.set_status("Подключено, статус отправлен");
                     }
@@ -375,8 +391,8 @@ impl Discord {
                 paused_at.get_or_insert_with(Instant::now).elapsed() >= PAUSE_MAX
             };
             // Загрузка следующего трека и короткая пауза не должны гасить статус: иначе он мигает
-            // и пропадает из профиля на каждой смене трека.
-            let track = if s.status == Status::Ready && !long_pause { s.track.clone() } else { None };
+            // и пропадает из профиля на каждой смене трека. VK-треки показываем и без входа в Яндекс.
+            let track = active_track_for_presence(&s, long_pause);
             let res = match track {
                 Some(_) if s.loading => Ok(()), // дождёмся трека, показанное оставляем как есть
                 Some(t) => {
@@ -445,6 +461,18 @@ impl Discord {
                 next_try = Instant::now() + Duration::from_secs(5);
             }
         }
+    }
+}
+
+fn active_track_for_presence(s: &crate::player::Shared, long_pause: bool) -> Option<Track> {
+    if long_pause {
+        return None;
+    }
+    let t = s.track.as_ref()?;
+    if s.status == Status::Ready || yamusic_core::vk_api::is_vk_track(&t.id) {
+        Some(t.clone())
+    } else {
+        None
     }
 }
 
@@ -545,5 +573,12 @@ mod tests {
         let ugc_act = activity(&ugc, "logo", 1000, None, false, true, true);
         assert!(ugc_act["assets"].get("large_url").is_none());
         assert_eq!(ugc_act["buttons"][0]["url"], RELEASES_URL);
+
+        // VK-only пользователь (без входа в Яндекс) тоже получает статус в Discord.
+        let mut s_vk_only = crate::player::Shared::default();
+        s_vk_only.status = Status::LoggedOut;
+        s_vk_only.track = Some(vk);
+        assert!(active_track_for_presence(&s_vk_only, false).is_some());
+        assert!(active_track_for_presence(&s_vk_only, true).is_none());
     }
 }

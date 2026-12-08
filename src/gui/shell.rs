@@ -547,6 +547,19 @@ pub(super) fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_edit(get("edit_xxs"));
     icons.set_close_xs(get("close_xs"));
     icons.set_upload(get("upload_xxs"));
+    if sprite.needs_web_fallback() {
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let Some(web) = yamusic_core::data::assets::Sprite::load(&mut crate::assets::Source::web()) else {
+                return;
+            };
+            let mut src = crate::assets::Source::open();
+            let Some(merged) = Sprite::load(&mut src).map(|s| s.with_fallback(web)) else {
+                return;
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| set_icons(&ui, &merged));
+        });
+    }
 }
 
 

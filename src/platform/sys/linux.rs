@@ -3,10 +3,13 @@
 
 use slint::winit_030::{winit, WinitWindowAccessor};
 use std::io::Read;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 /// Как app_id в main.rs и имя .desktop в пакете.
 const APP_ID: &str = "yamusic_rusted";
@@ -99,7 +102,14 @@ pub fn pick_audio(_: &slint::Window, title: &str) -> Vec<String> {
 }
 
 pub fn pick_folder(_: &slint::Window, title: &str, start: &str) -> Option<String> {
-    let start = format!("{}/", start.trim_end_matches('/'));
+    let trimmed = start.trim();
+    let start = if trimmed.is_empty() {
+        format!("{}/", home().to_string_lossy().trim_end_matches('/'))
+    } else if trimmed == "/" {
+        "/".to_string()
+    } else {
+        format!("{}/", trimmed.trim_end_matches('/'))
+    };
     dialog("zenity", &["--file-selection", "--directory", "--title", title, "--filename", &start])
         .or_else(|| dialog("kdialog", &["--title", title, "--getexistingdirectory", &start]))
         .flatten()
@@ -139,6 +149,8 @@ pub fn system_light_theme() -> bool {
         .args([
             "call",
             "--session",
+            "--timeout",
+            "2",
             "--dest",
             "org.freedesktop.portal.Desktop",
             "--object-path",
@@ -224,6 +236,24 @@ pub fn autostart_enabled() -> bool {
     autostart_file().exists()
 }
 
+fn escape_desktop_exec(path: &str) -> Option<String> {
+    if path.is_empty() || path.contains('\n') || path.contains('\r') {
+        return None;
+    }
+    let mut out = String::with_capacity(path.len() + 4);
+    for ch in path.chars() {
+        match ch {
+            '\\' | '"' | '`' | '$' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            '%' => out.push_str("%%"),
+            _ => out.push(ch),
+        }
+    }
+    Some(out)
+}
+
 /// Запись в ~/.config/autostart. Без трея запускаемся с окном, а не скрытыми.
 pub fn set_autostart(on: bool) -> bool {
     let file = autostart_file();
@@ -232,8 +262,17 @@ pub fn set_autostart(on: bool) -> bool {
     }
     // Из AppImage current_exe указывает внутрь временного монтирования, а сам файл
     // рантайм AppImage кладёт в $APPIMAGE.
-    let Some(exe) = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()) else { return false };
-    let entry = format!("[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\"\nIcon={APP_ID}\n", env!("APP_NAME"), exe.display());
+    let Some(exe) = std::env::var_os("APPIMAGE")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+    else {
+        return false;
+    };
+    let Some(escaped) = escape_desktop_exec(&exe.to_string_lossy()) else {
+        return false;
+    };
+    let entry = format!("[Desktop Entry]\nType=Application\nName={}\nExec=\"{escaped}\"\nIcon={APP_ID}\n", env!("APP_NAME"));
     file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&file, entry).is_ok()
 }
 
@@ -244,34 +283,48 @@ pub fn refresh_autostart() {
 }
 
 fn socket_path() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join(format!("{APP_ID}.sock")),
+    match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty() && p.is_absolute()) {
+        Some(dir) => dir.join(format!("{APP_ID}.sock")),
         None => std::env::temp_dir().join(format!("{APP_ID}-{}.sock", std::env::var("USER").unwrap_or_default())),
     }
 }
 
-static LISTENER: Mutex<Option<UnixListener>> = Mutex::new(None);
+fn lock_path() -> PathBuf {
+    socket_path().with_extension("lock")
+}
 
-/// Занять сокет единственного экземпляра. Сокет остаётся на диске и после падения,
-/// поэтому занятый, но молчащий файл считается брошенным.
+static LISTENER: Mutex<Option<UnixListener>> = Mutex::new(None);
+static LOCK_FILE: Mutex<Option<std::fs::File>> = Mutex::new(None);
+static OWNED_SOCKET: AtomicBool = AtomicBool::new(false);
+
+/// Занять сокет единственного экземпляра. Файловая блокировка `.lock` исключает гонку TOCTOU
+/// между двумя одновременными запусками и защищает сокет работающего экземпляра.
 pub fn claim_instance() -> bool {
-    let path = socket_path();
-    let listener = match UnixListener::bind(&path) {
-        Ok(l) => l,
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            if UnixStream::connect(&path).is_ok() {
-                return false;
-            }
-            let _ = std::fs::remove_file(&path);
-            match UnixListener::bind(&path) {
-                Ok(l) => l,
-                Err(_) => return true,
-            }
-        }
-        // Нет доступа к папке — работаем без проверки второго запуска.
+    let lock = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(lock_path())
+    {
+        Ok(f) => f,
         Err(_) => return true,
     };
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return false,
+        Err(_) => return true,
+    }
+    let path = socket_path();
+    let _ = std::fs::remove_file(&path);
+    let Ok(listener) = UnixListener::bind(&path) else {
+        return true;
+    };
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    *LOCK_FILE.lock().unwrap() = Some(lock);
     *LISTENER.lock().unwrap() = Some(listener);
+    OWNED_SOCKET.store(true, Ordering::Release);
     true
 }
 
@@ -279,16 +332,18 @@ pub fn claim_instance() -> bool {
 pub fn wake_existing() {
     use std::io::Write;
     if let Ok(mut s) = UnixStream::connect(socket_path()) {
+        let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
         let _ = s.write_all(b"show");
     }
 }
 
 /// Звать `f` из фонового потока, когда второй запуск просит показать окно.
-/// Пустое соединение — это проверка из `claim_instance`, на неё не реагируем.
+/// Пустое соединение — это проверка, на неё не реагируем.
 pub fn on_wake(f: impl Fn() + Send + 'static) {
     let Some(listener) = LISTENER.lock().unwrap().take() else { return };
     std::thread::spawn(move || {
         for mut s in listener.incoming().flatten() {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
             let mut buf = [0u8; 4];
             if s.read(&mut buf).is_ok_and(|n| n > 0) {
                 f();
@@ -298,5 +353,9 @@ pub fn on_wake(f: impl Fn() + Send + 'static) {
 }
 
 pub fn cleanup() {
-    let _ = std::fs::remove_file(socket_path());
+    if OWNED_SOCKET.swap(false, Ordering::AcqRel) {
+        let _ = std::fs::remove_file(socket_path());
+        let _ = std::fs::remove_file(lock_path());
+        *LOCK_FILE.lock().unwrap() = None;
+    }
 }

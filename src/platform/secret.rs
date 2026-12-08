@@ -23,7 +23,14 @@ mod dpapi {
     }
 
     fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
-        let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+        if out.pbData.is_null() {
+            return Vec::new();
+        }
+        let v = if out.cbData == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec()
+        };
         unsafe { LocalFree(out.pbData as _) };
         v
     }
@@ -56,14 +63,15 @@ mod keyring {
     use secret_service::blocking::SecretService;
     use secret_service::EncryptionType;
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
+    use std::time::{Duration, Instant};
 
     /// Что уже лежит в связке: те же значения повторно не пишем. Конфиг сохраняется на каждое
     /// изменение настроек, а запись в связку — это запрос по D-Bus.
     static STORED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
-    /// Службы нет (нет шины или демона): до конца работы больше не пытаемся.
-    static MISSING: AtomicBool = AtomicBool::new(false);
+    /// Временная недоступность службы: повторяем не раньше чем через 30 с.
+    static RETRY_AT: Mutex<Option<Instant>> = Mutex::new(None);
+    const BACKOFF: Duration = Duration::from_secs(30);
 
     fn attributes(name: &str) -> HashMap<&str, &str> {
         HashMap::from([("application", "yamusic_rusted"), ("secret", name)])
@@ -75,14 +83,17 @@ mod keyring {
     }
 
     fn with<R>(f: impl FnOnce(&SecretService) -> Result<R, secret_service::Error>) -> Option<R> {
-        if MISSING.load(Ordering::Relaxed) {
+        if RETRY_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| Instant::now() < t) {
             return None;
         }
         let ss = match SecretService::connect(EncryptionType::Dh) {
-            Ok(ss) => ss,
+            Ok(ss) => {
+                *RETRY_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                ss
+            }
             Err(e) => {
-                MISSING.store(true, Ordering::Relaxed);
-                log(format!("связка ключей недоступна, токен останется в config.json: {e}"));
+                *RETRY_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + BACKOFF);
+                log(format!("связка ключей недоступна, повтор через {} с: {e}", BACKOFF.as_secs()));
                 return None;
             }
         };
@@ -128,17 +139,16 @@ mod keyring {
     }
 
     pub fn remove(name: &str) {
-        let mut known = false;
-        cached(|m| known = m.remove(name).is_some());
-        if known {
-            with(|ss| {
-                let found = ss.search_items(attributes(name))?;
-                found.unlocked.iter().chain(&found.locked).try_for_each(|i| {
-                    i.unlock()?;
-                    i.delete()
-                })
-            });
-        }
+        cached(|m| {
+            m.remove(name);
+        });
+        with(|ss| {
+            let found = ss.search_items(attributes(name))?;
+            found.unlocked.iter().chain(&found.locked).try_for_each(|i| {
+                i.unlock()?;
+                i.delete()
+            })
+        });
     }
 }
 
@@ -200,5 +210,7 @@ mod tests {
         assert!(!s.contains("y0_secret"));
         assert_eq!(super::open(&s).as_deref(), Some("y0_secret"));
         assert_eq!(super::open("AAAA"), None);
+        let empty = super::seal("token", "").unwrap();
+        assert_eq!(super::open(&empty).as_deref(), Some(""));
     }
 }

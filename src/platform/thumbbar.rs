@@ -4,7 +4,6 @@ use crate::config::log;
 use crate::sys::wide;
 use crate::tray::{emit, Event};
 use std::cell::RefCell;
-use std::ptr::null;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::{
@@ -13,9 +12,10 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use windows_sys::Win32::Foundation::{HWND as RawHwnd, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
-use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, GetSystemMetrics, RegisterWindowMessageW, ICONINFO, SM_CXSMICON, WM_COMMAND,
+    CreateIconIndirect, DestroyIcon, GetSystemMetrics, RegisterWindowMessageW, ICONINFO, SM_CXSMICON, WM_COMMAND,
+    WM_NCDESTROY,
 };
 
 const PREV: u32 = 1;
@@ -46,6 +46,18 @@ struct Bar {
     state: State,
 }
 
+impl Drop for Bar {
+    fn drop(&mut self) {
+        for icon in self.icons {
+            if !icon.0.is_null() {
+                unsafe {
+                    DestroyIcon(icon.0 as _);
+                }
+            }
+        }
+    }
+}
+
 thread_local! {
     static BAR: RefCell<Option<Bar>> = const { RefCell::new(None) };
 }
@@ -64,18 +76,24 @@ impl Glyph {
     }
 
     fn icon(self, size: i32, ink: u8) -> HICON {
+        if size <= 0 {
+            return HICON(std::ptr::null_mut());
+        }
         const SUB: i32 = 4;
         let at = |p: i32, s: i32| (p as f32 + (s as f32 + 0.5) / SUB as f32) / size as f32;
-        let mut bgra = Vec::with_capacity((size * size * 4) as usize);
+        let mut bgra = Vec::with_capacity((size as usize) * (size as usize) * 4);
         for y in 0..size {
             for x in 0..size {
                 let hits = (0..SUB * SUB).filter(|s| self.covers(at(x, s % SUB), at(y, s / SUB))).count();
                 bgra.extend([ink, ink, ink, (hits * 255 / (SUB * SUB) as usize) as u8]);
             }
         }
+        // 1-bpp маска с WORD-выравниванием строк.
+        let stride = (size as usize).div_ceil(16) * 2;
+        let mask_bits = vec![0u8; stride * size as usize];
         unsafe {
             let color = CreateBitmap(size, size, 1, 32, bgra.as_ptr() as _);
-            let mask = CreateBitmap(size, size, 1, 1, null());
+            let mask = CreateBitmap(size, size, 1, 1, mask_bits.as_ptr() as _);
             let icon = CreateIconIndirect(&ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color });
             DeleteObject(color);
             DeleteObject(mask);
@@ -150,6 +168,12 @@ pub fn update(window: &slint::Window, has_track: bool, playing: bool) {
 }
 
 unsafe extern "system" fn proc(hwnd: RawHwnd, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        let bar = BAR.with(|b| b.try_borrow_mut().ok().and_then(|mut b| b.take()));
+        RemoveWindowSubclass(hwnd, Some(proc), 1);
+        drop(bar);
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    }
     if msg == WM_COMMAND && (wp >> 16) as u32 & 0xffff == THBN_CLICKED {
         match wp as u32 & 0xffff {
             PREV => emit(Event::Prev),
@@ -161,7 +185,7 @@ unsafe extern "system" fn proc(hwnd: RawHwnd, msg: u32, wp: WPARAM, lp: LPARAM, 
     }
     // Панель задач может прислать сообщение, пока `update` ждёт её ответа.
     BAR.with(|b| {
-        if let Some(bar) = b.try_borrow().ok().as_ref().and_then(|b| b.as_ref()).filter(|b| b.button_created == msg) {
+        if let Some(bar) = b.try_borrow().ok().as_ref().and_then(|b| b.as_ref()).filter(|b| msg != 0 && b.button_created == msg) {
             bar.add();
         }
     });
