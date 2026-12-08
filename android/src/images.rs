@@ -57,11 +57,6 @@ impl Images {
         self.request(url, px, Ask::Never, f)
     }
 
-    /// То же, но запрос снимается `cancel_pending`, если до него не дошла очередь.
-    pub fn get_cancellable(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
-        self.request(url, px, Ask::Page, f)
-    }
-
     fn request(&self, url: &str, px: u32, ask: Ask, f: impl FnOnce(&Image) + 'static) {
         if url.trim_start_matches("https://").is_empty() {
             return;
@@ -92,13 +87,6 @@ impl Images {
     fn forget(&self, key: &str) {
         let waiters = self.inner.borrow_mut().waiting.remove(key);
         drop(waiters);
-    }
-
-    /// Убрать из очереди отменяемые запросы, которые ещё не начали качать.
-    pub fn cancel_pending(&self) {
-        for key in self.loader.cancel_pending() {
-            self.forget(&key);
-        }
     }
 
     pub fn clear(&self) {
