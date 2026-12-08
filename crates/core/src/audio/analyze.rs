@@ -161,10 +161,17 @@ pub fn analyze_pcm(mono: &[f32], cancel: &AtomicBool) -> Option<TrackAnalysis> {
         return None;
     }
 
-    let (key_index, key_minor, key_confidence, chroma) = detect_key_and_chroma(active, cancel)?;
+    let key = detect_key_and_chroma(active, cancel);
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let (key_index, key_minor, key_confidence, chroma) = match key {
+        Some((idx, minor, conf, chroma)) => (Some(idx), minor, conf, chroma),
+        None => (None, false, 0.0, [0.0; 12]),
+    };
     Some(TrackAnalysis {
         bpm,
-        key_index: Some(key_index),
+        key_index,
         key_minor,
         key_confidence,
         chroma,

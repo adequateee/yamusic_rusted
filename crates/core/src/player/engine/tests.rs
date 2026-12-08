@@ -2,7 +2,7 @@ use super::*;
 use super::loading::load_track;
 use crate::player::queue::ListPlay;
 use crate::player::wave_session::Resume;
-use crate::player::{After, Player};
+use crate::player::{After, Player, ShutdownGuard};
 use std::collections::VecDeque;
 use std::io::Cursor;
 
@@ -147,16 +147,16 @@ fn changing_quality_discards_ready_and_inflight_prefetch() {
 fn login_retries_after_network_error() {
     let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
     e.api = Some(Api::new(""));
-    e.handle(Msg::Account(Err("сеть: operation timed out".into())));
+    e.handle(Msg::Account { gen: 0, res: Err("сеть: operation timed out".into()) });
     assert!(matches!(e.sh().status, Status::Failed(_)));
     assert!(e.api.is_some());
     let (at, n) = e.account_retry.expect("повтор назначен");
     assert_eq!(n, 1);
     assert!(at > Instant::now() + Duration::from_millis(1500));
-    e.handle(Msg::Account(Err("сеть: connection refused".into())));
+    e.handle(Msg::Account { gen: 0, res: Err("сеть: connection refused".into()) });
     assert_eq!(e.sh().status, Status::Connecting);
     assert_eq!(e.account_retry.map(|(_, n)| n), Some(2));
-    e.handle(Msg::Account(Err("нет доступа (HTTP 401) — токен не подошёл или истёк.".into())));
+    e.handle(Msg::Account { gen: 0, res: Err("нет доступа (HTTP 401) — токен не подошёл или истёк.".into()) });
     assert!(e.account_retry.is_none() && e.api.is_none());
     assert_eq!(account_retry_delay(1), Duration::from_secs(2));
     assert_eq!(account_retry_delay(5), Duration::from_secs(30));
@@ -206,7 +206,14 @@ fn closing_while_restored_track_loads_keeps_ynison_position() {
 fn seek_keeps_latest_position_until_audio_acknowledges_it() {
     let (tx, rx) = mpsc::channel();
     let mut e = Engine::new(tx.clone(), Default::default(), Default::default(), Arc::new(|| {}), Default::default());
-    let player = Player { tx, shared: e.shared.clone(), likes: e.likes.clone(), dislikes: e.dislikes.clone(), eq: e.eq.clone() };
+    let player = Player {
+        tx: tx.clone(),
+        shared: e.shared.clone(),
+        likes: e.likes.clone(),
+        dislikes: e.dislikes.clone(),
+        eq: e.eq.clone(),
+        _guard: Arc::new(ShutdownGuard(tx)),
+    };
     e.loaded = true;
     e.held_pos = Some(10.0);
     e.sh().track = crate::api::parse_track(&serde_json::json!({"id": 1, "title": "seek"}));
@@ -247,13 +254,20 @@ fn dislike_survives_an_earlier_like_reply() {
     e.q.current = Some(track.clone());
     e.toggle_like(track, None);
     e.cmd(Cmd::Dislike(None));
-    e.handle(Msg::ReactionFinished { uid: "account".into(), id: "7".into(), seq: 1, kind: Reaction::Like, remove: false, result: Ok(()) });
+    e.handle(Msg::ReactionFinished {
+        owner: ReactionOwner::Yandex("account".into()),
+        id: "7".into(),
+        seq: 1,
+        kind: Reaction::Like,
+        remove: false,
+        result: Ok(()),
+    });
     assert!(!e.likes.lock().unwrap().contains("7"));
     assert!(e.dislikes.lock().unwrap().contains("7"));
-    e.handle(Msg::Likes("account".into(), Ok(vec!["7".into()])));
+    e.handle(Msg::Likes(ReactionOwner::Yandex("account".into()), Ok(vec!["7".into()])));
     assert!(!e.likes.lock().unwrap().contains("7"));
     e.handle(Msg::ReactionFinished {
-        uid: "account".into(),
+        owner: ReactionOwner::Yandex("account".into()),
         id: "7".into(),
         seq: 2,
         kind: Reaction::Dislike,
@@ -272,7 +286,14 @@ fn queued_likes_keep_the_last_saved_state_on_error() {
     e.api = Some(Api::new(""));
     e.uid = "account".into();
     let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track"})).unwrap();
-    let reply = |seq, remove, result| Msg::ReactionFinished { uid: "account".into(), id: "7".into(), seq, kind: Reaction::Like, remove, result };
+    let reply = |seq, remove, result| Msg::ReactionFinished {
+        owner: ReactionOwner::Yandex("account".into()),
+        id: "7".into(),
+        seq,
+        kind: Reaction::Like,
+        remove,
+        result,
+    };
     e.toggle_like(track.clone(), None);
     e.toggle_like(track.clone(), None);
     e.handle(reply(1, false, Ok(())));
@@ -281,7 +302,7 @@ fn queued_likes_keep_the_last_saved_state_on_error() {
     assert!(e.likes.lock().unwrap().contains("7"));
     e.toggle_like(track, None);
     e.handle(reply(3, true, Ok(())));
-    e.handle(Msg::Likes("account".into(), Ok(vec!["7".into(), "9".into()])));
+    e.handle(Msg::Likes(ReactionOwner::Yandex("account".into()), Ok(vec!["7".into(), "9".into()])));
     let likes = e.likes.lock().unwrap();
     assert!(!likes.contains("7"));
     assert!(likes.contains("9"));
@@ -335,6 +356,39 @@ fn wave_drops_list_repeat_and_keeps_track_repeat() {
     engine.cmd(Cmd::Wave(Source::Seed { station: "activity:road-trip".into(), header: String::new(), title: String::new() }));
     assert_eq!(after_list, Repeat::Off);
     assert_eq!(engine.q.repeat, Repeat::One);
+}
+
+#[test]
+fn vk_likes_are_isolated_from_yandex_login_and_vk_logout() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let (bg, _jobs) = mpsc::channel();
+    e.bg = bg;
+    let vk_gen = e.vk_gen;
+    e.handle(Msg::Likes(ReactionOwner::Vk(vk_gen), Ok(vec!["vk:1_2".into()])));
+    assert!(e.likes.lock().unwrap().contains("vk:1_2"));
+    // Выход/вход Яндекса не стирает VK-лайки.
+    e.cmd(Cmd::Logout);
+    assert!(e.likes.lock().unwrap().contains("vk:1_2"));
+    // Выход из VK стирает VK-лайки и отбрасывает запоздалые ответы старого vk_gen.
+    e.cmd(Cmd::Vk(None));
+    assert!(!e.likes.lock().unwrap().contains("vk:1_2"));
+    e.handle(Msg::Likes(ReactionOwner::Vk(vk_gen), Ok(vec!["vk:1_2".into()])));
+    assert!(!e.likes.lock().unwrap().contains("vk:1_2"));
+}
+
+#[test]
+fn prev_with_empty_history_seeks_podcast_to_zero_without_falling_back_to_server_progress() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let mut ep = crate::api::parse_track(&serde_json::json!({"id": 55, "title": "Ep", "durationMs": 300000})).unwrap();
+    ep.remember_position = true;
+    ep.stream_progress = Some(120.0);
+    e.q.current = Some(ep.clone());
+    e.loaded = true;
+    e.held_pos = Some(2.0);
+    e.prev();
+    assert_eq!(e.held_pos, Some(0.0));
+    assert_eq!(e.progress.get("55"), Some(&0.0));
+    assert_eq!(e.progress_of(&ep), None, "после перемотки в 0:00 нельзя откатываться на серверный stream_progress");
 }
 
 /// Сетевой тест: ссылка на поток → скачивание → декодирование (без токена — 30-сек превью).

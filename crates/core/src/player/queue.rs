@@ -56,8 +56,8 @@ impl QueueState {
     }
 
     pub fn set_source(&mut self, src: Source) {
-        // Повтора списка в волне нет: при включении волны снимается только Repeat::All.
-        if src.station().is_some() && self.repeat == Repeat::All {
+        // Повтора списка в волне и VK Миксе нет: при их включении снимается только Repeat::All.
+        if (src.station().is_some() || src == Source::VkMix) && self.repeat == Repeat::All {
             self.repeat = Repeat::Off;
         }
         self.source = src;
@@ -111,9 +111,15 @@ impl QueueState {
     }
 
     pub fn enqueue(&mut self, tracks: Vec<Track>, next: bool) {
+        let allow = crate::api::allow_explicit();
+        let tracks: Vec<Track> = tracks.into_iter().filter(|t| allow || !t.explicit).collect();
         if next {
+            let added = tracks.len();
             for t in tracks.into_iter().rev() {
                 self.queue.push_front(t);
+            }
+            if self.returned > 0 {
+                self.returned += added;
             }
         } else {
             self.queue.extend(tracks);
@@ -125,12 +131,14 @@ impl QueueState {
         if self.list.is_none() {
             return false;
         }
+        self.returned = 0;
+        let allow = crate::api::allow_explicit();
         let mut v: Vec<Track> = self.queue.drain(..).collect();
         if on {
             shuffle(&mut v);
         } else if let (Some(l), Some(cur)) = (&self.list, &self.current) {
             let i = l.all.iter().position(|t| t.id == cur.id).map(|i| i + 1).unwrap_or(0);
-            v = l.all[i.min(l.all.len())..].to_vec();
+            v = l.all[i.min(l.all.len())..].iter().filter(|t| allow || !t.explicit).cloned().collect();
         }
         self.queue.extend(v);
         true
@@ -141,6 +149,7 @@ impl QueueState {
             return false;
         }
         let skipped: Vec<Track> = self.queue.drain(..i).collect();
+        self.returned = self.returned.saturating_sub(i);
         if let Some(cur) = self.current.take() {
             self.history.push(cur);
         }
@@ -174,7 +183,9 @@ impl QueueState {
     /// Фильтрация очереди при смене переключателя «Треки 18+».
     pub fn apply_explicit_filter(&mut self, allow: bool, wave: bool, skip_current: bool) {
         if wave {
+            let kept_returned = self.queue.iter().take(self.returned).filter(|t| t.batch_id.is_empty()).count();
             self.queue.retain(|t| t.batch_id.is_empty());
+            self.returned = kept_returned;
         }
         if !allow {
             if self.blocked_list() {
@@ -182,8 +193,11 @@ impl QueueState {
                     self.queue.push_front(self.current.as_ref().unwrap().clone());
                 }
                 self.defer_explicit();
+                self.returned = self.returned.min(self.queue.len());
             } else {
+                let kept_returned = self.queue.iter().take(self.returned).filter(|t| !t.explicit).count();
                 self.queue.retain(|t| !t.explicit);
+                self.returned = kept_returned;
             }
         }
     }
@@ -204,7 +218,10 @@ impl QueueState {
         if self.queue.is_empty() && self.list.is_some() && !blocked_list {
             match (&self.list, self.repeat) {
                 (Some(l), Repeat::All) => {
-                    let all = l.all.clone();
+                    let mut all = l.all.clone();
+                    if self.shuffle {
+                        shuffle(&mut all);
+                    }
                     self.queue.extend(all);
                 }
                 _ => {
@@ -227,8 +244,16 @@ impl QueueState {
         if !crate::api::allow_explicit() {
             self.queue.retain(|t| !t.explicit);
         }
-        self.returned = self.returned.saturating_sub(1);
+        self.returned = self.returned.min(self.queue.len()).saturating_sub(1);
         (self.queue.pop_front(), wave_after)
+    }
+
+    pub fn has_prev(&self) -> bool {
+        if crate::api::allow_explicit() {
+            !self.history.is_empty()
+        } else {
+            self.history.iter().any(|t| !t.explicit)
+        }
     }
 
     /// Берёт предыдущий трек из истории, возвращая текущий в начало очереди.

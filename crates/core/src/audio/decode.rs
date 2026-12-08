@@ -58,6 +58,7 @@ pub struct Decoded {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn symphonia::core::codecs::Decoder>,
     track: u32,
+    time_base: Option<symphonia::core::units::TimeBase>,
     spec: SignalSpec,
     buffer: SampleBuffer<f32>,
     at: usize,
@@ -84,7 +85,8 @@ impl Decoded {
         if expect_flac && track.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_FLAC {
             return Err("вместо FLAC получен другой кодек".into());
         }
-        let total = track.codec_params.time_base.zip(track.codec_params.n_frames).map(|(base, n)| {
+        let time_base = track.codec_params.time_base;
+        let total = time_base.zip(track.codec_params.n_frames).map(|(base, n)| {
             let t = base.calc_time(n);
             Duration::from_secs(t.seconds) + Duration::from_secs_f64(t.frac)
         });
@@ -94,7 +96,7 @@ impl Decoded {
         let track = track.id;
         // Заготовка до первого пакета: у SampleBuffer каналов не может быть ноль.
         let spec = SignalSpec::new(44100, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
-        let mut d = Decoded { format, decoder, track, spec, buffer: SampleBuffer::new(0, spec), at: 0, total };
+        let mut d = Decoded { format, decoder, track, time_base, spec, buffer: SampleBuffer::new(0, spec), at: 0, total };
         if !d.decode_next() {
             return Err("в треке нет звука".into());
         }
@@ -111,12 +113,18 @@ impl Decoded {
             }
             match self.decoder.decode(&packet) {
                 Ok(decoded) => {
+                    if decoded.frames() == 0 {
+                        continue;
+                    }
                     self.spec = *decoded.spec();
                     if self.buffer.capacity() < decoded.capacity() * self.spec.channels.count() {
                         self.buffer = SampleBuffer::new(decoded.capacity() as u64, self.spec);
                     }
                     self.buffer.copy_interleaved_ref(decoded);
                     self.at = 0;
+                    if self.buffer.is_empty() {
+                        continue;
+                    }
                     return true;
                 }
                 Err(Error::DecodeError(_)) if errors < MAX_DECODE_RETRIES => errors += 1,
@@ -130,8 +138,10 @@ impl Iterator for Decoded {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        if self.at >= self.buffer.len() && !self.decode_next() {
-            return None;
+        while self.at >= self.buffer.len() {
+            if !self.decode_next() {
+                return None;
+            }
         }
         let x = *self.buffer.samples().get(self.at)?;
         self.at += 1;
@@ -164,8 +174,18 @@ impl Source for Decoded {
             .map_err(|_| SeekError::NotSupported { underlying_source: "decode::Decoded" })?;
         self.decoder.reset();
         // Точно на место, как у rodio: после перехода к ближайшему пакету лишние кадры
-        // пропускаются.
-        let mut skip = seeked.required_ts.saturating_sub(seeked.actual_ts);
+        // пропускаются. Переводим разницу из единиц time_base в PCM-кадры.
+        let delta = seeked.required_ts.saturating_sub(seeked.actual_ts);
+        let mut skip = match self.time_base {
+            Some(tb) if self.spec.rate > 0 => {
+                let t = tb.calc_time(delta);
+                let rate = u128::from(self.spec.rate);
+                let whole = u128::from(t.seconds).saturating_mul(rate);
+                let frac = (t.frac * self.spec.rate as f64).round().max(0.0) as u128;
+                u64::try_from(whole.saturating_add(frac)).unwrap_or(u64::MAX)
+            }
+            _ => delta,
+        };
         loop {
             if !self.decode_next() {
                 self.buffer.clear();

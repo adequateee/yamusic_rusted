@@ -118,6 +118,8 @@ pub enum Loudness {
 
 pub enum Cmd {
     Login(String),
+    /// Обновить токен доступа без сброса воспроизведения и очереди.
+    UpdateToken(String),
     Logout,
     PlayPause,
     /// Снять с паузы (если уже играет — ничего не делать).
@@ -182,20 +184,35 @@ impl Reaction {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum ReactionOwner {
+    Yandex(String),
+    Vk(u64),
+}
+
 enum Msg {
     Cmd(Cmd),
     Seek { seconds: f32, track_generation: u64, request: u64 },
-    Account(Res<Account>),
-    Likes(String, Res<Vec<String>>),
-    Dislikes(String, Res<Vec<String>>),
-    ReactionFinished { uid: String, id: String, seq: u64, kind: Reaction, remove: bool, result: Res<()> },
-    Batch { res: Res<Batch>, replace: bool, gen: u64 },
+    Account { gen: u64, res: Res<Account> },
+    Likes(ReactionOwner, Res<Vec<String>>),
+    Dislikes(ReactionOwner, Res<Vec<String>>),
+    ReactionFinished { owner: ReactionOwner, id: String, seq: u64, kind: Reaction, remove: bool, result: Res<()> },
+    Batch { res: Res<Batch>, replace: bool, gen: u64, sent_feedbacks: usize },
     VkMix { res: Res<Vec<Track>>, replace: bool, gen: u64 },
     Audio { gen: u64, res: Res<Audio> },
     Prefetch { request: u64, key: PrefetchKey, res: Res<Audio> },
     Analysis { id: String, res: Option<TrackAnalysis> },
-    Resume(Res<Option<Resume>>),
+    Resume { gen: u64, res: Res<Option<Resume>> },
     PlaySent,
+    Shutdown,
+}
+
+struct ShutdownGuard(Sender<Msg>);
+
+impl Drop for ShutdownGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(Msg::Shutdown);
+    }
 }
 
 type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -210,6 +227,7 @@ pub struct Player {
     likes: Likes,
     dislikes: Likes,
     pub eq: Arc<EqParams>,
+    _guard: Arc<ShutdownGuard>,
 }
 
 impl Player {
@@ -219,7 +237,15 @@ impl Player {
         let likes: Likes = Default::default();
         let eq: Arc<EqParams> = Default::default();
         let dislikes: Likes = Default::default();
-        let p = Player { tx: tx.clone(), shared: shared.clone(), likes: likes.clone(), dislikes: dislikes.clone(), eq: eq.clone() };
+        let guard = Arc::new(ShutdownGuard(tx.clone()));
+        let p = Player {
+            tx: tx.clone(),
+            shared: shared.clone(),
+            likes: likes.clone(),
+            dislikes: dislikes.clone(),
+            eq: eq.clone(),
+            _guard: guard,
+        };
         thread::Builder::new()
             .name("audio".into())
             .spawn(move || {

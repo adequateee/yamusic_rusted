@@ -16,11 +16,14 @@ impl Engine {
         self.progress_at = Instant::now();
         let t = self.q.current.as_ref().filter(|t| t.remember_position && self.loaded)?;
         let len = t.duration_ms / 1000;
-        let pos = if finished { len } else { (self.pos() as u64).min(len) };
-        if len == 0 || pos == 0 {
+        let pos = if finished { len } else { (self.pos().max(0.0) as u64).min(len) };
+        if len == 0 {
             return None;
         }
-        // Дослушанный выпуск в этот запуск начинается заново.
+        if pos == 0 && !finished && !self.progress.contains_key(&t.id) {
+            return None;
+        }
+        // Дослушанный выпуск или перемотанный в 0:00 в этот запуск начинается заново.
         self.progress.insert(t.id.clone(), if finished { 0.0 } else { pos as f32 });
         let (api, id) = (self.api.clone()?, t.id.clone());
         Some(move || {

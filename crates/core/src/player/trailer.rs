@@ -17,35 +17,55 @@ pub enum Tick {
     Done { pause: bool },
 }
 
+/// Если трейлер не дождался первого трека за это время, сбрасываем его.
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// Ход трейлера по списку треков.
 pub struct Trailer {
     ids: Vec<String>,
-    seeked: Option<String>,
+    index: usize,
+    seeked: Option<(usize, u64)>,
     start: f32,
     seek_at: Option<Instant>,
-    done: Option<String>,
+    done: Option<(usize, u64)>,
     // Пока плеер не переключился на трейлер, чужой трек — не повод его сбрасывать.
     began: bool,
+    wait_since: Option<Instant>,
 }
 
 impl Trailer {
     pub fn new(ids: Vec<String>) -> Self {
-        Self { ids, seeked: None, start: 0.0, seek_at: None, done: None, began: false }
+        Self { ids, index: 0, seeked: None, start: 0.0, seek_at: None, done: None, began: false, wait_since: None }
     }
 
     /// Сделать шаг по состоянию плеера, в котором звучит трек `track`.
     pub fn tick(&mut self, track: &str, s: &Shared, now: Instant) -> Tick {
-        let Some(at) = self.ids.iter().position(|id| id == track) else {
-            return if self.began { Tick::Done { pause: false } } else { Tick::Wait };
+        let search_from = match self.done {
+            Some((done_idx, done_gen)) if done_gen != s.track_generation => done_idx + 1,
+            _ => self.index,
         };
+        let Some(at) = self.ids.get(search_from..).and_then(|tail| tail.iter().position(|id| id == track)).map(|off| search_from + off) else {
+            if self.began {
+                return Tick::Done { pause: false };
+            }
+            let since = *self.wait_since.get_or_insert(now);
+            return if now.duration_since(since) >= START_TIMEOUT {
+                Tick::Done { pause: false }
+            } else {
+                Tick::Wait
+            };
+        };
+        self.index = at;
         self.began = true;
+        self.wait_since = None;
+        let key = (at, s.track_generation);
         // Позиция пошла — аудио загружено, перемотка дойдёт до плеера.
-        if s.loading || s.duration <= 0.0 || s.position <= 0.0 || self.done.as_deref() == Some(track) {
+        if s.loading || s.duration <= 0.0 || s.position <= 0.0 || self.done == Some(key) {
             return Tick::Wait;
         }
-        if self.seeked.as_deref() != Some(track) {
+        if self.seeked != Some(key) {
             let from = (s.duration * 0.33).min((s.duration - PART - 1.0).max(0.0));
-            self.seeked = Some(track.to_owned());
+            self.seeked = Some(key);
             self.start = from;
             self.seek_at = Some(now);
             return Tick::Seek(from);
@@ -57,10 +77,11 @@ impl Trailer {
             }
             return Tick::Wait;
         }
-        if s.position < self.start + PART {
+        let end_at = (self.start + PART).min((s.duration - 0.5).max(0.0));
+        if s.position < end_at {
             return Tick::Wait;
         }
-        self.done = Some(track.to_owned());
+        self.done = Some(key);
         if at + 1 >= self.ids.len() {
             Tick::Done { pause: s.playing }
         } else {
@@ -155,5 +176,24 @@ mod tests {
         let later = now + Duration::from_secs(2);
         assert_eq!(t.tick("1", &at(2.0), later), Tick::Wait);
         assert_eq!(t.tick("1", &at(2.0 + PART), later), Tick::Next);
+    }
+
+    #[test]
+    fn handles_short_track_duplicates_and_start_timeout() {
+        let now = Instant::now();
+        // Короткий трек короче PART заканчивается за 0.5 с до конца.
+        let mut t = Trailer::new(vec!["1".into(), "1".into()]);
+        let short1 = Shared { duration: 8.0, track_generation: 1, ..at(0.5) };
+        assert_eq!(t.tick("1", &short1, now), Tick::Seek(0.0));
+        assert_eq!(t.tick("1", &Shared { position: 7.5, ..short1 }, now), Tick::Next);
+        // Подряд идущий дубликат с новым поколением трека.
+        let short2 = Shared { duration: 8.0, track_generation: 2, ..at(0.5) };
+        assert_eq!(t.tick("1", &short2, now), Tick::Seek(0.0));
+        assert_eq!(t.tick("1", &Shared { position: 7.5, ..short2 }, now), Tick::Done { pause: true });
+
+        // Неуспешный старт сбрасывается по таймауту.
+        let mut stuck = Trailer::new(vec!["1".into()]);
+        assert_eq!(stuck.tick("9", &at(5.0), now), Tick::Wait);
+        assert_eq!(stuck.tick("9", &at(5.0), now + START_TIMEOUT), Tick::Done { pause: false });
     }
 }

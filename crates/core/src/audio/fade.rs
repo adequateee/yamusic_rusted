@@ -59,9 +59,18 @@ impl<S: Source<Item = f32>> Iterator for Fade<S> {
                 let ms = self.out.ms.load(Ordering::Relaxed);
                 if ms > 0 {
                     self.fading_out = true;
-                    self.step = -step_for(&self.inner, Duration::from_millis(ms as u64));
+                    let s = step_for(&self.inner, Duration::from_millis(ms as u64));
+                    if s == 0.0 {
+                        self.gain = 0.0;
+                        self.step = 0.0;
+                        return None;
+                    }
+                    self.step = -s;
                 }
             }
+        }
+        if self.fading_out && self.gain <= 0.0 {
+            return None;
         }
         if self.step != 0.0 {
             self.gain = (self.gain + self.step).clamp(0.0, 1.0);

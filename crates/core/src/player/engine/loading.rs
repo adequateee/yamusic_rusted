@@ -1,5 +1,6 @@
 //! Загрузка треков: скачивание, префетч следующего и запуск загруженного.
 
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
@@ -112,9 +113,19 @@ impl Engine {
 
     pub(super) fn play_loaded(&mut self, (buf, src, ctrl, format): Audio) {
         let Some(t) = self.q.current.clone() else { return };
+        let no_output = |this: &mut Self, buf: Arc<Buf>, format: String| {
+            this.current_buf = Some(buf);
+            this.sh().format = format;
+            this.fade_in = std::time::Duration::ZERO;
+            this.loaded = true;
+            let resume = this.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos);
+            this.held_pos = Some(resume.or_else(|| this.progress_of(&t)).unwrap_or(0.0));
+            this.paused = true;
+            this.sh().loading = false;
+            this.error(super::output::NO_OUTPUT);
+        };
         if !self.ensure_audio() {
-            self.error("Не найдено аудиоустройство");
-            self.sh().loading = false;
+            no_output(self, buf, format);
             return;
         }
         let (sr, ch) = (rodio::Source::sample_rate(&src), rodio::Source::channels(&src));
@@ -126,8 +137,7 @@ impl Engine {
         if let Some((out, sink)) = &mut self.audio {
             if out.broken() {
                 self.drop_audio();
-                self.error("Не найдено аудиоустройство");
-                self.sh().loading = false;
+                no_output(self, buf, format);
                 return;
             }
             *sink = out.sink();

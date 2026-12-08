@@ -201,10 +201,14 @@ impl<S: Source<Item = f32>> Eq<S> {
             return;
         }
         self.version = v;
+        let was_on = self.on;
         self.on = self.params.on.load(Ordering::Relaxed);
         let rate = self.rate();
         // Оригинал применяет настройки, только пока эквалайзер включён.
         if self.on {
+            if !was_on {
+                self.state.fill([[0.0; 4]; 10]);
+            }
             let at = self.frame + (0.3 * rate) as u64;
             let preamp = f32::from_bits(self.params.preamp.load(Ordering::Relaxed));
             self.preamp.to.push_back((at, preamp));
@@ -300,9 +304,10 @@ impl<S: Source<Item = f32>> Source for Eq<S> {
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        self.inner.try_seek(pos)?;
         self.state.fill([[0.0; 4]; 10]);
         self.ch = 0;
-        self.inner.try_seek(pos)
+        Ok(())
     }
 }
 

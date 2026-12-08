@@ -28,7 +28,7 @@ use crate::config::log;
 
 use super::queue::QueueState;
 use super::wave_session::{fetch_resume, Feedback, WaveTracker};
-use super::{Audio, Cmd, Job, Likes, Loudness, Msg, Notify, PrefetchKey, Reaction, Repeat, Shared, Source, Status};
+use super::{Audio, Cmd, Job, Likes, Loudness, Msg, Notify, PrefetchKey, Reaction, ReactionOwner, Repeat, Shared, Source, Status};
 
 use reactions::ReactionWrite;
 
@@ -77,6 +77,8 @@ pub(super) struct Engine {
     api: Option<Api>,
     vk: Option<crate::vk_api::VkApi>,
     uid: String,
+    account_gen: u64,
+    vk_gen: u64,
     q: QueueState,
     wave: WaveTracker,
     current_buf: Option<Arc<Buf>>,
@@ -138,6 +140,8 @@ impl Engine {
             api: None,
             vk: None,
             uid: String::new(),
+            account_gen: 0,
+            vk_gen: 0,
             q: QueueState::default(),
             wave: WaveTracker::default(),
             current_buf: None,
@@ -173,16 +177,18 @@ impl Engine {
     pub(super) fn run(mut self, rx: Receiver<Msg>) {
         loop {
             match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(msg) => {
                     self.handle(msg);
                     self.sync();
                     (self.notify)();
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
             }
             self.tick();
         }
+        self.drop_audio();
+        self.cancel_analysis();
     }
 
     pub(super) fn sh(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -311,7 +317,8 @@ impl Engine {
         if let Some(at) = self.wave.retry_at {
             if Instant::now() >= at {
                 self.wave.retry_at = None;
-                self.fetch_batch();
+                let replace = std::mem::take(&mut self.wave.retry_replace);
+                self.fetch_batch_with(replace);
             }
         }
         if let (Some((at, n)), Some(api)) = (self.account_retry, self.api.clone()) {
@@ -319,8 +326,9 @@ impl Engine {
                 self.account_retry = Some((Instant::now() + Duration::from_secs(3600), n));
                 self.sh().status = Status::Connecting;
                 let tx = self.tx.clone();
+                let gen = self.account_gen;
                 thread::spawn(move || {
-                    let _ = tx.send(Msg::Account(api.account()));
+                    let _ = tx.send(Msg::Account { gen, res: api.account() });
                 });
             }
         }
@@ -358,14 +366,12 @@ impl Engine {
         }
         self.errors_in_row = 0;
         if self.q.repeat == Repeat::One && self.current_buf.is_some() {
-            if let Some(l) = &mut self.wave.listen {
-                l.repeated = true;
-            }
             self.end_current(None, true, "finish");
             if self.replay() {
                 if let Some(t) = self.q.current.clone() {
-                    self.wave.begin_listen(&self.q.source, &self.uid, &t, self.loaded && !self.paused, false);
+                    self.wave.begin_listen(&self.q.source, &self.uid, &t, self.loaded && !self.paused, true);
                 }
+                self.publish_soon();
                 return;
             }
         }
@@ -404,7 +410,9 @@ impl Engine {
                 }
                 self.handled_seek = request;
             }
-            Msg::Account(res) => match res {
+            Msg::Shutdown => {}
+            Msg::Account { gen, .. } if gen != self.account_gen => {}
+            Msg::Account { gen, res } => match res {
                 Ok(acc) => {
                     self.account_retry = None;
                     self.uid = acc.uid.clone();
@@ -421,14 +429,14 @@ impl Engine {
                         let tx = self.tx.clone();
                         let (resume_api, resume_tx) = (api.clone(), tx.clone());
                         thread::spawn(move || {
-                            let _ = resume_tx.send(Msg::Resume(fetch_resume(&resume_api)));
+                            let _ = resume_tx.send(Msg::Resume { gen, res: fetch_resume(&resume_api) });
                         });
                         let uid = acc.uid;
                         thread::spawn(move || {
                             let ids = api.liked_ids(&uid);
-                            let _ = tx.send(Msg::Likes(uid.clone(), ids));
+                            let _ = tx.send(Msg::Likes(ReactionOwner::Yandex(uid.clone()), ids));
                             let ids = api.disliked_ids(&uid);
-                            let _ = tx.send(Msg::Dislikes(uid, ids));
+                            let _ = tx.send(Msg::Dislikes(ReactionOwner::Yandex(uid), ids));
                         });
                     }
                 }
@@ -446,38 +454,49 @@ impl Engine {
                 }
             },
             Msg::PlaySent => self.sh().plays_sent += 1,
-            Msg::Resume(res) => match res {
-                Ok(Some(r)) if self.paused && self.q.current.is_none() => self.apply_resume(r),
-                Ok(_) => self.fetch_batch(),
-                Err(e) => {
-                    log(format!("продолжение: {e}"));
-                    self.fetch_batch();
+            Msg::Resume { gen, .. } if gen != self.account_gen => {}
+            Msg::Resume { res, .. } => {
+                let idle_for_wave = self.q.source != Source::VkMix
+                    && self.q.list.is_none()
+                    && self.q.current.is_none()
+                    && self.q.queue.is_empty();
+                match res {
+                    Ok(Some(r)) if self.paused && idle_for_wave => self.apply_resume(r),
+                    Ok(_) if idle_for_wave => self.fetch_batch(),
+                    Ok(_) => {}
+                    Err(e) => {
+                        log(format!("продолжение: {e}"));
+                        if idle_for_wave {
+                            self.fetch_batch();
+                        }
+                    }
                 }
-            },
-            Msg::Likes(uid, _) if uid != self.uid => {}
+            }
+            Msg::Likes(owner, _) if !self.owner_matches(&owner) => {}
             Msg::Likes(_, res) => match res {
                 Ok(ids) => self.merge_reactions(ids, Reaction::Like),
                 Err(e) => log(format!("likes: {e}")),
             },
-            Msg::Dislikes(uid, _) if uid != self.uid => {}
+            Msg::Dislikes(owner, _) if !self.owner_matches(&owner) => {}
             Msg::Dislikes(_, res) => match res {
                 Ok(ids) => self.merge_reactions(ids, Reaction::Dislike),
                 Err(e) => log(format!("dislikes: {e}")),
             },
-            Msg::ReactionFinished { uid, id, seq, kind, remove, result } => {
-                if uid == self.uid {
+            Msg::ReactionFinished { owner, id, seq, kind, remove, result } => {
+                if self.owner_matches(&owner) {
                     self.finish_reaction(&id, seq, kind, remove, result);
                 }
             }
-            Msg::Batch { res, replace, gen } => {
+            Msg::Batch { res, replace, gen, sent_feedbacks } => {
                 if gen != self.wave.batch_gen {
                     return;
                 }
                 self.wave.fetching = false;
                 match res {
-                    Ok(b) => self.on_batch(b, replace),
+                    Ok(b) => self.on_batch(b, replace, sent_feedbacks),
                     Err(e) => {
                         self.error(format!("Не удалось получить треки волны: {e}"));
+                        self.wave.retry_replace |= replace;
                         self.wave.retry_at = Some(Instant::now() + Duration::from_secs(5));
                     }
                 }
@@ -491,6 +510,7 @@ impl Engine {
                     Ok(tracks) => self.on_vk_mix(tracks, replace),
                     Err(e) => {
                         self.error(format!("VK Микс: {e}"));
+                        self.wave.retry_replace |= replace;
                         self.wave.retry_at = Some(Instant::now() + Duration::from_secs(5));
                     }
                 }
@@ -549,33 +569,44 @@ impl Engine {
     pub(super) fn cmd(&mut self, c: Cmd) {
         match c {
             Cmd::Login(token) => {
+                self.account_gen += 1;
                 self.account_retry = None;
                 self.reset();
-                self.reaction_writes.clear();
-                self.dislikes.lock().unwrap().clear();
+                self.uid.clear();
+                self.reaction_writes.retain(|id, _| crate::vk_api::is_vk_track(id));
+                self.dislikes.lock().unwrap().retain(|id| crate::vk_api::is_vk_track(id));
                 self.sh().disliked = false;
-                self.likes.lock().unwrap().clear();
+                self.likes.lock().unwrap().retain(|id| crate::vk_api::is_vk_track(id));
                 self.likes_changed();
                 let api = Api::new(&token);
                 self.api = Some(api.clone());
                 {
                     let mut s = self.sh();
                     s.status = Status::Connecting;
+                    s.login.clear();
+                    s.uid.clear();
                     s.error = None;
                 }
                 let tx = self.tx.clone();
+                let gen = self.account_gen;
                 thread::spawn(move || {
-                    let _ = tx.send(Msg::Account(api.account()));
+                    let _ = tx.send(Msg::Account { gen, res: api.account() });
                 });
             }
+            Cmd::UpdateToken(token) => {
+                if self.api.is_some() {
+                    self.api = Some(Api::new(&token));
+                }
+            }
             Cmd::Logout => {
+                self.account_gen += 1;
                 self.account_retry = None;
                 self.reset();
                 self.api = None;
                 self.uid.clear();
-                self.likes.lock().unwrap().clear();
-                self.reaction_writes.clear();
-                self.dislikes.lock().unwrap().clear();
+                self.likes.lock().unwrap().retain(|id| crate::vk_api::is_vk_track(id));
+                self.reaction_writes.retain(|id, _| crate::vk_api::is_vk_track(id));
+                self.dislikes.lock().unwrap().retain(|id| crate::vk_api::is_vk_track(id));
                 self.sh().disliked = false;
                 self.likes_changed();
                 let mut s = self.sh();
@@ -584,14 +615,18 @@ impl Engine {
                 s.uid.clear();
             }
             Cmd::Vk(vk) => {
+                self.vk_gen += 1;
                 self.vk = vk.clone();
+                self.likes.lock().unwrap().retain(|id| !crate::vk_api::is_vk_track(id));
+                self.reaction_writes.retain(|id, _| !crate::vk_api::is_vk_track(id));
+                self.likes_changed();
                 if let Some(vk) = vk {
-                    let uid = self.uid.clone();
+                    let gen = self.vk_gen;
                     let tx = self.tx.clone();
                     let _ = self.bg.send(Box::new(move || {
                         if let Ok(tracks) = vk.my_audios(500, 0) {
                             let ids = tracks.into_iter().map(|t| t.id).collect();
-                            let _ = tx.send(Msg::Likes(uid, Ok(ids)));
+                            let _ = tx.send(Msg::Likes(ReactionOwner::Vk(gen), Ok(ids)));
                         }
                     }));
                 }
@@ -644,6 +679,11 @@ impl Engine {
                 self.drop_fading();
                 if self.loaded {
                     let target = sec.max(0.0);
+                    if target <= 1.0 {
+                        if let Some(t) = self.q.current.as_ref().filter(|t| t.remember_position) {
+                            self.progress.insert(t.id.clone(), 0.0);
+                        }
+                    }
                     if self.audio.is_some() {
                         if let Err(e) = self.seek_sink(Duration::from_secs_f32(target)) {
                             log(format!("seek: {e:?}"));

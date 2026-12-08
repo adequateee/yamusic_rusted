@@ -14,7 +14,7 @@ use crate::audio::stream::ReaderControl;
 use crate::config::log;
 use crate::player::{Loudness, Repeat};
 
-use super::{Engine, End};
+use super::Engine;
 
 /// Имя выхода Windows по умолчанию.
 #[cfg(windows)]
@@ -204,10 +204,19 @@ impl Engine {
         let old_ctrl = self.playback_ctrl.take();
         self.fade_out.start(self.crossfade);
         self.fade_in = self.crossfade;
-        // advance() глушит затухающий поток через stop_audio(), поэтому он отдаётся после.
-        self.advance(End::Finished);
+        if self.loaded {
+            self.errors_in_row = 0;
+        }
+        self.end_current(Some("trackFinished"), true, "finish");
+        self.q.push_current_to_history();
+        self.stop_audio();
+        // Ставим fading ПОСЛЕ stop_audio() и ДО play_from_queue(), чтобы он сразу участвовал в apply_volume().
         self.fading = Some(old);
         self.fading_ctrl = old_ctrl;
+        self.play_from_queue();
+        if !self.loaded {
+            self.fade_in = Duration::ZERO;
+        }
     }
 
     pub(super) fn pos(&self) -> f32 {

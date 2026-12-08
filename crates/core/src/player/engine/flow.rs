@@ -66,15 +66,28 @@ impl Engine {
             return;
         }
         self.vk_mix_offset += raw.len();
+        let no_explicit = !crate::api::allow_explicit();
         let queued = |t: &Track| {
             self.q.queue.iter().any(|q| q.id == t.id)
                 || (!replace && self.q.current.as_ref().is_some_and(|c| c.id == t.id))
                 || self.vk_mix_seen.contains(&t.id)
         };
-        let mut tracks: Vec<Track> = raw.iter().filter(|t| !queued(t)).cloned().collect();
+        let mut tracks: Vec<Track> = raw
+            .iter()
+            .filter(|t| !(no_explicit && t.explicit) && !queued(t))
+            .cloned()
+            .collect();
         if tracks.is_empty() {
             self.vk_mix_seen.clear();
-            tracks = std::mem::take(&mut raw);
+            tracks = std::mem::take(&mut raw)
+                .into_iter()
+                .filter(|t| !(no_explicit && t.explicit))
+                .collect();
+        }
+        if tracks.is_empty() {
+            self.error("В VK Миксе остались только треки 18+");
+            self.sh().loading = false;
+            return;
         }
         for t in &tracks {
             if self.vk_mix_seen.len() >= 500 {
@@ -123,15 +136,20 @@ impl Engine {
         self.wave.retry_at = None;
         let (session, queue, feedbacks) =
             self.wave.next_batch_request(&station, &self.uid, replace, &self.q.history, self.q.current.as_ref());
+        let sent_feedbacks = feedbacks.len();
         let tx = self.tx.clone();
         let gen = self.wave.batch_gen;
         let _ = self.bg.send(Box::new(move || {
             let res = api.wave_session(&station, session, &queue, &feedbacks);
-            let _ = tx.send(Msg::Batch { res, replace, gen });
+            let _ = tx.send(Msg::Batch { res, replace, gen, sent_feedbacks });
         }));
     }
 
-    pub(super) fn on_batch(&mut self, b: Batch, replace: bool) {
+    pub(super) fn on_batch(&mut self, b: Batch, replace: bool, sent_feedbacks: usize) {
+        let drop_n = sent_feedbacks.min(self.wave.deferred.len());
+        self.wave.deferred.drain(..drop_n);
+        self.wave.tune = None;
+        self.wave.retry_replace = false;
         self.wave.batch_id = b.batch_id;
         self.wave.clone_pending = false;
         if !b.session.is_empty() {
@@ -276,16 +294,18 @@ impl Engine {
 
     pub(super) fn prev(&mut self) {
         if self.loaded && self.pos() > 4.0 {
-            let _ = self.seek_sink(Duration::ZERO);
+            self.cmd(Cmd::Seek(0.0));
             return;
         }
-        if let Some(p) = self.q.pop_prev() {
+        if self.q.has_prev() {
             self.end_current(Some("skip"), false, "back_skip");
-            self.stop_audio();
-            self.q.current = Some(p);
-            self.start_current();
+            if let Some(p) = self.q.pop_prev() {
+                self.stop_audio();
+                self.q.current = Some(p);
+                self.start_current();
+            }
         } else if self.loaded {
-            let _ = self.seek_sink(Duration::ZERO);
+            self.cmd(Cmd::Seek(0.0));
         }
     }
 

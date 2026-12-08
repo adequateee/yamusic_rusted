@@ -1,7 +1,7 @@
 //! Лайки и дизлайки: запись на сервер по порядку и слияние со списками из сети.
 
 use crate::api::{Res, Track};
-use crate::player::{LikeCompleted, Msg, Reaction};
+use crate::player::{LikeCompleted, Msg, Reaction, ReactionOwner};
 
 use super::Engine;
 
@@ -13,6 +13,13 @@ pub(super) struct ReactionWrite {
 }
 
 impl Engine {
+    pub(super) fn owner_matches(&self, owner: &ReactionOwner) -> bool {
+        match owner {
+            ReactionOwner::Yandex(uid) => !uid.is_empty() && *uid == self.uid,
+            ReactionOwner::Vk(gen) => *gen == self.vk_gen,
+        }
+    }
+
     pub(super) fn likes_changed(&self) {
         let mut s = self.sh();
         s.likes_revision = s.likes_revision.wrapping_add(1);
@@ -68,7 +75,7 @@ impl Engine {
         let is_vk = crate::vk_api::is_vk_track(&track.id);
         let api = self.api.clone();
         let vk = self.vk.clone();
-        if (is_vk && vk.is_none()) || (!is_vk && api.is_none()) {
+        if (is_vk && vk.is_none()) || (!is_vk && (api.is_none() || self.uid.is_empty())) {
             return;
         }
         let old = if self.likes.lock().unwrap().contains(&track.id) {
@@ -85,6 +92,7 @@ impl Engine {
             .or_insert(ReactionWrite { first: seq, latest: seq, saved: old, confirmed: false })
             .latest = seq;
         self.show_reaction(&track.id, kind.applied(old, remove));
+        let owner = if is_vk { ReactionOwner::Vk(self.vk_gen) } else { ReactionOwner::Yandex(self.uid.clone()) };
         let (uid, track, tx) = (self.uid.clone(), track.clone(), self.tx.clone());
         let _ = self.bg.send(Box::new(move || {
             let result = if is_vk {
@@ -104,7 +112,7 @@ impl Engine {
             if let Some(done) = done {
                 done(&track, !remove, &result);
             }
-            let _ = tx.send(Msg::ReactionFinished { uid, id: track.id, seq, kind, remove, result });
+            let _ = tx.send(Msg::ReactionFinished { owner, id: track.id, seq, kind, remove, result });
         }));
     }
 

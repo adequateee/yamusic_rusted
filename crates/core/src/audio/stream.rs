@@ -355,6 +355,9 @@ fn write_at(f: &File, data: &[u8], at: u64) -> io::Result<()> {
 fn write_at(f: &File, mut data: &[u8], mut at: u64) -> io::Result<()> {
     while !data.is_empty() {
         let n = std::os::windows::fs::FileExt::seek_write(f, data, at)?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "не удалось записать во временный файл"));
+        }
         data = &data[n..];
         at += n as u64;
     }
@@ -436,7 +439,13 @@ impl Seek for Reader {
                 };
                 let len = match len {
                     Some(n) => n,
-                    None => self.buf.wait_past(u64::MAX, self.control.as_deref(), self.cancel_only.as_deref())?.have,
+                    None => {
+                        let st = self.buf.wait_past(u64::MAX, self.control.as_deref(), self.cancel_only.as_deref())?;
+                        if let Some(e) = &st.err {
+                            return Err(io::Error::other(e.clone()));
+                        }
+                        st.have
+                    }
                 };
                 len.checked_add_signed(d)
             }

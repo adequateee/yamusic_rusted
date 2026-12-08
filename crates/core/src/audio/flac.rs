@@ -25,9 +25,9 @@ fn children(mut b: &[u8]) -> Vec<([u8; 4], &[u8])> {
         let kind = [b[4], b[5], b[6], b[7]];
         let (head, size) = match size {
             0 => (8, b.len()),
-            1 => match be64(b, 8) {
-                Ok(s) => (16, s as usize),
-                Err(_) => break,
+            1 => match be64(b, 8).ok().and_then(|s| usize::try_from(s).ok()) {
+                Some(s) => (16, s),
+                None => break,
             },
             s => (8, s),
         };
@@ -48,27 +48,31 @@ fn child<'a>(b: &'a [u8], kind: &[u8; 4]) -> Res<&'a [u8]> {
 fn read_moov(f: &mut File) -> Res<Vec<u8>> {
     let len = f.metadata().map_err(|e| e.to_string())?.len();
     let mut at = 0u64;
-    while at + 8 <= len {
+    while len.saturating_sub(at) >= 8 {
         f.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
         let mut h = [0u8; 16];
         f.read_exact(&mut h[..8]).map_err(|e| e.to_string())?;
         let (head, size) = match be32(&h, 0)? {
             0 => (8, len - at),
             1 => {
+                if len - at < 16 {
+                    break;
+                }
                 f.read_exact(&mut h[8..]).map_err(|e| e.to_string())?;
                 (16, be64(&h, 8)?)
             }
             s => (8, s as u64),
         };
-        if size < head {
+        if size < head || size > len - at {
             break;
         }
         if &h[4..8] == b"moov" {
-            let mut moov = vec![0u8; (size - head) as usize];
+            let moov_len = usize::try_from(size - head).map_err(|_| "слишком большой moov")?;
+            let mut moov = vec![0u8; moov_len];
             f.read_exact(&mut moov).map_err(|e| e.to_string())?;
             return Ok(moov);
         }
-        at += size;
+        at = at.checked_add(size).ok_or("переполнение смещения MP4")?;
     }
     Err("в MP4 нет moov".into())
 }
@@ -107,30 +111,61 @@ fn layout(moov: &[u8]) -> Res<Layout> {
 
     let stsz = child(stbl, b"stsz")?;
     let (fixed, count) = (be32(stsz, 4)?, be32(stsz, 8)? as usize);
-    let size = |i: usize| if fixed != 0 { Ok(fixed as u64) } else { be32(stsz, 12 + 4 * i).map(|s| s as u64) };
+    if count == 0 {
+        return Err("в MP4 нет кадров FLAC".into());
+    }
+    let size = |i: usize| -> Res<u64> {
+        if fixed != 0 {
+            Ok(fixed as u64)
+        } else {
+            let off = i.checked_mul(4).and_then(|n| n.checked_add(12)).ok_or("переполнение stsz")?;
+            be32(stsz, off).map(|s| s as u64)
+        }
+    };
 
     let offsets: Vec<u64> = if let Ok(co) = child(stbl, b"stco") {
-        (0..be32(co, 4)? as usize).map(|i| be32(co, 8 + 4 * i).map(|o| o as u64)).collect::<Res<_>>()?
+        let n = be32(co, 4)? as usize;
+        (0..n)
+            .map(|i| {
+                let off = i.checked_mul(4).and_then(|v| v.checked_add(8)).ok_or("переполнение stco")?;
+                be32(co, off).map(|o| o as u64)
+            })
+            .collect::<Res<_>>()?
     } else {
         let co = child(stbl, b"co64")?;
-        (0..be32(co, 4)? as usize).map(|i| be64(co, 8 + 8 * i)).collect::<Res<_>>()?
+        let n = be32(co, 4)? as usize;
+        (0..n)
+            .map(|i| {
+                let off = i.checked_mul(8).and_then(|v| v.checked_add(8)).ok_or("переполнение co64")?;
+                be64(co, off)
+            })
+            .collect::<Res<_>>()?
     };
 
     let stsc = child(stbl, b"stsc")?;
-    let runs: Vec<(usize, usize)> =
-        (0..be32(stsc, 4)? as usize).map(|i| Ok((be32(stsc, 8 + 12 * i)? as usize, be32(stsc, 12 + 12 * i)? as usize))).collect::<Res<_>>()?;
+    let runs_n = be32(stsc, 4)? as usize;
+    let runs: Vec<(usize, usize)> = (0..runs_n)
+        .map(|i| {
+            let base = i.checked_mul(12).ok_or("переполнение stsc")?;
+            let first = be32(stsc, base.checked_add(8).ok_or("переполнение stsc")?)? as usize;
+            let per = be32(stsc, base.checked_add(12).ok_or("переполнение stsc")?)? as usize;
+            Ok((first, per))
+        })
+        .collect::<Res<_>>()?;
 
     let mut parts: Vec<(u64, u64)> = Vec::new();
     let mut sample = 0;
     for (c, &off) in offsets.iter().enumerate() {
         let per = runs.iter().take_while(|(first, _)| *first <= c + 1).last().map(|r| r.1).unwrap_or(0);
-        let mut len = 0;
+        let mut len = 0u64;
         for _ in 0..per.min(count - sample) {
-            len += size(sample)?;
+            len = len.checked_add(size(sample)?).ok_or("переполнение длины куска MP4")?;
             sample += 1;
         }
         match parts.last_mut() {
-            Some((o, l)) if *o + *l == off => *l += len,
+            Some((o, l)) if o.checked_add(*l) == Some(off) => {
+                *l = l.checked_add(len).ok_or("переполнение длины куска MP4")?;
+            }
             _ => parts.push((off, len)),
         }
     }
@@ -155,11 +190,11 @@ pub fn from_mp4(src: &Path, dst: &Path, extra: Vec<Block>) -> Res<()> {
     let mut head = b"fLaC".to_vec();
     for (i, (t, body)) in blocks.iter().enumerate() {
         let last = if i + 1 == blocks.len() { 0x80 } else { 0 };
-        let len = body.len() as u32;
-        if len >= 1 << 24 {
+        if body.len() >= (1 << 24) {
             return Err("блок метаданных FLAC больше 16 МБ".into());
         }
-        head.push(last | t);
+        let len = body.len() as u32;
+        head.push(last | (t & 0x7F));
         head.extend_from_slice(&len.to_be_bytes()[1..]);
         head.extend_from_slice(body);
     }

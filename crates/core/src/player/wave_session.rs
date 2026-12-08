@@ -179,6 +179,7 @@ pub(super) struct WaveTracker {
     pub fetching: bool,
     pub batch_gen: u64,
     pub retry_at: Option<Instant>,
+    pub retry_replace: bool,
 }
 
 /// Параметры отправки фидбека волне.
@@ -405,6 +406,8 @@ impl WaveTracker {
         self.fetching = false;
         self.batch_gen += 1;
         self.retry_at = None;
+        self.retry_replace = false;
+        self.tune = None;
         self.batch_id.clear();
         self.session.clear();
     }
@@ -448,7 +451,7 @@ impl WaveTracker {
     }
 
     fn save_wave_with(&self, source: &Source, uid: &str, last: Option<String>, bg: &Sender<Job>) {
-        if self.played_station != WAVE || source.station() != Some(WAVE) || uid.is_empty() {
+        if self.played_station != WAVE || source.station() != Some(WAVE) || uid.is_empty() || self.session.is_empty() {
             return;
         }
         let w = serde_json::json!({
@@ -472,11 +475,14 @@ impl WaveTracker {
         position: f32,
         paused: bool,
     ) -> Option<crate::api::ynison::Now> {
+        if q.source == Source::VkMix {
+            return None;
+        }
         let current = q.current.as_ref().filter(|t| !crate::vk_api::is_vk_track(&t.id))?;
         let (entity_type, entity_id) = match &q.source {
             Source::Wave => ("RADIO", WAVE.to_string()),
             Source::Seed { station, .. } => ("RADIO", station.clone()),
-            Source::VkMix => ("RADIO", "vkmix".to_string()),
+            Source::VkMix => return None,
             Source::List { kind: ListKind::Playlist, id, .. } => ("PLAYLIST", id.clone()),
             Source::List { kind: ListKind::Likes, .. } => ("PLAYLIST", format!("{uid}:3")),
             Source::List { kind: ListKind::Album, id, .. } => ("ALBUM", id.clone()),
@@ -484,11 +490,19 @@ impl WaveTracker {
             Source::List { kind: ListKind::Tracks, .. } => ("VARIOUS", String::new()),
         };
         let (tracks, index): (Vec<&Track>, usize) = match &q.list {
-            Some(l) => match l.all.iter().position(|t| t.id == current.id) {
-                Some(i) => (l.all.iter().collect(), i),
-                None => (vec![current], 0),
-            },
-            None => (std::iter::once(current).chain(q.queue.iter().take(20)).collect(), 0),
+            Some(l) => {
+                let yandex_only: Vec<&Track> = l.all.iter().filter(|t| !crate::vk_api::is_vk_track(&t.id)).collect();
+                match yandex_only.iter().position(|t| t.id == current.id) {
+                    Some(i) => (yandex_only, i),
+                    None => (vec![current], 0),
+                }
+            }
+            None => (
+                std::iter::once(current)
+                    .chain(q.queue.iter().filter(|t| !crate::vk_api::is_vk_track(&t.id)).take(20))
+                    .collect(),
+                0,
+            ),
         };
         let playable = |t: &&Track| crate::api::ynison::Playable {
             id: t.id.clone(),
@@ -501,7 +515,7 @@ impl WaveTracker {
             from: self.play_context(&q.source, uid).from,
             tracks: tracks.iter().map(playable).collect(),
             index,
-            progress_ms: (position * 1000.0) as u64,
+            progress_ms: (position.max(0.0) * 1000.0) as u64,
             duration_ms: current.duration_ms,
             paused,
             session: if q.list.is_none() { self.session.clone() } else { String::new() },
@@ -522,7 +536,7 @@ impl WaveTracker {
                 self.restore_wave(uid);
             }
         }
-        let (session, queue) = if let Some(settings) = self.tune.take() {
+        let (session, queue) = if let Some(settings) = self.tune.clone() {
             (WaveSession::Tuned(settings), Vec::new())
         } else if self.session.is_empty() {
             (WaveSession::New, if replace { Vec::new() } else { Self::rotor_queue(history, current) })
@@ -538,7 +552,7 @@ impl WaveTracker {
         } else {
             (WaveSession::Next(self.session.clone()), Self::rotor_queue(history, current))
         };
-        let feedbacks = std::mem::take(&mut self.deferred);
+        let feedbacks = self.deferred.clone();
         (session, queue, feedbacks)
     }
 }
