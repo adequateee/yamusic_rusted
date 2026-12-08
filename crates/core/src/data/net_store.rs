@@ -232,6 +232,7 @@ fn fetch_vk(api: &Api, vk: Option<&VkApi>, key: &str) -> Res<Data> {
                 ..Default::default()
             }))
         }
+        "playlists" => Ok(Data::Playlists(vk.playlists_all()?)),
         "likes" => {
             let tracks = vk.my_audios_all()?;
             let covers = tracks.first().and_then(|t| t.cover.clone()).into_iter().collect();

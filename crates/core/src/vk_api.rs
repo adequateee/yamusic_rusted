@@ -159,6 +159,10 @@ impl VkApi {
         VkApi { http, token: tok.to_string(), is_web, uid: uid.to_string() }
     }
 
+    pub fn uid(&self) -> &str {
+        &self.uid
+    }
+
     pub fn user_info(&self) -> Res<VkUser> {
         let users: Vec<VkUserObj> = self.call("users.get", &[("fields", "photo_100,photo_200")])?;
         let u = users.into_iter().next().ok_or_else(|| "пустой профиль VK".to_string())?;
@@ -433,6 +437,40 @@ impl VkApi {
         let _: serde_json::Value =
             self.call("audio.delete", &[("audio_id", id.as_str()), ("owner_id", owner.as_str())])?;
         Ok(())
+    }
+
+    /// Добавляет один или несколько VK-треков в плейлист VK (`audio.addToPlaylist`).
+    pub fn add_to_playlist(&self, owner_id: &str, playlist_id: &str, track_ids: &[String]) -> Res<()> {
+        let owner = owner_id.strip_prefix("vk_").unwrap_or(owner_id);
+        let pid = playlist_id.split(':').next().unwrap_or(playlist_id);
+        let mut pairs = Vec::with_capacity(track_ids.len());
+        for tid in track_ids {
+            let (o, a, _) = split_vk_track_id(tid)?;
+            pairs.push(format!("{o}_{a}"));
+        }
+        if pairs.is_empty() {
+            return Ok(());
+        }
+        let audio_ids = pairs.join(",");
+        let _: serde_json::Value = self.call(
+            "audio.addToPlaylist",
+            &[("owner_id", owner), ("playlist_id", pid), ("audio_ids", audio_ids.as_str())],
+        )?;
+        Ok(())
+    }
+
+    /// Создаёт новый плейлист VK (`audio.createPlaylist`).
+    pub fn create_playlist(&self, title: &str) -> Res<Playlist> {
+        let uid = if self.uid.is_empty() {
+            self.user_info()?.uid
+        } else {
+            self.uid.clone()
+        };
+        let pl: VkPlaylist = self.call(
+            "audio.createPlaylist",
+            &[("owner_id", uid.as_str()), ("title", title)],
+        )?;
+        Ok(into_playlist(pl))
     }
 
     /// Запрашивает свежую ссылку воспроизведения и открывает поток (MP3 либо HLS `.m3u8`).

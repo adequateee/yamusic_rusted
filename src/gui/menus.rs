@@ -269,8 +269,51 @@ impl Ctx {
     }
 
 
+    /// Определяет, для какого сервиса открыто текущее контекстное меню — VK или Яндекс.
+    fn menu_is_vk(&self) -> bool {
+        let st = self.st.borrow();
+        if let Some(t) = &st.menu_track {
+            return crate::vk_api::is_vk_track(&t.id);
+        }
+        if let Some(k) = &st.list_key {
+            if k.starts_with("vk:") {
+                return true;
+            }
+        }
+        drop(st);
+        self.ui().global::<App>().get_vk_mode()
+    }
+
     pub(super) fn load_menu_playlists(self: &Rc<Self>) {
         let Some(net) = self.st.borrow().net.clone() else { return };
+        let is_vk = self.menu_is_vk();
+        if is_vk {
+            let vk_uid = net.vk().map(|v| v.uid().to_string()).unwrap_or_default();
+            if let Some(Ok(data)) = net.get("vk:playlists") {
+                if let Data::Playlists(pls) = &*data {
+                    let own_prefix = format!("vk_{vk_uid}");
+                    let own: Vec<Playlist> = if vk_uid.is_empty() {
+                        pls.clone()
+                    } else {
+                        pls.iter().filter(|p| p.uid == own_prefix).cloned().collect()
+                    };
+                    let names: Vec<SharedString> = own.iter().map(|p| SharedString::from(p.title.as_str())).collect();
+                    let ui = self.ui();
+                    let app = ui.global::<App>();
+                    app.set_menu_playlist_has(ModelRc::from(Rc::new(VecModel::from(vec![false; own.len()]))));
+                    app.set_menu_playlists(ModelRc::from(Rc::new(VecModel::from(names))));
+                    self.st.borrow_mut().menu_playlists = own;
+                    return;
+                }
+            }
+            // Пока плейлисты VK грузятся, не показываем старый список из Яндекса.
+            let ui = self.ui();
+            let app = ui.global::<App>();
+            app.set_menu_playlist_has(ModelRc::default());
+            app.set_menu_playlists(ModelRc::default());
+            self.st.borrow_mut().menu_playlists.clear();
+            return;
+        }
         let uid = self.st.borrow().uid.clone();
         if let Some(Ok(data)) = net.get("playlists") {
             if let Data::Playlists(pls) = &*data {
@@ -285,8 +328,14 @@ impl Ctx {
                 if let Some(t) = self.st.borrow().menu_track.clone() {
                     Self::mark_menu_playlists(net, uid, kinds, t.id);
                 }
+                return;
             }
         }
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_menu_playlist_has(ModelRc::default());
+        app.set_menu_playlists(ModelRc::default());
+        self.st.borrow_mut().menu_playlists.clear();
     }
 
 
@@ -498,6 +547,40 @@ impl Ctx {
             (st.menu_track.clone(), st.menu_playlists.get(i).cloned(), st.net.clone())
         };
         let (Some(pl), Some(net)) = (pl, net) else { return };
+        if pl.uid.starts_with("vk_") {
+            let Some(vk) = net.vk() else {
+                self.toast("Войдите в VK Музыку");
+                return;
+            };
+            let (ids, label) = if let Some(t) = t {
+                if !crate::vk_api::is_vk_track(&t.id) {
+                    self.toast("В плейлист VK можно добавлять только треки из VK Музыки");
+                    return;
+                }
+                (vec![t.id], format!("Трек «{}» добавлен в плейлист «{}»", t.title, pl.title))
+            } else {
+                let Some(data) = self.list() else { return };
+                let Data::List(l) = &*data else { return };
+                let ids: Vec<String> = l.tracks.iter().filter(|t| crate::vk_api::is_vk_track(&t.id)).map(|t| t.id.clone()).collect();
+                if ids.is_empty() {
+                    return;
+                }
+                (ids, format!("Треки из «{}» добавлены в плейлист «{}»", l.title, pl.title))
+            };
+            let list_key = format!("vk:playlist:{}:{}", pl.uid, pl.kind);
+            std::thread::spawn(move || {
+                match vk.add_to_playlist(&pl.uid, &pl.kind, &ids) {
+                    Ok(()) => {
+                        net.say(label);
+                        net.refresh("vk:playlists");
+                        net.refresh("vk:collection");
+                        net.refresh(&list_key);
+                    }
+                    Err(e) => net.say(format!("Не удалось добавить в плейлист VK: {e}")),
+                }
+            });
+            return;
+        }
         if let Some(t) = t {
             let has = self.ui().global::<App>().get_menu_playlist_has().row_data(i).unwrap_or(false);
             if !has {
@@ -526,6 +609,7 @@ impl Ctx {
     /// «Создать плейлист» в подменю: новый плейлист с треком или всем списком и сразу ввод названия (#302).
     pub(super) fn menu_new_playlist(self: &Rc<Self>) {
         let Some(net) = self.st.borrow().net.clone() else { return };
+        let is_vk = self.menu_is_vk();
         let track = self.st.borrow().menu_track.clone();
         let tracks = match track {
             Some(t) => vec![t],
@@ -535,6 +619,36 @@ impl Ctx {
             },
         };
         let title = crate::i18n::tr("Новый плейлист");
+        if is_vk {
+            let Some(vk) = net.vk() else {
+                self.toast("Войдите в VK Музыку");
+                return;
+            };
+            let ids: Vec<String> = tracks.iter().filter(|t| crate::vk_api::is_vk_track(&t.id)).map(|t| t.id.clone()).collect();
+            std::thread::spawn(move || {
+                let res = vk.create_playlist(&title).and_then(|pl| {
+                    if !ids.is_empty() {
+                        vk.add_to_playlist(&pl.uid, &pl.kind, &ids)?;
+                    }
+                    Ok(pl)
+                });
+                match res {
+                    Ok(pl) => {
+                        net.refresh("vk:playlists");
+                        net.refresh("vk:collection");
+                        let key = format!("vk:playlist:{}:{}", pl.uid, pl.kind);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            with_ctx(|c| {
+                                c.ui().global::<App>().set_fullscreen(false);
+                                c.navigate(Page::List, Some(key), true);
+                            })
+                        });
+                    }
+                    Err(e) => net.say(format!("Не удалось создать плейлист VK: {e}")),
+                }
+            });
+            return;
+        }
         std::thread::spawn(move || {
             let res = net.api.create_playlist(&net.uid, &title).and_then(|pl| net.api.add_to_playlist(&net.uid, &pl.kind, &tracks).map(|()| pl));
             match res {
