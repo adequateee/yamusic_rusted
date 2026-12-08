@@ -1049,6 +1049,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 fn register_extra(app: &App) {
     app.on_open_fullscreen(|m| with_ctx(|c| c.open_fullscreen(m)));
     app.on_open_track_menu(|x, y| with_ctx(|c| c.open_track_menu(x, y)));
+    app.on_open_vibe_menu(|x, y| with_ctx(|c| c.open_vibe_menu(x, y)));
     app.on_open_current_artists(|x, y| with_ctx(|c| c.open_current_artists(x, y)));
     app.on_open_list_menu(|x, y| with_ctx(|c| c.open_list_menu(x, y)));
     app.on_row_menu(|block, i, x, y| {
@@ -1198,6 +1199,7 @@ fn register_extra(app: &App) {
         })
     });
     app.on_menu_playlist(|i| with_ctx(|c| c.menu_playlist(i.max(0) as usize)));
+    app.on_menu_new_playlist(|| with_ctx(|c| c.menu_new_playlist()));
     app.on_jump_queue(|i| with_ctx(|c| c.player.send(Cmd::Jump(i.max(0) as usize))));
     app.on_open_current_album(|| {
         with_ctx(|c| {

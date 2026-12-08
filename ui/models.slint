@@ -168,6 +168,10 @@ export struct MenuEntry {
     icon: image,
     submenu: bool,
     checked: bool,
+    // Черта над пунктом, как `divider` в VibeContextMenu оригинала.
+    divider: bool,
+    lit: bool,
+    y: length,
 }
 
 export struct WaveOption {

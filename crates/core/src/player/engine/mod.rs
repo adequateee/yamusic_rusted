@@ -277,6 +277,7 @@ impl Engine {
         let upcoming = self.q.upcoming(30);
         let mut s = self.shared.lock().unwrap();
         s.playing = playing;
+        s.paused = self.paused;
         if s.seek_request == self.handled_seek || s.track.is_none() {
             s.position = pos;
         }

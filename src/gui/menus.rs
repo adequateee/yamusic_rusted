@@ -4,7 +4,7 @@ use super::*;
 
 impl Ctx {
     pub(super) fn menu_entry(&self, id: &str, text: &str, icon: Image, submenu: bool) -> MenuEntry {
-        MenuEntry { id: id.into(), text: crate::i18n::tr(text).into(), icon, submenu, checked: false }
+        MenuEntry { id: id.into(), text: crate::i18n::tr(text).into(), icon, submenu, ..Default::default() }
     }
 
     // ---------- карточки ----------
@@ -23,7 +23,7 @@ impl Ctx {
             .artist_list
             .iter()
             .enumerate()
-            .map(|(i, a)| MenuEntry { id: format!("go-artist:{i}").into(), text: a.name.as_str().into(), icon: Image::default(), submenu: false, checked: false })
+            .map(|(i, a)| MenuEntry { id: format!("go-artist:{i}").into(), text: a.name.as_str().into(), ..Default::default() })
             .collect();
         self.st.borrow_mut().menu_track = Some(t);
         self.show_menu(items, x, y, true);
@@ -76,6 +76,41 @@ impl Ctx {
         self.load_menu_playlists();
     }
 
+    /// Меню «…» под волной (`VibeContextMenu` оригинала): закреп, повтор, звук и переходы.
+    pub(super) fn open_vibe_menu(self: &Rc<Self>, x: f32, y: f32) {
+        let s = self.player.state();
+        let Some(t) = s.track.clone() else { return };
+        let ui = self.ui();
+        let icons = ui.global::<Icons>();
+        let mut items = Vec::new();
+        if let Source::Seed { station, .. } = &s.source {
+            let pinned = self.is_pinned(&format!("station:{station}"));
+            let (text, icon) = if pinned { ("Открепить Мою волну", icons.get_m_pin_filled()) } else { ("Закрепить Мою волну", icons.get_m_pin()) };
+            items.push(self.menu_entry("wave-pin", text, icon, false));
+        }
+        if !t.is_nonmusic() {
+            items.push(self.menu_entry("vibe", "Моя волна по треку", icons.get_m_vibe(), false));
+        }
+        let repeat_icon = if s.repeat == Repeat::One { icons.get_m_repeat_one() } else { icons.get_m_repeat() };
+        let repeat = MenuEntry { divider: !items.is_empty(), lit: s.repeat != Repeat::Off, ..self.menu_entry("wave-repeat", "Повторять", repeat_icon, false) };
+        items.push(repeat);
+        if t.lyrics {
+            items.push(self.menu_entry("lyrics", "Показать текст песни", icons.get_m_sync_lyrics(), false));
+        }
+        items.push(self.menu_entry("queue", "Открыть очередь", icons.get_queue(), false));
+        items.push(self.menu_entry("wave-sound", "Настройки звука", icons.get_m_settings(), false));
+        items.push(MenuEntry { divider: true, ..self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true) });
+        items.push(self.menu_entry("share", "Поделиться", icons.get_m_share(), true));
+        if t.album_id.is_some() {
+            items.push(self.menu_entry("album", "Перейти к альбому", icons.get_m_album(), false));
+        }
+        if !t.artist_list.is_empty() {
+            items.push(self.menu_entry("artist", "Перейти к исполнителю", icons.get_m_artist(), false));
+        }
+        self.st.borrow_mut().menu_track = Some(t);
+        self.show_menu(items, x, y, false);
+        self.load_menu_playlists();
+    }
 
     /// Меню «…» в шапке альбома или плейлиста.
     pub(super) fn open_list_menu(self: &Rc<Self>, x: f32, y: f32) {
@@ -210,11 +245,21 @@ impl Ctx {
         }
     }
 
-    pub(super) fn show_menu(&self, items: Vec<MenuEntry>, x: f32, y: f32, below: bool) {
+    pub(super) fn show_menu(&self, mut items: Vec<MenuEntry>, x: f32, y: f32, below: bool) {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_menu_width(275.0);
         app.set_menu_themed(app.get_page() != Page::Wave && !app.get_fullscreen());
+        let mut height = 0.0;
+        for m in &mut items {
+            // Черта — 1 px и по 6 px сверху и снизу (`--ym-spacer-size-xxs`).
+            if m.divider {
+                height += 13.0;
+            }
+            m.y = height;
+            height += 36.0;
+        }
+        app.set_menu_height(height);
         app.set_menu_below(below);
         app.set_menu_items(ModelRc::from(Rc::new(VecModel::from(items))));
         app.set_menu_x(x);
@@ -270,6 +315,14 @@ impl Ctx {
         match id {
             "copy-text" => return self.copy_selection(),
             "copy-image" => return self.copy_image(),
+            "wave-pin" => {
+                if let Source::Seed { station, .. } = self.player.state().source {
+                    self.toggle_pin(format!("station:{station}"));
+                }
+                return;
+            }
+            "wave-repeat" => return self.ui().global::<App>().invoke_cycle_repeat(),
+            "wave-sound" => return self.ui().global::<App>().set_eq_open(true),
             _ => {}
         }
         if let Some(idx) = id.strip_prefix("go-artist:").and_then(|s| s.parse::<usize>().ok()) {
@@ -470,7 +523,36 @@ impl Ctx {
             net.add_to_playlist(&pl, l.tracks.clone(), l.title.clone());
         }
     }
-
-    // ---------- полноэкранный плеер ----------
+    /// «Создать плейлист» в подменю: новый плейлист с треком или всем списком и сразу ввод названия (#302).
+    pub(super) fn menu_new_playlist(self: &Rc<Self>) {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let track = self.st.borrow().menu_track.clone();
+        let tracks = match track {
+            Some(t) => vec![t],
+            None => match self.list().as_deref() {
+                Some(Data::List(l)) => l.tracks.clone(),
+                _ => return,
+            },
+        };
+        let title = crate::i18n::tr("Новый плейлист");
+        std::thread::spawn(move || {
+            let res = net.api.create_playlist(&net.uid, &title).and_then(|pl| net.api.add_to_playlist(&net.uid, &pl.kind, &tracks).map(|()| pl));
+            match res {
+                Ok(pl) => {
+                    net.refresh("playlists");
+                    net.refresh("collection");
+                    let key = format!("playlist:{}:{}", pl.uid, pl.kind);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctx(|c| {
+                            c.ui().global::<App>().set_fullscreen(false);
+                            c.st.borrow_mut().rename_key = Some(key.clone());
+                            c.navigate(Page::List, Some(key), true);
+                        })
+                    });
+                }
+                Err(e) => net.say(format!("{}: {e}", crate::i18n::tr("Не удалось создать плейлист"))),
+            }
+        });
+    }
 
 }

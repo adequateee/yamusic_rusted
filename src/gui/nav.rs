@@ -32,6 +32,11 @@ impl Ctx {
             st.forward.clear();
         }
         if moved {
+            app.set_track_card_open(false);
+            app.set_track_about_open(false);
+            app.set_eq_open(false);
+            app.set_audio_info_open(false);
+            app.set_wave_settings_open(false);
             scroll_memory::show(&app, back);
         }
         if page != Page::List {
@@ -248,7 +253,7 @@ impl Ctx {
     }
 
     pub(super) fn open_target(self: &Rc<Self>, target: &str, title: &str) {
-        let (kind, _) = target.split_once(':').unwrap_or((target, ""));
+        let (kind, arg) = target.split_once(':').unwrap_or((target, ""));
         match kind {
             "album" | "playlist" | "new-episodes" => {
                 let key = if target.starts_with("playlist:vk_") {
@@ -270,6 +275,7 @@ impl Ctx {
                 self.navigate(Page::Search, None, true);
                 self.search_now(title.to_string());
             }
+            "track" => self.play_track_card(arg),
             _ => {}
         }
     }

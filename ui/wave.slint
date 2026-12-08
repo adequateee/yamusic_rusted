@@ -374,7 +374,8 @@ export component WavePage inherits Rectangle {
     property <length> text-w: root.width - text-x - 48px;
     property <length> cx: text-x + text-w / 2;
     property <length> blob: root.width * 0.6 * 1.107;
-    property <bool> paused: App.has-track && !App.playing;
+    // Пока грузится следующий трек, волна не на паузе (#287).
+    property <bool> paused: App.has-track && !App.playing && (App.user-paused || !App.loading);
     property <length> title-y: App.wave-context ? 84px : 98px;
     // Высота окна и сдвиги по замерам оригинала при 700–1100: плеер прижат к низу (H − 248),
     // заголовок и пятно — к середине; ниже 800 отступы меньше.
@@ -611,7 +612,7 @@ export component WavePage inherits Rectangle {
         more := GlassButton {
             y: 8px;
             icon: Icons.more;
-            clicked => { App.open-track-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y); }
+            clicked => { App.open-vibe-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y); }
         }
     }
 

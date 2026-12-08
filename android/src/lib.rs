@@ -78,6 +78,16 @@ fn android_main(app: slint::android::AndroidApp) {
         sys::cache_base().join("yamusic_rusted"),
         config::Secrets::noop(),
     );
+    // cpal на Android сам берёт 44,1 кГц. Пока выход не на частоте микшера, sinc не запускается,
+    // а систему слышно: она пересчитывает поток быстрым ресемплером.
+    let rate = match sys::output_sample_rate() {
+        Some(rate) => rate,
+        None => {
+            log("частота устройства не прочиталась, берём 48 кГц");
+            48_000
+        }
+    };
+    yamusic_core::audio::output::set_device_rate(rate);
     if let Err(e) = slint::android::init_with_event_listener(app, on_lifecycle) {
         log(format!("slint: {e}"));
         return;

@@ -518,9 +518,15 @@ pub(super) fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_m_dislike(get("dislike_xxs"));
     icons.set_m_disliked(get("disliked_xxs"));
     icons.set_m_add_playlist(get("addToPlaylist_xxs"));
+    icons.set_m_add(get("add_xxs"));
     icons.set_m_lyrics(get("lyrics_xxs"));
     icons.set_m_share(get("share_xxs"));
     icons.set_m_pin(get("pin_xxs"));
+    icons.set_m_pin_filled(get("pin_filled_xxs"));
+    icons.set_m_repeat(get("repeat_xxs"));
+    icons.set_m_repeat_one(get("repeat_one_xxs"));
+    icons.set_m_sync_lyrics(get("syncLyrics_xxs"));
+    icons.set_m_settings(get("settings_xxs"));
     icons.set_m_unpin(get("unpin_xxs"));
     icons.set_m_link(get("link_xxs"));
     icons.set_m_code(get("code_xxs"));

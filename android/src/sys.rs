@@ -28,6 +28,27 @@ pub fn cache_base() -> PathBuf {
     files.parent().map(|p| p.join("cache")).unwrap_or(files)
 }
 
+/// Частота, на которой микширует выход телефона (`PROPERTY_OUTPUT_SAMPLE_RATE`).
+/// На большинстве аппаратов это 48 кГц, не 44,1.
+pub fn output_sample_rate() -> Option<u32> {
+    let text = with_env(|env, activity| {
+        let service = env.new_string("audio")?;
+        let manager = env
+            .call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&service)])?
+            .l()?;
+        let key = env.new_string("android.media.property.OUTPUT_SAMPLE_RATE")?;
+        let value = env
+            .call_method(&manager, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(&key)])?
+            .l()?;
+        if value.as_raw().is_null() {
+            return Ok(String::new());
+        }
+        java_string(env, value)
+    })?;
+    let rate = text.trim().parse::<u32>().ok()?;
+    (8_000..=384_000).contains(&rate).then_some(rate)
+}
+
 /// Модель телефона: Яндекс показывает её в списке устройств аккаунта.
 pub fn hostname() -> Option<String> {
     with_env(|env, _| {

@@ -538,6 +538,24 @@ impl Ctx {
         });
     }
 
+    /// Карточка трека (`<id>:<альбом>`): альбом с этого трека, без альбома — один трек.
+    pub(in crate::gui) fn play_track_card(self: &Rc<Self>, arg: &str) {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let (id, album) = arg.split_once(':').unwrap_or((arg, ""));
+        let (id, album) = (id.to_string(), album.to_string());
+        std::thread::spawn(move || {
+            let res = net.api.tracks(std::slice::from_ref(&id));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| match res.map(|t| t.into_iter().next()) {
+                    Ok(Some(t)) if album.is_empty() => c.play_tracks(vec![t.clone()], 0, ListKind::Tracks, "track-card", &t.title),
+                    Ok(Some(t)) => c.play_target(&format!("album:{album}"), &t.album_title.clone(), Some(t)),
+                    Ok(None) => {}
+                    Err(e) => c.toast(format!("Не удалось включить: {e}")),
+                })
+            });
+        });
+    }
+
     pub(in crate::gui) fn landing_open(self: &Rc<Self>, b: usize, i: usize, play: bool) {
         let kind = LS.with(|l| l.borrow().defs.get(b).map(|d| d.kind.clone())).unwrap_or_default();
         // Треки в колонках: клик — играть с этого трека.

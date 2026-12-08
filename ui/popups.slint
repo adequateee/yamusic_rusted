@@ -79,6 +79,7 @@ export component MenuRow inherits Rectangle {
     in property <bool> submenu;
     in property <bool> active;
     in property <bool> checked;
+    in property <bool> lit;
     in property <bool> themed;
     callback clicked;
     callback hovered;
@@ -92,7 +93,7 @@ export component MenuRow inherits Rectangle {
         x: 12px;
         source: icon;
         size: 20px;
-        colorize: ta.has-hover || active ? ink-on : ink;
+        colorize: ta.has-hover || active || lit ? ink-on : ink;
     }
     Label {
         x: has-icon ? 44px : 12px;
@@ -101,7 +102,7 @@ export component MenuRow inherits Rectangle {
         overflow: elide;
         font-size: Theme.font-size-label-m;
         font-weight: 500;
-        color: ta.has-hover || active ? ink-on : ink;
+        color: ta.has-hover || active || lit ? ink-on : ink;
         animate color { duration: App.motion ? 150ms : 0ms; }
     }
     if submenu: Icon {
@@ -130,7 +131,7 @@ export component MenuRow inherits Rectangle {
 // Меню трека: тёмная плашка с размытием, пункты 36 px, подменю справа.
 export component TrackMenu inherits Rectangle {
     property <length> w: App.menu-width;
-    property <length> h: App.menu-items.length * 36px + 16px;
+    property <length> h: App.menu-height + 16px;
     property <length> mx: max(8px, min(App.menu-x - w / 2, root.width - w - 8px));
     property <length> my: App.menu-below
         ? (App.menu-y + 8px + h > root.height - 8px ? max(8px, App.menu-y - 48px - h) : App.menu-y + 8px)
@@ -168,14 +169,23 @@ export component TrackMenu inherits Rectangle {
         drop-shadow-offset-y: 1px;
         drop-shadow-color: shadow;
         TouchArea { }
+        for m in App.menu-items: Rectangle {
+            visible: m.divider;
+            x: 8px + Theme.spacer-size-s;
+            y: 8px + m.y - Theme.spacer-size-xxs - 1px;
+            width: parent.width - 16px - 2 * Theme.spacer-size-s;
+            height: 1px;
+            background: App.menu-themed ? Theme.surface-color-primary-enabled-list : #ffffff14;
+        }
         for m[i] in App.menu-items: MenuRow {
             x: 8px;
-            y: 8px + i * 36px;
+            y: 8px + m.y;
             width: parent.width - 16px;
             text: m.text;
             icon: m.icon;
             submenu: m.submenu;
             checked: m.checked;
+            lit: m.lit;
             themed: App.menu-themed;
             active: App.submenu-open == i;
             hovered => { App.submenu-open = m.submenu ? i : -1; }
@@ -190,10 +200,10 @@ export component TrackMenu inherits Rectangle {
     }
 
     if App.submenu-open >= 0: Rectangle {
-        property <int> n: share ? 2 : App.menu-playlists.length;
+        property <int> n: share ? 2 : App.menu-playlists.length + 1;
         property <length> sh: min(n * 36px + 16px, 360px);
         x: box.x + w + 248px > root.width ? box.x - 248px : box.x + w - 4px;
-        y: max(8px, min(box.y + 8px + App.submenu-open * 36px - 8px, root.height - sh - 8px));
+        y: max(8px, min(box.y + App.menu-items[App.submenu-open].y, root.height - sh - 8px));
         width: 252px;
         height: sh;
         border-radius: 16px;
@@ -227,9 +237,21 @@ export component TrackMenu inherits Rectangle {
             y: 8px;
             width: parent.width - 16px;
             height: parent.height - 16px;
-            content-height: App.menu-playlists.length * 36px;
+            content-height: (App.menu-playlists.length + 1) * 36px;
+            MenuRow {
+                y: 0;
+                width: parent.width;
+                text: T.t("Создать плейлист");
+                icon: Icons.m-add;
+                themed: App.menu-themed;
+                clicked => {
+                    App.menu-open = false;
+                    App.submenu-open = -1;
+                    App.menu-new-playlist();
+                }
+            }
             for p[i] in App.menu-playlists: MenuRow {
-                y: i * 36px;
+                y: (i + 1) * 36px;
                 width: parent.width;
                 text: p;
                 has-icon: false;

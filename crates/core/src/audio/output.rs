@@ -5,7 +5,7 @@ use rodio::cpal::traits::{DeviceTrait, StreamTrait};
 use rodio::cpal::{self, FromSample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
 use rodio::dynamic_mixer::{self, DynamicMixer, DynamicMixerController};
 use rodio::{Sink, StreamError};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 pub struct Output {
@@ -15,9 +15,41 @@ pub struct Output {
     broken: Arc<AtomicBool>,
 }
 
+/// Частота, на которой микширует само устройство. 0 — открывать так, как выбрал cpal.
+static DEVICE_RATE: AtomicU32 = AtomicU32::new(0);
+
+/// На Android cpal выбирает 44,1 кГц, потому что эта частота есть в списке. Файл тоже
+/// 44,1 кГц, оконный sinc видит равные частоты и не работает, а микшер телефона
+/// (обычно 48 кГц) пересчитывает поток своим быстрым ресемплером. Сюда кладётся
+/// `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE`, и выход открывается на ней.
+pub fn set_device_rate(rate: u32) {
+    DEVICE_RATE.store(rate, Ordering::Relaxed);
+}
+
 impl Output {
     /// Поток с настройками устройства по умолчанию, а если не открылся, с любыми поддерживаемыми.
+    /// Если задана [`set_device_rate`], сначала пробуем именно её: стерео i16, затем f32.
     pub fn open(dev: &cpal::Device) -> Result<Output, StreamError> {
+        let wanted = DEVICE_RATE.load(Ordering::Relaxed);
+        if wanted > 0 {
+            match dev.supported_output_configs() {
+                Ok(configs) => {
+                    if let Some(config) = pick_output_config(configs, wanted) {
+                        let (channels, format) = (config.channels(), config.sample_format());
+                        match Output::open_with(dev, config) {
+                            Ok(out) => {
+                                log(format!("аудиовыход: {wanted} Гц, {channels} каналов, {format:?}"));
+                                return Ok(out);
+                            }
+                            Err(e) => log(format!("аудиовыход: {wanted} Гц не открылся: {e}")),
+                        }
+                    } else {
+                        log(format!("аудиовыход: {wanted} Гц нет среди поддерживаемых"));
+                    }
+                }
+                Err(e) => log(format!("аудиовыход: не прочитать форматы: {e}")),
+            }
+        }
         let default = dev
             .default_output_config()
             .map_err(StreamError::DefaultStreamConfigError)
@@ -91,6 +123,33 @@ fn build<T: SizedSample + FromSample<f32>>(
     )
 }
 
+/// Стерео важнее моно. На телефоне i16 важнее f32: дробный формат часть аппаратов
+/// проводит через свой лимитер, и громкость скачет на пиках.
+fn pick_output_config(
+    configs: impl IntoIterator<Item = cpal::SupportedStreamConfigRange>,
+    rate: u32,
+) -> Option<SupportedStreamConfig> {
+    let wanted = cpal::SampleRate(rate);
+    let mut best: Option<(u8, SupportedStreamConfig)> = None;
+    for config in configs {
+        if config.min_sample_rate() > wanted || wanted > config.max_sample_rate() {
+            continue;
+        }
+        let rank = match (config.channels() >= 2, config.sample_format()) {
+            (true, SampleFormat::I16) => 0,
+            (true, SampleFormat::F32) => 1,
+            (false, SampleFormat::I16) => 2,
+            (false, SampleFormat::F32) => 3,
+            (true, _) => 4,
+            (false, _) => 5,
+        };
+        if best.as_ref().is_none_or(|(best_rank, _)| rank < *best_rank) {
+            best = Some((rank, config.with_sample_rate(wanted)));
+        }
+    }
+    best.map(|(_, config)| config)
+}
+
 /// Максимум, распространённые частоты и минимум, без повторов на границах.
 fn fallback_formats(config: cpal::SupportedStreamConfigRange) -> impl Iterator<Item = SupportedStreamConfig> {
     let min = config.min_sample_rate();
@@ -124,4 +183,31 @@ fn output_rate_fallback_keeps_cd_rate_and_lower_bound() {
     assert_eq!(rates(32_000, 192_000), [192_000, 44_100, 48_000, 32_000]);
     assert_eq!(rates(44_100, 48_000), [48_000, 44_100]);
     assert_eq!(rates(48_000, 48_000), [48_000]);
+}
+
+#[cfg(test)]
+#[test]
+fn device_rate_is_stereo_i16_not_the_cd_rate_cpal_would_pick() {
+    let rate = |channels, hz, format| {
+        cpal::SupportedStreamConfigRange::new(
+            channels,
+            cpal::SampleRate(hz),
+            cpal::SampleRate(hz),
+            cpal::SupportedBufferSize::Unknown,
+            format,
+        )
+    };
+    // Так cpal на Android перечисляет выход: каждая частота отдельно, i16 и f32, моно и стерео.
+    let configs = [44_100, 48_000].into_iter().flat_map(|hz| {
+        [SampleFormat::I16, SampleFormat::F32].into_iter().flat_map(move |format| {
+            [rate(1, hz, format), rate(2, hz, format)]
+        })
+    });
+    let picked = pick_output_config(configs, 48_000).expect("48 кГц есть");
+    assert_eq!(picked.sample_rate().0, 48_000);
+    assert_eq!(picked.channels(), 2);
+    assert_eq!(picked.sample_format(), SampleFormat::I16);
+
+    let only_cd = [rate(2, 44_100, SampleFormat::F32)];
+    assert!(pick_output_config(only_cd, 48_000).is_none());
 }

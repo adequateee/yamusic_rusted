@@ -221,6 +221,14 @@ component Poster inherits Rectangle {
                 background: parent.color;
             }
         }
+        if App.track-version != "": Label {
+            text: App.track-version;
+            overflow: elide;
+            vertical-alignment: center;
+            font-size: Theme.font-size-label-l;
+            font-weight: 500;
+            color: #ffffff80;
+        }
         if App.track-explicit: ExplicitMark { y: 0; size: 24px; ink: #ffffff80; }
     }
     ArtistLinks {

@@ -992,7 +992,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 round: false,
                 explicit: t.explicit,
                 target: match &t.album_id {
-                    Some(a) => target::album(a),
+                    Some(a) => format!("track:{}:{a}", t.id),
                     None => format!("track:{}", t.id),
                 },
                 kind: String::new(),

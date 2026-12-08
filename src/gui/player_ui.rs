@@ -39,6 +39,7 @@ impl Ctx {
         let started = self.st.borrow().started;
         app.set_has_track(started && s.track.is_some());
         app.set_playing(s.playing);
+        app.set_user_paused(s.paused);
         #[cfg(windows)]
         crate::thumbbar::update(ui.window(), started && s.track.is_some(), s.playing);
         self.update_source(&s.source);

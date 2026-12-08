@@ -29,9 +29,9 @@ pub struct Release {
     pub exe: Option<(String, u64, String)>,
 }
 
-/// Страница GitHub со всеми изменениями между запущенной версией и новой.
+/// Страница GitHub Release с изменениями в новой версии.
 pub fn changes_url(app: AppInfo<'_>, version: &str) -> String {
-    format!("{}/compare/v{}...v{version}", app.repository, app.version)
+    format!("{}/releases/tag/v{version}", app.repository)
 }
 
 /// HTTP-клиент с обязательным для GitHub API заголовком User-Agent.

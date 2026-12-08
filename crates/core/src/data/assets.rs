@@ -90,6 +90,11 @@ impl Source {
         }
     }
 
+    /// Файлы веб-версии, даже если официальное приложение установлено.
+    pub fn web() -> Source {
+        Source::Web(WebCache::new())
+    }
+
     /// `path` — как в архиве: `app/fonts/…`, `app/icons/…`.
     pub fn read(&mut self, path: &str) -> Option<Vec<u8>> {
         match self {
