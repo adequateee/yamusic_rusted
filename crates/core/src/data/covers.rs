@@ -114,14 +114,23 @@ fn encode_part(s: &str) -> String {
     out
 }
 
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn decode_part(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
                 i += 3;
                 continue;
             }
@@ -272,19 +281,35 @@ fn resolve_cached_or_fetch(
         return res.clone().flatten();
     }
 
+    struct FlightGuard {
+        key: String,
+        flight: Arc<InFlight>,
+    }
+
+    impl Drop for FlightGuard {
+        fn drop(&mut self) {
+            {
+                let mut map = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(m) = map.as_mut() {
+                    m.remove(&self.key);
+                }
+            }
+            let mut done = self.flight.done.lock().unwrap_or_else(|e| e.into_inner());
+            if done.is_none() {
+                *done = Some(None);
+            }
+            drop(done);
+            self.flight.cv.notify_all();
+        }
+    }
+
+    let guard = FlightGuard { key: key.to_string(), flight: flight.clone() };
     let (found, cacheable) = search_providers(http, artist, title, high_priority);
     if found.is_some() || cacheable {
         store_cache(key, found.as_deref());
     }
-
-    {
-        let mut map = IN_FLIGHT.lock().unwrap();
-        if let Some(m) = map.as_mut() {
-            m.remove(key);
-        }
-    }
     *flight.done.lock().unwrap() = Some(found.clone());
-    flight.cv.notify_all();
+    drop(guard);
     found
 }
 
@@ -508,6 +533,21 @@ fn cache_key(artist: &str, title: &str) -> Option<String> {
     }
 }
 
+/// Регистронезависимый поиск `needle_lower` с возвратом валидного байтового индекса в `haystack`.
+fn find_case_insensitive(haystack: &str, needle_lower: &str) -> Option<usize> {
+    let needle: Vec<char> = needle_lower.chars().collect();
+    if needle.is_empty() {
+        return Some(0);
+    }
+    for (byte_idx, _) in haystack.char_indices() {
+        let mut hc = haystack[byte_idx..].chars().flat_map(char::to_lowercase);
+        if needle.iter().all(|&nc| hc.next() == Some(nc)) {
+            return Some(byte_idx);
+        }
+    }
+    None
+}
+
 /// Убирает `(feat. ...)`, `[Slowed + Reverb]`, `(Remix)`, `(prod. ...)`, `vk.com/...` и лишние пробелы.
 pub fn strip_tags(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -536,7 +576,7 @@ pub fn strip_tags(raw: &str) -> String {
     };
     let mut s = base.to_string();
     for cut in [" feat.", " ft.", " prod.", " vk.com/"] {
-        if let Some(idx) = s.to_lowercase().find(cut) {
+        if let Some(idx) = find_case_insensitive(&s, cut) {
             s.truncate(idx);
         }
     }
@@ -545,10 +585,9 @@ pub fn strip_tags(raw: &str) -> String {
 
 pub fn primary_artist(raw: &str) -> String {
     let s = strip_tags(raw);
-    let lower = s.to_lowercase();
     let mut best_cut = s.len();
     for sep in [",", " feat.", " ft.", " & ", " x ", " × ", ";"] {
-        if let Some(idx) = lower.find(sep) {
+        if let Some(idx) = find_case_insensitive(&s, sep) {
             best_cut = best_cut.min(idx);
         }
     }
@@ -650,5 +689,14 @@ mod tests {
             expand_template("https://is1-ssl.mzstatic.com/image/thumb/1/%%bb.jpg", 96),
             "https://is1-ssl.mzstatic.com/image/thumb/1/100x100bb.jpg"
         );
+    }
+
+    #[test]
+    fn unicode_case_expansion_and_invalid_percent_never_panic() {
+        assert_eq!(strip_tags("İstanbul FEAT. Guest"), "İstanbul");
+        assert_eq!(strip_tags("Straße prod. Beatmaker"), "Straße");
+        assert_eq!(primary_artist("İstanbul × Боб"), "İstanbul");
+        assert_eq!(primary_artist("Straße & Другой"), "Straße");
+        assert_eq!(decode_part("100%Ж%25ok%"), "100%Ж%ok%");
     }
 }

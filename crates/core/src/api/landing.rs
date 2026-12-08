@@ -169,31 +169,13 @@ fn weekday(y: i32, m: u32, d: u32) -> usize {
 
 /// Дата релиза по Москве: в ISO она в UTC, «2026-10-29T21:00» — это 30 октября.
 fn release_day(iso: &str) -> String {
-    let Some((y, mut m, mut d)) = ymd(iso) else { return String::new() };
-    if !(1..=12).contains(&m) {
-        return String::new();
-    }
-    if iso.get(11..13).and_then(|h| h.parse::<u32>().ok()).unwrap_or(0) + 3 >= 24 {
-        let days = match m {
-            2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
-            2 => 28,
-            4 | 6 | 9 | 11 => 30,
-            _ => 31,
-        };
-        d += 1;
-        if d > days {
-            d = 1;
-            m = m % 12 + 1;
-        }
-    }
+    let Some((_, m, d)) = crate::fmt::moscow_date(iso) else { return String::new() };
     format!("{d} {}", MONTHS[m as usize - 1])
 }
 
 fn concert_date(iso: &str) -> Option<(String, String, String)> {
     let (y, m, d) = ymd(iso)?;
-    if !(1..=12).contains(&m) {
-        return None;
-    }
+    chrono::NaiveDate::from_ymd_opt(y, m, d)?;
     Some((MONTHS_SHORT[m as usize - 1].into(), d.to_string(), WEEKDAYS[weekday(y, m, d)].into()))
 }
 

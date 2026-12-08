@@ -108,22 +108,7 @@ fn listen_time(secs: u64) -> String {
     }
 }
 
-fn date_ru(iso: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря",
-    ];
-    let mut it = iso.get(..10).unwrap_or("").split('-').map(|p| p.parse::<u32>().unwrap_or(0));
-    let (y, m, d) = (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0));
-    if m == 0 || m > 12 {
-        return String::new();
-    }
-    let this_year = 1970 + (crate::config::now_secs() / 31_556_952) as u32;
-    if y == this_year {
-        format!("{d} {}", MONTHS[m as usize - 1])
-    } else {
-        format!("{d} {} {y}", MONTHS[m as usize - 1])
-    }
-}
+use yamusic_core::fmt::date_ru;
 
 
 fn card_from_artist(a: &crate::api::Artist) -> Card {

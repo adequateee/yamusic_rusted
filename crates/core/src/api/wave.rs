@@ -169,7 +169,7 @@ impl Api {
             "trackId": track_id,
             "positionSec": position_sec,
             "trackLengthSec": length_sec,
-            "finished": position_sec >= length_sec,
+            "finished": length_sec > 0 && position_sec >= length_sec,
             "timestamp": now,
         });
         let rb = self

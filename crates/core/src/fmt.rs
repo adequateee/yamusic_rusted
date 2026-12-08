@@ -57,41 +57,54 @@ pub fn mm_ss(ms: u64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
+/// Разбирает дату релиза и переводит в московское время (UTC+3).
+/// Поддерживает RFC 3339, `±HHMM`, наивный `YYYY-MM-DDTHH:MM(:SS)` (как UTC → MSK) и чистую дату `YYYY-MM-DD`.
+pub fn moscow_date(iso: &str) -> Option<(u32, u32, u32)> {
+    use chrono::{DateTime, Datelike as _, FixedOffset, NaiveDate, NaiveDateTime};
+    let s = iso.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let msk = FixedOffset::east_opt(3 * 3600)?;
+    if let Ok(dt) = DateTime::parse_from_rfc3339(s)
+        .or_else(|_| DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f%z"))
+        .or_else(|_| DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%z"))
+        .or_else(|_| DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M%z"))
+    {
+        let local = dt.with_timezone(&msk);
+        return Some((u32::try_from(local.year()).ok()?, local.month(), local.day()));
+    }
+    if s.contains('T') {
+        let naive = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
+            .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
+            .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M"))
+            .ok()?;
+        let utc = naive.and_utc();
+        let local = utc.with_timezone(&msk);
+        return Some((u32::try_from(local.year()).ok()?, local.month(), local.day()));
+    }
+    let d = NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok()?;
+    Some((u32::try_from(d.year()).ok()?, d.month(), d.day()))
+}
+
 /// Дата релиза по Москве: «13 октября 2026 г.».
 pub fn release_date(iso: &str) -> String {
-    let n = |r: std::ops::Range<usize>| iso.get(r).and_then(|s| s.parse::<u32>().ok());
-    let (Some(mut y), Some(mut m), Some(mut d)) = (n(0..4), n(5..7), n(8..10)) else { return String::new() };
-    if !(1..=12).contains(&m) {
-        return String::new();
-    }
-    if n(11..13).unwrap_or(0) + 3 >= 24 {
-        let days = match m {
-            2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
-            2 => 28,
-            4 | 6 | 9 | 11 => 30,
-            _ => 31,
-        };
-        d += 1;
-        if d > days {
-            d = 1;
-            m += 1;
-            if m > 12 {
-                m = 1;
-                y += 1;
-            }
-        }
-    }
+    let Some((y, m, d)) = moscow_date(iso) else { return String::new() };
     format!("{d} {} {y} г.", MONTHS[m as usize - 1])
 }
 
 /// Дата без года в текущем году: «13 октября» или «13 октября 2025».
 pub fn date_ru(iso: &str) -> String {
-    let mut it = iso.get(..10).unwrap_or("").split('-').map(|p| p.parse::<u32>().unwrap_or(0));
-    let (y, m, d) = (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0));
-    if m == 0 || m > 12 {
+    use chrono::{Datelike as _, NaiveDate};
+    let mut it = iso.get(..10).unwrap_or("").split('-').map(|p| p.parse::<u32>().ok());
+    let (Some(Some(y)), Some(Some(m)), Some(Some(d))) = (it.next(), it.next(), it.next()) else {
+        return String::new();
+    };
+    let Ok(yi) = i32::try_from(y) else { return String::new() };
+    if NaiveDate::from_ymd_opt(yi, m, d).is_none() {
         return String::new();
     }
-    let this_year = 1970 + (crate::config::now_secs() / 31_556_952) as u32;
+    let this_year = chrono::Local::now().year() as u32;
     if y == this_year {
         format!("{d} {}", MONTHS[m as usize - 1])
     } else {
@@ -163,5 +176,16 @@ mod tests {
         assert_eq!(mm_ss(65_600), "01:06");
         assert_eq!(mmss(125.9), "02:05");
         assert_eq!(mmss(-3.0), "00:00");
+    }
+
+    #[test]
+    fn moscow_dates_and_date_ru_validation() {
+        assert_eq!(release_date("2026-10-29T21:00:00+00:00"), "30 октября 2026 г.");
+        assert_eq!(release_date("2026-10-29T21:00:00+03:00"), "29 октября 2026 г.");
+        assert_eq!(release_date("2026-10-29T21:00"), "30 октября 2026 г.");
+        assert_eq!(release_date("2026-10-29"), "29 октября 2026 г.");
+        assert_eq!(date_ru("2025-02-30"), "");
+        assert_eq!(date_ru("2025-05-00"), "");
+        assert_eq!(date_ru("2024-02-29"), "29 февраля 2024");
     }
 }

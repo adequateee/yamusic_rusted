@@ -196,9 +196,9 @@ impl Track {
     /// Фото над названием в «Моей волне»: сначала фото релиза, иначе фото главного исполнителя.
     #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn cutout_url(&self) -> Option<String> {
-        let main = self.artist_list.first()?;
-        let uri = self.cutout.as_deref().or(main.cutout.as_deref())?;
-        Some(format!("https://{}", uri.trim_start_matches("https://").replace("%%", "orig")))
+        let uri = self.cutout.as_deref().or_else(|| self.artist_list.first()?.cutout.as_deref())?;
+        let clean = uri.trim_start_matches("https://").trim_start_matches("http://");
+        Some(format!("https://{}", clean.replace("%%", "orig")))
     }
 }
 
@@ -1226,8 +1226,10 @@ mod tests {
         assert_eq!(release.cutout_url().as_deref(), Some("https://avatars.yandex.net/release/orig"));
         let own = parse_track(&json!({"id": 1, "title": "A", "artists": [artist]})).unwrap();
         assert_eq!(own.cutout_url().as_deref(), Some("https://avatars.yandex.net/artist/orig"));
-        // Без главного исполнителя фото нет.
-        let none = parse_track(&json!({"id": 1, "title": "A", "cutoutCover": {"uri": "avatars.yandex.net/release/%%"}})).unwrap();
+        // Релизный cutout работает и без главного исполнителя, а схема http:// нормализуется.
+        let release_only = parse_track(&json!({"id": 1, "title": "A", "cutoutCover": {"uri": "http://avatars.yandex.net/release/%%"}})).unwrap();
+        assert_eq!(release_only.cutout_url().as_deref(), Some("https://avatars.yandex.net/release/orig"));
+        let none = parse_track(&json!({"id": 1, "title": "A"})).unwrap();
         assert_eq!(none.cutout_url(), None);
     }
 

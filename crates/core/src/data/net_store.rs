@@ -5,6 +5,7 @@ use crate::config::log;
 use crate::player::{After, Cmd, ListKind, Player, Source};
 use crate::vk_api::VkApi;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -39,6 +40,7 @@ struct Slot {
     loading: bool,
     refresh_again: bool,
     at: Instant,
+    gen: u64,
 }
 
 impl Slot {
@@ -67,6 +69,7 @@ pub struct Net {
     pub vk: Arc<Mutex<Option<VkApi>>>,
     pub uid: String,
     store: Store,
+    slot_gen: Arc<AtomicU64>,
     notify: Notify,
     pub toast: Toast,
 }
@@ -348,7 +351,15 @@ pub fn lookup_yandex_lyrics(api: &Api, artist: &str, title: &str) -> Option<Lyri
 
 impl Net {
     pub fn new(api: Api, uid: String, notify: Notify) -> Self {
-        Net { api, vk: Arc::default(), uid, store: Default::default(), notify, toast: Default::default() }
+        Net {
+            api,
+            vk: Arc::default(),
+            uid,
+            store: Default::default(),
+            slot_gen: Arc::new(AtomicU64::new(0)),
+            notify,
+            toast: Default::default(),
+        }
     }
 
     pub fn set_vk(&self, vk: Option<VkApi>) {
@@ -368,7 +379,8 @@ impl Net {
             s.at = Instant::now();
             return s.data.clone();
         }
-        st.insert(key.to_string(), Slot { data: None, loading: true, refresh_again: false, at: Instant::now() });
+        let gen = self.slot_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        st.insert(key.to_string(), Slot { data: None, loading: true, refresh_again: false, at: Instant::now(), gen });
         if st.len() > 80 {
             let oldest = st.iter().filter(|(_, s)| !s.loading).min_by_key(|(_, s)| s.at).map(|(k, _)| k.clone());
             if let Some(k) = oldest {
@@ -376,7 +388,7 @@ impl Net {
             }
         }
         drop(st);
-        self.load(key);
+        self.load(key, gen);
         None
     }
 
@@ -392,13 +404,20 @@ impl Net {
 
     pub fn refresh(&self, key: &str) {
         let mut st = self.store.lock().unwrap();
-        match st.get_mut(key) {
-            Some(s) if s.loading => { s.refresh_again = true; return; }
-            Some(s) => s.loading = true,
+        let gen = match st.get_mut(key) {
+            Some(s) if s.loading => {
+                s.refresh_again = true;
+                return;
+            }
+            Some(s) => {
+                s.loading = true;
+                s.gen = self.slot_gen.fetch_add(1, Ordering::Relaxed) + 1;
+                s.gen
+            }
             None => return,
-        }
+        };
         drop(st);
-        self.load(key);
+        self.load(key, gen);
     }
 
     /// Выкинуть ключ из кэша: при следующем открытии загрузится заново.
@@ -466,23 +485,31 @@ impl Net {
         }
     }
 
-    fn load(&self, key: &str) {
+    fn load(&self, key: &str, slot_gen: u64) {
         let (api, vk, uid, store, notify, key) = (
             self.api.clone(),
-            self.vk.lock().unwrap().clone(),
+            self.vk.clone(),
             self.uid.clone(),
             self.store.clone(),
             self.notify.clone(),
             key.to_string(),
         );
         std::thread::spawn(move || loop {
-            let res = fetch(&api, vk.as_ref(), &uid, &key).map(Arc::new);
+            let vk_cur = vk.lock().unwrap().clone();
+            let res = fetch(&api, vk_cur.as_ref(), &uid, &key).map(Arc::new);
             if let Err(e) = &res {
                 log(format!("{key}: {e}"));
             }
             let mut st = store.lock().unwrap();
-            let slot = st.entry(key.clone()).or_insert(Slot { data: None, loading: true, refresh_again: false, at: Instant::now() });
-            if std::mem::take(&mut slot.refresh_again) { continue; }
+            let Some(slot) = st.get_mut(&key) else {
+                break;
+            };
+            if slot.gen != slot_gen {
+                break;
+            }
+            if std::mem::take(&mut slot.refresh_again) {
+                continue;
+            }
             match (&slot.data, res) {
                 (Some(Ok(_)), Err(_)) => {}
                 (_, res) => slot.data = Some(res),
@@ -546,7 +573,7 @@ mod tests {
         let track = |i: u32| crate::api::parse_track(&serde_json::json!({"id": i, "title": format!("Track {i}")})).unwrap();
         let tracks: Vec<_> = (1..=12).map(track).collect();
         let net = Net::new(Api::new(""), "test".into(), Arc::new(|| {}));
-        let slot = |data| Slot { data: Some(Ok(Arc::new(data))), loading: false, refresh_again: false, at: Instant::now() };
+        let slot = |data| Slot { data: Some(Ok(Arc::new(data))), loading: false, refresh_again: false, at: Instant::now(), gen: 1 };
         let collection = Collection { likes_count: 12, likes_preview: tracks[..8].to_vec(), ..Default::default() };
         let list = ListData { kind: ListKind::Likes, title: String::new(), covers: vec![], tracks, playlist: None, album: None, artist: None };
         {
@@ -594,5 +621,14 @@ mod tests {
         assert_eq!(tracks_word(3), "3 трека");
         assert_eq!(tracks_word(11), "11 треков");
         assert_eq!(listeners_word(1964082), "1\u{2008}964\u{2008}082 слушателя в месяц");
+    }
+
+    #[test]
+    fn set_vk_does_not_resurrect_removed_inflight_vk_key() {
+        let net = Net::new(Api::new(""), "test".into(), Arc::new(|| {}));
+        assert!(net.get("vk:collection").is_none());
+        net.set_vk(None);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(net.peek("vk:collection").is_none(), "удалённый ключ vk: не должен воскресать после завершения потока");
     }
 }

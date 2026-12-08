@@ -322,24 +322,36 @@ impl VkApi {
 
     pub fn search_audios(&self, query: &str, count: usize) -> Res<Vec<Track>> {
         let c = count.to_string();
-        let list: VkList<VkAudio> = self
-            .call("audio.search", &[("q", query), ("count", c.as_str()), ("auto_complete", "1")])
-            .unwrap_or(VkList { count: None, items: None });
-        let tracks: Vec<Track> = list.items.unwrap_or_default().into_iter().map(into_track).collect();
-        if !tracks.is_empty() {
-            return Ok(tracks);
-        }
+        let primary_err = match self.call::<VkList<VkAudio>>(
+            "audio.search",
+            &[("q", query), ("count", c.as_str()), ("auto_complete", "1")],
+        ) {
+            Ok(list) => {
+                let tracks: Vec<Track> = list.items.unwrap_or_default().into_iter().map(into_track).collect();
+                if !tracks.is_empty() {
+                    return Ok(tracks);
+                }
+                None
+            }
+            Err(e) => Some(e),
+        };
         #[derive(Deserialize)]
         struct CatalogSearchResp {
             audios: Option<Vec<VkAudio>>,
         }
-        if let Ok(cat) = self.call::<CatalogSearchResp>(
-            "catalog.getAudioSearch",
-            &[("query", query), ("need_blocks", "1")],
-        ) {
-            return Ok(cat.audios.unwrap_or_default().into_iter().map(into_track).collect());
+        match self.call::<CatalogSearchResp>("catalog.getAudioSearch", &[("query", query), ("need_blocks", "1")]) {
+            Ok(cat) => Ok(cat.audios.unwrap_or_default().into_iter().map(into_track).collect()),
+            Err(e2) => match primary_err {
+                None => Ok(Vec::new()),
+                Some(e1) => {
+                    if e2.contains("Токен VK истёк") || e2.contains("VK (5):") {
+                        Err(e2)
+                    } else {
+                        Err(e1)
+                    }
+                }
+            },
         }
-        Ok(Vec::new())
     }
 
     pub fn search_playlists(&self, query: &str, count: usize) -> Res<Vec<Playlist>> {
@@ -364,7 +376,7 @@ impl VkApi {
             .items
             .unwrap_or_default()
             .into_iter()
-            .filter(|a| a.content_restricted.is_none())
+            .filter(|a| !is_restricted(&a.content_restricted))
             .map(into_track)
             .collect())
     }
@@ -385,7 +397,7 @@ impl VkApi {
                 let tracks: Vec<Track> = arr
                     .into_iter()
                     .filter_map(|v| serde_json::from_value::<VkAudio>(v).ok())
-                    .filter(|a| a.content_restricted.is_none())
+                    .filter(|a| !is_restricted(&a.content_restricted))
                     .map(into_track)
                     .collect();
                 if !tracks.is_empty() {
@@ -539,11 +551,7 @@ impl VkApi {
     pub fn open_track(&self, track_id: &str) -> Res<(Arc<Buf>, String)> {
         let raw = parse_vk_track_id(track_id)?;
         let audios: Vec<VkAudio> = self.call("audio.getById", &[("audios", raw.as_str())])?;
-        let restricted = audios.iter().any(|a| match &a.content_restricted {
-            Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
-            Some(serde_json::Value::Bool(b)) => *b,
-            _ => false,
-        });
+        let restricted = audios.iter().any(|a| is_restricted(&a.content_restricted));
         let url = audios
             .into_iter()
             .find_map(|a| a.url.filter(|u| !u.is_empty()))
@@ -565,6 +573,7 @@ impl VkApi {
         let resp = self
             .http
             .get(&url)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
             .send()
             .map_err(|e| format!("VK аудио: {e}"))?;
         if !resp.status().is_success() {
@@ -573,13 +582,16 @@ impl VkApi {
         let http = self.http.clone();
         let u = url.clone();
         let buf = Buf::download(resp, move |from| {
-            let mut req = http.get(&u);
+            let mut req = http.get(&u).header(reqwest::header::ACCEPT_ENCODING, "identity");
             if from > 0 {
                 req = req.header("Range", format!("bytes={from}-"));
             }
             let r = req.send().map_err(|e| format!("VK аудио: {e}"))?;
             if !r.status().is_success() {
                 return Err(format!("HTTP {}", r.status()));
+            }
+            if from > 0 && r.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                return Err("сервер не отдаёт файл с середины".into());
             }
             Ok(r)
         })?;
@@ -619,6 +631,15 @@ impl VkApi {
 
 pub fn is_vk_track(id: &str) -> bool {
     id.starts_with("vk:")
+}
+
+fn is_restricted(v: &Option<serde_json::Value>) -> bool {
+    match v {
+        Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::Null) | None => false,
+        Some(_) => true,
+    }
 }
 
 fn parse_vk_track_id(track_id: &str) -> Res<String> {
@@ -772,7 +793,7 @@ fn parse_catalog_sections(resp: &serde_json::Value, section: &serde_json::Value)
     if let Some(arr) = resp.get("audios").and_then(|v| v.as_array()) {
         for item in arr {
             if let Ok(a) = serde_json::from_value::<VkAudio>(item.clone()) {
-                if a.content_restricted.is_none() {
+                if !is_restricted(&a.content_restricted) {
                     let key = format!("{}_{}", a.owner_id, a.id);
                     audio_map.insert(key, into_track(a));
                 }
@@ -905,7 +926,7 @@ fn stream_hls(http: &Client, url: &str, sink: &mut crate::audio::stream::Produce
         let seg_url = resolve_url(&cur_url, line);
         let mut seg = fetch_bytes(http, &seg_url)?;
         if let Some((k, explicit_iv)) = key {
-            let iv = explicit_iv.unwrap_or_else(|| (media_seq + seg_idx).to_be_bytes_16());
+            let iv = explicit_iv.unwrap_or_else(|| media_seq.wrapping_add(seg_idx).to_be_bytes_16());
             seg = decrypt_aes128(&k, &iv, &mut seg)?;
         }
         if seg.first() == Some(&0x47) {
@@ -968,22 +989,32 @@ fn parse_hls_key(http: &Client, base_url: &str, attrs: &str) -> Res<Option<HlsKe
 }
 
 fn extract_attr(attrs: &str, name: &str) -> Option<String> {
-    let key = format!("{name}=\"");
-    let pos = attrs.find(&key)?;
-    let rest = &attrs[pos + key.len()..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
+    let mut rest = attrs;
+    while !rest.is_empty() {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        if rest.is_empty() {
+            break;
+        }
+        let eq = rest.find('=')?;
+        let key = rest[..eq].trim();
+        let after_eq = &rest[eq + 1..];
+        let (val, next) = if let Some(q) = after_eq.strip_prefix('"') {
+            let end = q.find('"')?;
+            (&q[..end], &q[end + 1..])
+        } else {
+            let end = after_eq.find(',').unwrap_or(after_eq.len());
+            (after_eq[..end].trim(), &after_eq[end..])
+        };
+        if key.eq_ignore_ascii_case(name) {
+            return Some(val.to_string());
+        }
+        rest = next;
+    }
+    None
 }
 
 fn extract_unquoted_or_quoted(attrs: &str, name: &str) -> Option<String> {
-    if let Some(q) = extract_attr(attrs, name) {
-        return Some(q);
-    }
-    let key = format!("{name}=");
-    let pos = attrs.find(&key)?;
-    let rest = &attrs[pos + key.len()..];
-    let end = rest.find(',').unwrap_or(rest.len());
-    Some(rest[..end].trim().to_string())
+    extract_attr(attrs, name)
 }
 
 fn parse_hex_iv(s: &str) -> Option<[u8; 16]> {
@@ -1009,17 +1040,24 @@ fn decrypt_aes128(key: &[u8; 16], iv: &[u8; 16], buf: &mut [u8]) -> Res<Vec<u8>>
 
 /// Разрешает относительный путь сегмента или ключа относительно URL плейлиста.
 pub fn resolve_url(base: &str, rel: &str) -> String {
+    if let Ok(u) = reqwest::Url::parse(base).and_then(|u| u.join(rel)) {
+        return u.to_string();
+    }
     if rel.starts_with("http://") || rel.starts_with("https://") {
         return rel.to_string();
     }
-    let scheme_end = base.find("://").map(|i| i + 3).unwrap_or(0);
-    if rel.starts_with('/') {
-        let host_end = base[scheme_end..].find('/').map(|i| scheme_end + i).unwrap_or(base.len());
-        return format!("{}{}", &base[..host_end], rel);
+    if rel.starts_with("//") {
+        let scheme = base.split_once("://").map(|(s, _)| s).unwrap_or("https");
+        return format!("{scheme}:{rel}");
     }
     let path_part = base.split_once('?').map(|(p, _)| p).unwrap_or(base);
-    let slash = path_part.rfind('/').unwrap_or(base.len());
-    format!("{}{}", &path_part[..=slash], rel)
+    if let Some(slash) = path_part.rfind('/') {
+        format!("{}{}", &path_part[..=slash], rel.trim_start_matches('/'))
+    } else if path_part.is_empty() {
+        rel.to_string()
+    } else {
+        format!("{path_part}/{}", rel.trim_start_matches('/'))
+    }
 }
 
 /// Извлекает элементарный аудиопоток (ADTS AAC / MP3) из 188-байтных пакетов MPEG-TS.
@@ -1090,6 +1128,17 @@ mod tests {
         assert_eq!(
             resolve_url(base, "https://other.host/a.ts"),
             "https://other.host/a.ts"
+        );
+        assert_eq!(resolve_url(base, "//cdn.vk.com/a.ts"), "https://cdn.vk.com/a.ts");
+        assert_eq!(resolve_url("https://host.example", "seg.ts"), "https://host.example/seg.ts");
+        assert_eq!(resolve_url("not-a-url", "seg.ts"), "not-a-url/seg.ts");
+        assert_eq!(
+            extract_attr(r#"METHOD=AES-128,KEYFORMAT="x,URI=fake",URI="https://a/k",IV=0x01"#, "URI").as_deref(),
+            Some("https://a/k")
+        );
+        assert_eq!(
+            extract_attr(r#"METHOD=AES-128,URI="https://a/k",IV=0x01"#, "IV").as_deref(),
+            Some("0x01")
         );
     }
 

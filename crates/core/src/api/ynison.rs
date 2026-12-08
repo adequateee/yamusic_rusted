@@ -2,14 +2,14 @@
 //! трек и позицию. По нему приложение продолжает с того места, где остановились здесь или в
 //! другом клиенте.
 
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::HeaderValue;
 use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{Message, WebSocket};
+use tungstenite::{HandshakeError, Message, WebSocket};
 
 use super::Res;
 
@@ -39,12 +39,14 @@ impl Playing {
 pub fn device_id() -> String {
     let path = crate::config::dir().join("ynison-device");
     if let Ok(id) = std::fs::read_to_string(&path) {
-        if !id.trim().is_empty() {
-            return id.trim().to_string();
+        let id = id.trim();
+        if !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return id.to_string();
         }
     }
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let id = format!("{:032x}", nanos ^ ((std::process::id() as u128) << 64));
+    let _ = std::fs::create_dir_all(crate::config::dir());
     let _ = std::fs::write(&path, &id);
     id
 }
@@ -169,6 +171,8 @@ fn is_transient(err: &str) -> bool {
         || err.contains("Connection reset")
         || err.contains("Broken pipe")
         || err.contains("timed out")
+        || err.contains("WouldBlock")
+        || err.contains("temporarily unavailable")
         || err.contains("Unable to connect")
 }
 
@@ -190,6 +194,25 @@ fn retry_transient<T>(mut f: impl FnMut() -> Res<T>) -> Res<T> {
     Err(last)
 }
 
+fn validate_redirect_url(url: &str) -> Res<String> {
+    let u = reqwest::Url::parse(url).map_err(|_| "некорректный адрес редиректа Ynison".to_string())?;
+    let host_ok = u.host_str().is_some_and(|h| {
+        ["yandex.ru", "yandex.net"].iter().any(|d| h == *d || h.ends_with(&format!(".{d}")))
+    });
+    let ok = u.scheme() == "wss"
+        && host_ok
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.query().is_none()
+        && u.fragment().is_none()
+        && u.path() == "/ynison_state.YnisonStateService/PutYnisonState"
+        && matches!(u.port(), None | Some(443));
+    if !ok {
+        return Err("небезопасный адрес редиректа Ynison".into());
+    }
+    Ok(u.to_string())
+}
+
 /// Соединение с Ynison и текущее состояние, которое сервер присылает первым.
 fn connect(token: &str, device_id: &str) -> Res<(Socket, Value)> {
     let info = json!({ "app_name": "Chrome", "type": 1 }).to_string();
@@ -201,32 +224,50 @@ fn connect(token: &str, device_id: &str) -> Res<(Socket, Value)> {
     protocol["Ynison-Redirect-Ticket"] = to.get("redirect_ticket").cloned().unwrap_or_default();
     protocol["Ynison-Session-Id"] = to.get("session_id").cloned().unwrap_or_default();
 
-    let mut ws = open(&format!("wss://{host}/ynison_state.YnisonStateService/PutYnisonState"), token, &protocol)?;
+    let state_url = validate_redirect_url(&format!("wss://{host}/ynison_state.YnisonStateService/PutYnisonState"))?;
+    let mut ws = open(&state_url, token, &protocol)?;
     ws.send(Message::text(shadow_hello(device_id).to_string())).map_err(|e| format!("{e}"))?;
     let state = read_json(&mut ws)?;
     Ok((ws, state))
 }
 
 fn open(url: &str, token: &str, protocol: &Value) -> Res<Socket> {
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("{e}"))?;
+    let host = parsed.host_str().ok_or("нет host в URL Ynison")?;
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let timeout = Duration::from_secs(10);
+    let addrs: Vec<_> = (host, port).to_socket_addrs().map_err(|e| format!("{e}"))?.collect();
+    let mut last_err = None;
+    let mut stream = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(s) => {
+                stream = Some(s);
+                break;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let tcp = stream.ok_or_else(|| {
+        last_err
+            .map(|e| format!("Unable to connect: {e}"))
+            .unwrap_or_else(|| "Unable to connect: no addresses".into())
+    })?;
+    let _ = tcp.set_nodelay(true);
+    let _ = tcp.set_read_timeout(Some(timeout));
+    let _ = tcp.set_write_timeout(Some(timeout));
+
     let header = |v: String| HeaderValue::from_str(&v).map_err(|e| format!("{e}"));
     let mut req = url.into_client_request().map_err(|e| format!("{e}"))?;
     let h = req.headers_mut();
     h.insert("Sec-WebSocket-Protocol", header(format!("Bearer, v2, {protocol}"))?);
     h.insert("Origin", HeaderValue::from_static("https://music.yandex.ru"));
     h.insert("Authorization", header(format!("OAuth {token}"))?);
-    let (mut ws, _) = tungstenite::connect(req).map_err(|e| format!("{e}"))?;
-    let timeout = Some(Duration::from_secs(10));
-    match ws.get_mut() {
-        MaybeTlsStream::Plain(s) => {
-            let _ = s.set_read_timeout(timeout);
-            let _ = s.set_write_timeout(timeout);
-        }
-        MaybeTlsStream::Rustls(s) => {
-            let _ = s.get_mut().set_read_timeout(timeout);
-            let _ = s.get_mut().set_write_timeout(timeout);
-        }
-        _ => {}
-    }
+    let (ws, _) = match tungstenite::client_tls(req, tcp) {
+        Ok(pair) => pair,
+        Err(HandshakeError::Interrupted(_)) => return Err("handshake timed out (WouldBlock)".into()),
+        Err(HandshakeError::Failure(e)) => return Err(format!("{e}")),
+    };
     Ok(ws)
 }
 

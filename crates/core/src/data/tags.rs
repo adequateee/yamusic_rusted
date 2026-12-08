@@ -112,7 +112,7 @@ pub fn flac_blocks(t: &Tags) -> Vec<crate::audio::flac::Block> {
 
 /// Сколько байт в начале файла занимает уже имеющийся тег ID3v2 (0 — тега нет).
 pub fn existing_id3_len(head: &[u8]) -> usize {
-    if head.len() < 10 || &head[..3] != b"ID3" {
+    if head.len() < 10 || &head[..3] != b"ID3" || !head[6..10].iter().all(|&b| b & 0x80 == 0) {
         return 0;
     }
     let size = head[6..10].iter().fold(0usize, |a, b| (a << 7) | (*b as usize & 0x7F));

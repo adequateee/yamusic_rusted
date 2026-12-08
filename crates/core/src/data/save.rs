@@ -6,14 +6,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Имя файла или папки, которое Windows точно примет: без запрещённых и управляющих
-/// символов, без точки и пробела в конце, не зарезервированное (CON, NUL, COM1…), не длиннее `max`.
+/// символов, не длиннее `max` символов и 200 байт UTF-8, без точки и пробела в конце, не зарезервированное.
 pub fn file_name_max(s: &str, max: usize) -> String {
-    let mut out: String = s
-        .chars()
-        .map(|c| if "\\/:*?\"<>|".contains(c) || (c as u32) < 0x20 { '_' } else { c })
-        .collect();
-    if out.chars().count() > max {
-        out = out.chars().take(max).collect();
+    const MAX_UTF8_BYTES: usize = 200;
+    let mut out = String::with_capacity(s.len().min(MAX_UTF8_BYTES));
+    for (chars, ch) in s.chars().enumerate() {
+        let c = if "\\/:*?\"<>|".contains(ch) || (ch as u32) < 0x20 { '_' } else { ch };
+        if chars >= max || out.len() + c.len_utf8() > MAX_UTF8_BYTES {
+            break;
+        }
+        out.push(c);
     }
     let out = out.trim_end_matches(['.', ' ']).trim_start().to_string();
     if out.is_empty() {
@@ -116,6 +118,8 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
         let _ = std::fs::remove_file(&part);
         return Err(last);
     }
+    let tagged = dir.join(format!("{stem}.tagged.part"));
+    let flac_tmp = dir.join(format!("{stem}.flac.part"));
     let finish = || -> Result<std::path::PathBuf, String> {
         let mut head = [0u8; 16];
         {
@@ -134,29 +138,32 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
         let tags = crate::data::tags::Tags { title: &title, artist: &t.artists, album: &t.album_title, year: t.year, track: t.position, cover: cover.as_deref() };
         if remux {
             let path = dir.join(format!("{stem}.flac"));
-            let tmp = dir.join(format!("{stem}.flac.part"));
-            match crate::audio::flac::from_mp4(&part, &tmp, crate::data::tags::flac_blocks(&tags)) {
+            match crate::audio::flac::from_mp4(&part, &flac_tmp, crate::data::tags::flac_blocks(&tags)) {
                 Ok(()) => {
                     let _ = std::fs::remove_file(&part);
-                    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+                    std::fs::rename(&flac_tmp, &path).map_err(|e| e.to_string())?;
                     return Ok(path);
                 }
                 // Не разобрали MP4 — сохраним как .m4a, FLAC в нём тоже играется.
                 Err(e) => {
-                    let _ = std::fs::remove_file(&tmp);
+                    let _ = std::fs::remove_file(&flac_tmp);
                     log(format!("flac {}: {e}", t.id));
                 }
             }
         }
         if ext == "mp3" {
             let tag = crate::data::tags::id3(&tags);
-            let tagged = dir.join(format!("{stem}.tagged.part"));
             {
                 use std::io::{Read as _, Seek as _, Write as _};
                 let mut src = std::fs::File::open(&part).map_err(|e| e.to_string())?;
-                let mut probe = vec![0u8; 10];
-                let _ = src.read(&mut probe);
-                let skip = crate::data::tags::existing_id3_len(&probe) as u64;
+                let file_len = src.metadata().map(|m| m.len()).unwrap_or(0);
+                let mut probe = [0u8; 10];
+                let skip = if src.read_exact(&mut probe).is_ok() {
+                    let s = crate::data::tags::existing_id3_len(&probe) as u64;
+                    if s < file_len { s } else { 0 }
+                } else {
+                    0
+                };
                 src.seek(std::io::SeekFrom::Start(skip)).map_err(|e| e.to_string())?;
                 let mut out = std::fs::File::create(&tagged).map_err(|e| e.to_string())?;
                 out.write_all(&tag).map_err(|e| e.to_string())?;
@@ -172,6 +179,8 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
     };
     finish().inspect_err(|_| {
         let _ = std::fs::remove_file(&part);
+        let _ = std::fs::remove_file(&tagged);
+        let _ = std::fs::remove_file(&flac_tmp);
     })
 }
 

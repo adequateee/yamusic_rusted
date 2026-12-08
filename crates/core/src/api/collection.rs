@@ -147,10 +147,12 @@ impl Api {
         let mut out = Vec::new();
         for page in 0..10 {
             let v = self.get_raw(&format!("/users/{uid}/likes/artists/page?page={page}&pageSize=100"))?;
-            let batch: Vec<Artist> = v.get("artists").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_artist).collect()).unwrap_or_default();
-            let n = batch.len();
-            out.extend(batch);
-            if n < 100 {
+            let raw = v.get("artists").and_then(|a| a.as_array());
+            let raw_len = raw.map_or(0, Vec::len);
+            if let Some(arr) = raw {
+                out.extend(arr.iter().filter_map(parse_artist));
+            }
+            if raw_len < 100 {
                 break;
             }
         }
@@ -162,14 +164,12 @@ impl Api {
         let mut out = Vec::new();
         for page in 0..10 {
             let v = self.get_raw(&format!("/users/{uid}/likes/albums/page?rich=true&page={page}&pageSize=100&metaType=podcast"))?;
-            let batch: Vec<Card> = v
-                .get("albums")
-                .and_then(|a| a.as_array())
-                .map(|a| a.iter().filter_map(|x| parse_album(x.get("album")?)).map(|a| album_card(&a)).collect())
-                .unwrap_or_default();
-            let n = batch.len();
-            out.extend(batch);
-            if n < 100 {
+            let raw = v.get("albums").and_then(|a| a.as_array());
+            let raw_len = raw.map_or(0, Vec::len);
+            if let Some(arr) = raw {
+                out.extend(arr.iter().filter_map(|x| parse_album(x.get("album")?)).map(|a| album_card(&a)));
+            }
+            if raw_len < 100 {
                 break;
             }
         }
@@ -355,7 +355,7 @@ impl Api {
     pub fn upload_playlist_cover(&self, uid: &str, kind: &str, file: &str, bytes: Vec<u8>) -> Res<String> {
         let boundary = format!("----yml{:x}", now().as_nanos());
         let mime = if file.to_lowercase().ends_with(".png") { "image/png" } else { "image/jpeg" };
-        let name = file.rsplit(['\\', '/']).next().unwrap_or("cover.jpg").replace('"', "");
+        let name = sanitize_upload_filename(file, "cover.jpg");
         let mut body =
             format!("--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n")
                 .into_bytes();
@@ -372,7 +372,8 @@ impl Api {
     /// Загружает свой трек в плейлист: адрес выдаёт `loader/upload-url`, файл уходит туда формой `file`.
     pub fn upload_track(&self, uid: &str, kind: &str, path: &std::path::Path) -> Res<Upload> {
         use std::io::{Cursor, Read};
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("track").replace('"', "");
+        let raw_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("track");
+        let name = sanitize_upload_filename(raw_name, "track");
         let playlist = format!("{uid}:{kind}");
         let v = self.send_raw(self.desktop_req(Method::POST, "/loader/upload-url").query(&[("uid", uid), ("playlist-id", &playlist), ("path", &name)]))?;
         if v.as_str() == Some("TOO_MANY_FILES") || v.get("result").and_then(Value::as_str) == Some("TOO_MANY_FILES") {
@@ -401,6 +402,21 @@ impl Api {
             return Err(format!("HTTP {status}: {}", short(&text)));
         }
         Ok(Upload::Sent)
+    }
+}
+
+/// Безопасное имя файла для `Content-Disposition`: без путей, кавычек, `\` и управляющих символов.
+fn sanitize_upload_filename(raw: &str, fallback: &str) -> String {
+    let base = raw.rsplit(['\\', '/']).next().unwrap_or("");
+    let clean: String = base
+        .chars()
+        .filter(|&c| !c.is_control() && c != '"' && c != '\\')
+        .collect();
+    let trimmed = clean.trim();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
     }
 }
 

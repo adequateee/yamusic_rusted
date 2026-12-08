@@ -165,6 +165,7 @@ impl WebCache {
 
 /// WOFF 1.0 → обычный sfnt (TTF/OTF), который понимает fontique.
 pub fn woff_to_sfnt(w: &[u8]) -> Option<Vec<u8>> {
+    const MAX_TABLE_BYTES: usize = 64 * 1024 * 1024;
     let be32 = |i: usize| -> Option<u32> { Some(u32::from_be_bytes(w.get(i..i + 4)?.try_into().ok()?)) };
     let be16 = |i: usize| -> Option<u16> { Some(u16::from_be_bytes(w.get(i..i + 2)?.try_into().ok()?)) };
     if w.get(0..4)? != b"wOFF" {
@@ -172,37 +173,60 @@ pub fn woff_to_sfnt(w: &[u8]) -> Option<Vec<u8>> {
     }
     let flavor = be32(4)?;
     let n = be16(12)? as usize;
+    if n == 0 || 44usize.checked_add(n.checked_mul(20)?)? > w.len() {
+        return None;
+    }
     let mut tables = Vec::with_capacity(n);
     for i in 0..n {
         let e = 44 + i * 20;
-        let (tag, off, comp, orig, sum) = (be32(e)?, be32(e + 4)? as usize, be32(e + 8)? as usize, be32(e + 12)? as usize, be32(e + 16)?);
-        let raw = w.get(off..off + comp)?;
-        let data = if comp < orig { miniz_oxide::inflate::decompress_to_vec_zlib(raw).ok()? } else { raw.to_vec() };
+        let tag = be32(e)?;
+        let off = usize::try_from(be32(e + 4)?).ok()?;
+        let comp = usize::try_from(be32(e + 8)?).ok()?;
+        let orig = usize::try_from(be32(e + 12)?).ok()?;
+        let sum = be32(e + 16)?;
+        if comp > orig || orig > MAX_TABLE_BYTES {
+            return None;
+        }
+        let end = off.checked_add(comp)?;
+        let raw = w.get(off..end)?;
+        let data = if comp < orig {
+            let unpacked = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(raw, orig).ok()?;
+            if unpacked.len() != orig {
+                return None;
+            }
+            unpacked
+        } else {
+            raw.to_vec()
+        };
         tables.push((tag, sum, data));
     }
-    let mut pow = 1;
+    let mut pow = 1usize;
     let mut log2 = 0u16;
-    while pow * 2 <= n {
+    while pow.checked_mul(2).is_some_and(|p| p <= n) {
         pow *= 2;
         log2 += 1;
     }
+    let search_range = u16::try_from(pow.checked_mul(16)?).ok()?;
+    let range_shift = u16::try_from(n.checked_mul(16)?.checked_sub(pow.checked_mul(16)?)?).ok()?;
     let mut out = Vec::new();
     out.extend_from_slice(&flavor.to_be_bytes());
-    out.extend_from_slice(&(n as u16).to_be_bytes());
-    out.extend_from_slice(&((pow * 16) as u16).to_be_bytes());
+    out.extend_from_slice(&u16::try_from(n).ok()?.to_be_bytes());
+    out.extend_from_slice(&search_range.to_be_bytes());
     out.extend_from_slice(&log2.to_be_bytes());
-    out.extend_from_slice(&((n * 16 - pow * 16) as u16).to_be_bytes());
-    let mut offset = 12 + n * 16;
+    out.extend_from_slice(&range_shift.to_be_bytes());
+    let mut offset = 12usize.checked_add(n.checked_mul(16)?)?;
     for (tag, sum, data) in &tables {
         out.extend_from_slice(&tag.to_be_bytes());
         out.extend_from_slice(&sum.to_be_bytes());
-        out.extend_from_slice(&(offset as u32).to_be_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        offset += (data.len() + 3) & !3;
+        out.extend_from_slice(&u32::try_from(offset).ok()?.to_be_bytes());
+        out.extend_from_slice(&u32::try_from(data.len()).ok()?.to_be_bytes());
+        let padded = data.len().checked_add(3)? & !3;
+        offset = offset.checked_add(padded)?;
     }
     for (_, _, data) in &tables {
         out.extend_from_slice(data);
-        out.resize((out.len() + 3) & !3, 0);
+        let pad = (4 - (out.len() % 4)) % 4;
+        out.resize(out.len().checked_add(pad)?, 0);
     }
     Some(out)
 }
@@ -232,14 +256,45 @@ impl Sprite {
         let needle = format!("id=\"{id}\"");
         let at = self.src.find(&needle)?;
         let start = self.src[..at].rfind('<')?;
-        let tag: String = self.src[start + 1..].chars().take_while(|c| c.is_alphanumeric()).collect();
-        let close = format!("</{tag}>");
+        let tag: String = self.src[start + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == ':')
+            .collect();
+        if tag.is_empty() {
+            return None;
+        }
         let head_end = start + self.src[start..].find('>')?;
-        if self.src[..=head_end].ends_with("/>") {
+        if head_end <= at {
+            return None;
+        }
+        if self.src[start..=head_end].ends_with("/>") {
             return Some(&self.src[start..=head_end]);
         }
-        let end = head_end + self.src[head_end..].find(&close)? + close.len();
-        Some(&self.src[start..end])
+        let mut depth = 1usize;
+        let mut pos = head_end + 1;
+        let bytes = self.src.as_bytes();
+        while pos < self.src.len() {
+            let rel = self.src[pos..].find('<')?;
+            let lt = pos + rel;
+            let gt = lt + self.src[lt..].find('>')?;
+            let after_lt = &self.src[lt + 1..gt];
+            if let Some(rest) = after_lt.strip_prefix('/') {
+                if rest.trim() == tag {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(&self.src[start..=gt]);
+                    }
+                }
+            } else if let Some(rest) = after_lt.strip_prefix(&tag) {
+                let boundary = rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '/');
+                let self_closing = bytes[gt.saturating_sub(1)] == b'/';
+                if boundary && !self_closing {
+                    depth += 1;
+                }
+            }
+            pos = gt + 1;
+        }
+        None
     }
 
     pub fn svg(&self, id: &str, vars: &HashMap<&str, &str>) -> Option<String> {
@@ -247,7 +302,11 @@ impl Sprite {
         let head_end = sym.find('>')?;
         let head = &sym[..head_end];
         let view_box = head.split("viewBox=\"").nth(1)?.split('"').next()?;
-        let body = &sym[head_end + 1..sym.len() - "</symbol>".len()];
+        let body_end = sym.strip_suffix("</symbol>")?.len();
+        if head_end + 1 > body_end {
+            return None;
+        }
+        let body = &sym[head_end + 1..body_end];
         let mut defs = String::new();
         for part in body.split("url(#").skip(1) {
             let rid = part.split(')').next().unwrap_or("");
@@ -258,12 +317,16 @@ impl Sprite {
             }
         }
         let mut body = body.replace("currentColor", vars.get("currentColor").copied().unwrap_or("#fff"));
-        while let Some(at) = body.find("var(--") {
+        let mut cursor = 0usize;
+        for _ in 0..64 {
+            let Some(rel) = body[cursor..].find("var(--") else { break };
+            let at = cursor + rel;
             let end = at + body[at..].find(')')?;
             let inner = &body[at + 4..end];
             let (name, fallback) = inner.split_once(',').unwrap_or((inner, "#000"));
             let value = vars.get(name.trim()).copied().unwrap_or(fallback.trim()).to_string();
             body.replace_range(at..=end, &value);
+            cursor = at + value.len();
         }
         // Заливка корня — как у символа: без атрибута путь заливается чёрным, как в браузере.
         let fill = if head.contains("fill=\"none\"") { " fill=\"none\"" } else { "" };
@@ -286,5 +349,22 @@ mod tests {
         let s = Sprite::load(&mut a).unwrap();
         let svg = s.svg("addToPlaylist_xxs", &HashMap::new()).unwrap();
         assert!(svg.contains("<clipPath"));
+    }
+
+    #[test]
+    fn sprite_and_woff_reject_malformed_inputs_without_panicking() {
+        let s = Sprite {
+            src: r#"<svg><symbol id="self" viewBox="0 0 10 10"/><symbol id="nest" viewBox="0 0 10 10"><g id="g1"><g/><gradient/><g><path fill="var(--a, var(--b))"/></g></g></symbol></svg>"#.into(),
+        };
+        assert!(s.svg("self", &HashMap::new()).is_none());
+        let svg = s.svg("nest", &HashMap::new()).unwrap();
+        assert!(svg.contains("<path"));
+        assert!(s.element_by_id("g1").unwrap().ends_with("</g></g>"));
+
+        let mut bad_woff = vec![0u8; 44];
+        bad_woff[..4].copy_from_slice(b"wOFF");
+        assert!(woff_to_sfnt(&bad_woff).is_none()); // n == 0
+        bad_woff[12..14].copy_from_slice(&100u16.to_be_bytes());
+        assert!(woff_to_sfnt(&bad_woff).is_none()); // table dir past EOF
     }
 }

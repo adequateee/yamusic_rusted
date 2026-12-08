@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Длина кроссфейда, когда его включают в настройках.
 pub const CROSSFADE_SECS: u32 = 6;
@@ -13,20 +14,29 @@ pub const CROSSFADE_RANGE: std::ops::RangeInclusive<u32> = 1..=10;
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
-    /// Токен OAuth в памяти. На диске лежит только зашифрованным (`token_sealed`).
+    /// Токен OAuth в памяти. На диске лежит зашифрованным (`token_sealed`) или в `0o600`-файле (`token_plain`).
     #[serde(skip)]
     pub token: Option<String>,
     #[serde(skip)]
     pub refresh_token: Option<String>,
+    /// Значения, реально прочитанные из `*_sealed`, чтобы отличать временный сбой keyring от нового токена.
+    #[serde(skip)]
+    token_from_sealed: Option<String>,
+    #[serde(skip)]
+    refresh_from_sealed: Option<String>,
+    #[serde(skip)]
+    vk_token_from_sealed: Option<String>,
     /// Токены под DPAPI или в связке ключей Linux (src/secret.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     token_sealed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     refresh_sealed: Option<String>,
-    /// Токен открытым текстом: старый формат или Linux без связки ключей. Как только спрятать есть
-    /// куда, при запуске переносится туда.
+    /// Токен открытым текстом: старый формат, Android или Linux без связки ключей. Как только
+    /// спрятать есть куда, при запуске переносится в `*_sealed`.
     #[serde(rename = "token", skip_serializing_if = "Option::is_none")]
     token_plain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refresh_plain: Option<String>,
     /// Unix-время, когда токен истечёт.
     pub token_expires: Option<u64>,
     pub volume: f32,
@@ -80,13 +90,11 @@ pub struct Config {
     pub mini_pos: Option<[i32; 2]>,
     /// Горячие клавиши, которые поменял пользователь: действие → клавиши по ячейкам, "" — пусто.
     pub hotkeys: std::collections::BTreeMap<String, Vec<String>>,
-    /// Токен VK в памяти. На Windows/Linux он зашифрован, на Android хранится в app-private config.
+    /// Токен VK в памяти. На Windows/Linux с keyring зашифрован, иначе хранится в 0o600 config.json.
     #[serde(skip)]
     pub vk_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vk_token_sealed: Option<String>,
-    /// На Android токен хранится в закрытой папке приложения, как и токен Яндекса.
-    #[cfg(any(target_os = "android", test))]
     #[serde(skip_serializing_if = "Option::is_none")]
     vk_token_plain: Option<String>,
     /// Клиент VK, которым получен токен ("android" | "web"), чтобы совпадал User-Agent.
@@ -112,9 +120,13 @@ impl Default for Config {
         Config {
             token: None,
             refresh_token: None,
+            token_from_sealed: None,
+            refresh_from_sealed: None,
+            vk_token_from_sealed: None,
             token_sealed: None,
             refresh_sealed: None,
             token_plain: None,
+            refresh_plain: None,
             token_expires: None,
             volume: 0.6,
             discord_enabled: true,
@@ -150,7 +162,6 @@ impl Default for Config {
             hotkeys: Default::default(),
             vk_token: None,
             vk_token_sealed: None,
-            #[cfg(any(target_os = "android", test))]
             vk_token_plain: None,
             vk_client: "android".into(),
             vk_user_id: None,
@@ -176,6 +187,8 @@ struct Env {
 }
 
 static ENV: OnceLock<Env> = OnceLock::new();
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
+static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn noop_open(_: &str) -> Option<String> {
     None
@@ -252,21 +265,40 @@ impl Config {
             Err(_) => Config::default(),
         };
         let sec = secrets();
-        c.token = c.token_sealed.as_deref().and_then(sec.open);
-        c.refresh_token = c.refresh_sealed.as_deref().and_then(sec.open);
-        c.vk_token = c.vk_token_sealed.as_deref().and_then(sec.open);
-        #[cfg(target_os = "android")]
-        if c.vk_token.is_none() {
-            c.vk_token = c.vk_token_plain.clone().filter(|t| !t.trim().is_empty());
-        }
+        let mut need_save = false;
+
+        let load_secret = |sealed: &Option<String>, plain: &Option<String>, name: &str| -> (Option<String>, Option<String>, bool) {
+            let from_sealed = sealed.as_deref().and_then(sec.open);
+            let plain_val = plain.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+            let value = from_sealed.clone().or_else(|| plain_val.clone());
+            // Сохраняем при загрузке только если на диске лежит открытый токен И его реально можно убрать (уже запечатан или seal() сработал).
+            let migrate = match (&from_sealed, &plain_val) {
+                (Some(_), Some(_)) => true,
+                (None, Some(t)) => (sec.seal)(name, t).is_some(),
+                _ => false,
+            };
+            (value, from_sealed, migrate)
+        };
+
+        let (tok, tok_from, tok_mig) = load_secret(&c.token_sealed, &c.token_plain, "token");
+        c.token = tok;
+        c.token_from_sealed = tok_from;
+        need_save |= tok_mig;
+
+        let (ref_tok, ref_from, ref_mig) = load_secret(&c.refresh_sealed, &c.refresh_plain, "refresh");
+        c.refresh_token = ref_tok;
+        c.refresh_from_sealed = ref_from;
+        need_save |= ref_mig;
+
+        let (vk_tok, vk_from, vk_mig) = load_secret(&c.vk_token_sealed, &c.vk_token_plain, "vk_token");
+        c.vk_token = vk_tok;
+        c.vk_token_from_sealed = vk_from;
+        need_save |= vk_mig;
+
         if c.token.is_none() && c.token_sealed.is_some() {
             log("сохранённый токен не прочитался (другая учётная запись, связка ключей заперта или в ней нет записи?) — нужно войти заново");
         }
-        if let Some(plain) = c.token_plain.clone().filter(|t| !t.trim().is_empty()) {
-            if c.token.is_none() {
-                c.token = Some(plain.trim().to_string());
-            }
-            // Открытый токен с диска убираем сразу.
+        if need_save {
             c.save();
         }
         c
@@ -297,31 +329,73 @@ impl Config {
     }
 
     pub fn save(&self) {
+        let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _ = std::fs::create_dir_all(dir());
         let mut disk = self.clone();
-        // Токен не прочитался (связка ключей заперта) — запись о нём не трогаем, иначе после
-        // разблокировки входить придётся заново. Стирают её только forget_token и forget_refresh.
         let sec = secrets();
-        if let Some(t) = &self.token {
-            disk.token_sealed = (sec.seal)("token", t);
-        }
-        if let Some(t) = &self.refresh_token {
-            disk.refresh_sealed = (sec.seal)("refresh", t);
-        }
-        if let Some(t) = &self.vk_token {
-            disk.vk_token_sealed = (sec.seal)("vk_token", t);
-        }
-        #[cfg(target_os = "android")]
-        {
-            disk.vk_token_plain = if disk.vk_token_sealed.is_none() { self.vk_token.clone() } else { None };
-        }
-        // Спрятать некуда (Linux без связки ключей) — открытым текстом, в файле только для владельца.
-        disk.token_plain = if disk.token_sealed.is_none() { self.token.clone() } else { None };
+        Self::prepare_secret_for_disk(
+            &sec,
+            "token",
+            &self.token,
+            &self.token_from_sealed,
+            &mut disk.token_sealed,
+            &mut disk.token_plain,
+        );
+        Self::prepare_secret_for_disk(
+            &sec,
+            "refresh",
+            &self.refresh_token,
+            &self.refresh_from_sealed,
+            &mut disk.refresh_sealed,
+            &mut disk.refresh_plain,
+        );
+        Self::prepare_secret_for_disk(
+            &sec,
+            "vk_token",
+            &self.vk_token,
+            &self.vk_token_from_sealed,
+            &mut disk.vk_token_sealed,
+            &mut disk.vk_token_plain,
+        );
         if let Ok(s) = serde_json::to_string_pretty(&disk) {
             let path = dir().join("config.json");
-            let tmp = dir().join("config.json.tmp");
+            let seq = SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp = dir().join(format!("config.json.{}.{seq}.tmp", std::process::id()));
             if write_private(&tmp, s.as_bytes()).is_ok() {
-                let _ = std::fs::rename(&tmp, &path);
+                if std::fs::rename(&tmp, &path).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+
+    fn prepare_secret_for_disk(
+        sec: &Secrets,
+        name: &str,
+        value: &Option<String>,
+        from_sealed: &Option<String>,
+        sealed: &mut Option<String>,
+        plain: &mut Option<String>,
+    ) {
+        match value {
+            Some(t) => {
+                if let Some(s) = (sec.seal)(name, t) {
+                    *sealed = Some(s);
+                    *plain = None;
+                } else if from_sealed.as_deref() == Some(t.as_str()) && sealed.is_some() {
+                    // Временный сбой keyring для того же токена: оставляем прежнюю запись sealed.
+                    *plain = None;
+                } else {
+                    // Новый токен, а спрятать некуда: сбрасываем устаревший sealed и пишем в 0o600 plain.
+                    *sealed = None;
+                    *plain = Some(t.clone());
+                }
+            }
+            None => {
+                // Токен не прочитался (keyring заперт) — sealed не трогаем; очищают только forget_*.
+                *plain = None;
             }
         }
     }
@@ -329,21 +403,25 @@ impl Config {
     /// Выход или токен отозван: убрать и из памяти, и с диска.
     pub fn forget_token(&mut self) {
         self.token = None;
+        self.token_from_sealed = None;
         self.token_sealed = None;
+        self.token_plain = None;
         (secrets().forget)("token");
     }
 
     pub fn forget_refresh(&mut self) {
         self.refresh_token = None;
+        self.refresh_from_sealed = None;
         self.refresh_sealed = None;
+        self.refresh_plain = None;
         (secrets().forget)("refresh");
     }
 
     pub fn forget_vk_token(&mut self) {
         self.vk_token = None;
+        self.vk_token_from_sealed = None;
         self.vk_token_sealed = None;
-        #[cfg(any(target_os = "android", test))]
-        { self.vk_token_plain = None; }
+        self.vk_token_plain = None;
         self.vk_user_id = None;
         self.vk_name = None;
         (secrets().forget)("vk_token");
@@ -418,4 +496,20 @@ fn bad_value_resets_only_itself() {
     assert_eq!(c.crossfade_secs, 6);
     assert_eq!(c.volume, Config::default().volume);
     assert_eq!(c.eq_gains, Config::default().eq_gains);
+}
+
+#[cfg(test)]
+#[test]
+fn prepare_secret_does_not_keep_stale_sealed_for_new_token() {
+    let sec = Secrets::noop();
+    let mut sealed = Some("old_sealed".to_string());
+    let mut plain = None;
+    // Тот же токен, что был прочитан из sealed → при временном сбое seal() оставляем sealed.
+    Config::prepare_secret_for_disk(&sec, "token", &Some("same".into()), &Some("same".into()), &mut sealed, &mut plain);
+    assert_eq!(sealed.as_deref(), Some("old_sealed"));
+    assert_eq!(plain, None);
+    // Новый токен, а seal() недоступен → старый sealed сбрасывается, пишется plain.
+    Config::prepare_secret_for_disk(&sec, "token", &Some("new".into()), &Some("same".into()), &mut sealed, &mut plain);
+    assert_eq!(sealed, None);
+    assert_eq!(plain.as_deref(), Some("new"));
 }
