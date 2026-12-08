@@ -27,6 +27,13 @@ impl Engine {
             self.error("Войдите в VK Музыку");
             return;
         };
+        if self.vk_mix_seen.is_empty() {
+            if let Ok(text) = std::fs::read_to_string(crate::config::dir().join("vk-mix.json")) {
+                if let Ok(ids) = serde_json::from_str::<Vec<String>>(&text) {
+                    self.vk_mix_seen.extend(ids.into_iter().take(200));
+                }
+            }
+        }
         self.end_current(Some("skip"), true, "other_track");
         self.clear_queue();
         self.q.list = None;
@@ -75,6 +82,12 @@ impl Engine {
             }
             self.vk_mix_seen.insert(t.id.clone());
         }
+        let seen_dump: Vec<String> = self.vk_mix_seen.iter().take(200).cloned().collect();
+        let _ = self.bg.send(Box::new(move || {
+            if let Ok(json) = serde_json::to_string(&seen_dump) {
+                let _ = std::fs::write(crate::config::dir().join("vk-mix.json"), json);
+            }
+        }));
         if replace {
             self.q.queue.clear();
             self.q.returned = 0;
@@ -121,7 +134,6 @@ impl Engine {
     pub(super) fn on_batch(&mut self, b: Batch, replace: bool) {
         self.wave.batch_id = b.batch_id;
         self.wave.clone_pending = false;
-        self.wave.restore_last = None;
         if !b.session.is_empty() {
             let changed = b.session != self.wave.session;
             self.wave.session = b.session;
@@ -132,6 +144,7 @@ impl Engine {
                 self.wave.save_wave(&self.q.source, &self.uid, self.q.current.as_ref(), &self.bg);
             }
         }
+        self.wave.restore_last = None;
         self.merge_reactions(b.liked, Reaction::Like);
         if replace {
             self.prefetch = None;

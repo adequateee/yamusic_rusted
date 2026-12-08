@@ -434,13 +434,16 @@ impl WaveTracker {
     }
 
     pub fn remember_wave(&self, source: &Source, uid: &str, t: &Track, bg: &Sender<Job>) {
-        if source.station() == Some(self.played_station.as_str()) && !t.batch_id.is_empty() {
+        if source.station() == Some(self.played_station.as_str()) && !crate::vk_api::is_vk_track(&t.id) {
             self.save_wave_with(source, uid, Some(t.full_id()), bg);
         }
     }
 
     pub fn save_wave(&self, source: &Source, uid: &str, current: Option<&Track>, bg: &Sender<Job>) {
-        let last = current.filter(|t| !t.batch_id.is_empty()).map(|t| t.full_id());
+        let last = current
+            .filter(|t| !crate::vk_api::is_vk_track(&t.id))
+            .map(|t| t.full_id())
+            .or_else(|| self.restore_last.clone());
         self.save_wave_with(source, uid, last, bg);
     }
 
@@ -524,11 +527,47 @@ impl WaveTracker {
         } else if self.session.is_empty() {
             (WaveSession::New, if replace { Vec::new() } else { Self::rotor_queue(history, current) })
         } else if self.clone_pending {
-            (WaveSession::Clone(self.session.clone()), self.restore_last.clone().into_iter().collect())
+            let mut q: Vec<String> = self.restore_last.clone().into_iter().collect();
+            if let Some(c) = current.filter(|t| !crate::vk_api::is_vk_track(&t.id)) {
+                let id = c.full_id();
+                if !q.contains(&id) {
+                    q.push(id);
+                }
+            }
+            (WaveSession::Clone(self.session.clone()), q)
         } else {
             (WaveSession::Next(self.session.clone()), Self::rotor_queue(history, current))
         };
         let feedbacks = std::mem::take(&mut self.deferred);
         (session, queue, feedbacks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clone_request_includes_resumed_track_even_without_batch_id() {
+        let mut wt = WaveTracker {
+            played_station: WAVE.to_string(),
+            wave_restored: true,
+            session: "old-session".to_string(),
+            clone_pending: true,
+            restore_last: None,
+            ..Default::default()
+        };
+        let resumed = crate::api::parse_track(&serde_json::json!({
+            "id": 42,
+            "title": "Resumed",
+            "durationMs": 120000,
+            "albums": [{"id": 7, "title": "Alb"}]
+        }))
+        .unwrap();
+        assert!(resumed.batch_id.is_empty());
+
+        let (session, queue, _) = wt.next_batch_request(WAVE, "1", false, &[], Some(&resumed));
+        assert!(matches!(session, WaveSession::Clone(ref s) if s == "old-session"));
+        assert_eq!(queue, vec!["42:7".to_string()]);
     }
 }
