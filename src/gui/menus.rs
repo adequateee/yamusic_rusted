@@ -38,16 +38,19 @@ impl Ctx {
     pub(super) fn open_menu_for(self: &Rc<Self>, t: Track, x: f32, y: f32, below: bool) {
         let ui = self.ui();
         let icons = ui.global::<Icons>();
+        let is_vk = crate::vk_api::is_vk_track(&t.id);
         let liked = self.player.is_liked(&t.id);
         let current = self.player.state().track.is_some_and(|c| c.id == t.id);
         let mut items = vec![
             self.menu_entry("like", if liked { "Удалить из «Мне нравится»" } else { "Нравится" }, if liked { icons.get_m_liked() } else { icons.get_m_like() }, false),
-            self.menu_entry("trailer", "Трейлер", icons.get_m_trailer(), false),
-            self.menu_entry("vibe", "Моя волна по треку", icons.get_m_vibe(), false),
-            self.menu_entry("download", "Скачать", icons.get_m_download(), false),
-            self.menu_entry("next", "Играть следующим", icons.get_m_play_next(), false),
-            self.menu_entry("last", "Добавить в конец очереди", icons.get_m_play_last(), false),
         ];
+        if !is_vk {
+            items.push(self.menu_entry("trailer", "Трейлер", icons.get_m_trailer(), false));
+            items.push(self.menu_entry("vibe", "Моя волна по треку", icons.get_m_vibe(), false));
+        }
+        items.push(self.menu_entry("download", "Скачать", icons.get_m_download(), false));
+        items.push(self.menu_entry("next", "Играть следующим", icons.get_m_play_next(), false));
+        items.push(self.menu_entry("last", "Добавить в конец очереди", icons.get_m_play_last(), false));
         if current {
             let entry = if self.player.state().disliked {
                 self.menu_entry("dislike", "Убрать из «Не нравится»", icons.get_m_disliked(), false)
@@ -61,16 +64,18 @@ impl Ctx {
             items.push(self.menu_entry("lyrics", "Показать текст песни", icons.get_m_lyrics(), false));
         }
         items.push(self.menu_entry("share", "Поделиться", icons.get_m_share(), true));
-        if t.album_id.is_some() {
+        if !is_vk && t.album_id.is_some() {
             items.push(self.menu_entry("album", "Перейти к альбому", icons.get_m_album(), false));
         }
-        if !t.artist_list.is_empty() {
+        if !t.artist_list.is_empty() || !t.artists.is_empty() {
             items.push(self.menu_entry("artist", "Перейти к исполнителю", icons.get_m_artist(), false));
         }
         // Заголовок по типу (`track-modal.*-title`): глава, выпуск или трек.
         let about = if t.is_chapter() { "О главе" } else if t.is_episode() { "О выпуске" } else { "О треке" };
         items.push(self.menu_entry("info", about, icons.get_m_info(), false));
-        items.push(self.menu_entry("complain", "Сообщить о проблеме", icons.get_m_complain(), false));
+        if !is_vk {
+            items.push(self.menu_entry("complain", "Сообщить о проблеме", icons.get_m_complain(), false));
+        }
         self.st.borrow_mut().menu_track = Some(t);
         self.show_menu(items, x, y, below);
         self.load_menu_playlists();
@@ -80,6 +85,7 @@ impl Ctx {
     pub(super) fn open_vibe_menu(self: &Rc<Self>, x: f32, y: f32) {
         let s = self.player.state();
         let Some(t) = s.track.clone() else { return };
+        let is_vk = crate::vk_api::is_vk_track(&t.id);
         let ui = self.ui();
         let icons = ui.global::<Icons>();
         let mut items = Vec::new();
@@ -88,7 +94,7 @@ impl Ctx {
             let (text, icon) = if pinned { ("Открепить Мою волну", icons.get_m_pin_filled()) } else { ("Закрепить Мою волну", icons.get_m_pin()) };
             items.push(self.menu_entry("wave-pin", text, icon, false));
         }
-        if !t.is_nonmusic() {
+        if !is_vk && !t.is_nonmusic() {
             items.push(self.menu_entry("vibe", "Моя волна по треку", icons.get_m_vibe(), false));
         }
         let repeat_icon = if s.repeat == Repeat::One { icons.get_m_repeat_one() } else { icons.get_m_repeat() };
@@ -101,10 +107,10 @@ impl Ctx {
         items.push(self.menu_entry("wave-sound", "Настройки звука", icons.get_m_settings(), false));
         items.push(MenuEntry { divider: true, ..self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true) });
         items.push(self.menu_entry("share", "Поделиться", icons.get_m_share(), true));
-        if t.album_id.is_some() {
+        if !is_vk && t.album_id.is_some() {
             items.push(self.menu_entry("album", "Перейти к альбому", icons.get_m_album(), false));
         }
-        if !t.artist_list.is_empty() {
+        if !t.artist_list.is_empty() || !t.artists.is_empty() {
             items.push(self.menu_entry("artist", "Перейти к исполнителю", icons.get_m_artist(), false));
         }
         self.st.borrow_mut().menu_track = Some(t);
@@ -537,8 +543,9 @@ impl Ctx {
             }
             "artist" => {
                 if let Some(a) = t.artist_list.first() {
-                    self.ui().global::<App>().set_fullscreen(false);
-                    self.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
+                    self.open_artist(a);
+                } else if !t.artists.is_empty() {
+                    self.open_yandex_artist_by_name(&t.artists);
                 }
             }
             "info" => self.open_track_about(t),
