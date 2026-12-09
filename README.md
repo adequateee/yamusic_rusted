@@ -7,7 +7,7 @@
 [![GPL-3.0](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-GPL--3.0-2b2b30?labelColor=1c1c1f)](LICENSE)
 
 <p align="center">
-  <img src="docs/promo.gif" width="720" alt="Промо Яндекс Музыка Rusted v1.1.5 Kitsune: переключение Яндекс и VK Музыки, разделение на 6 стемов HTDemucs 6s с живым микшером, локальный анализатор BPM, тональности и хромаграммы, нативное выделение текста и сборки для Windows, Linux и Android">
+  <img src="docs/promo-v1.1.5.gif" width="720" alt="Промо Яндекс Музыка Rusted v1.1.5 Kitsune: переключение Яндекс и VK Музыки, разделение на 6 стемов HTDemucs 6s с живым микшером, локальный анализатор BPM, тональности и хромаграммы, нативное выделение текста и сборки для Windows, Linux и Android">
 </p>
 
 **Статус:** активный форк [yamusic-rs](https://github.com/SpolzerMod/yamusic-rs), актуальная версия в репозитории - `v1.1.5 (Kitsune Edition)`. Разделение треков на 6 стемов (`HTDemucs 6s`) находится в статусе тестирования. Распространяется по лицензии [GNU GPL-3.0-only](LICENSE).
@@ -142,7 +142,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\android\build.ps1 -Abi arm
 
 ### Пересборка промо-GIF (Remotion)
 
-Исходники промо-анимации [docs/promo.gif](docs/promo.gif) находятся в `tools/promo/` (требуется Node.js 20+):
+Исходники промо-анимации [docs/promo-v1.1.5.gif](docs/promo-v1.1.5.gif) находятся в `tools/promo/` (требуется Node.js 20+):
 
 ```bash
 cd tools/promo

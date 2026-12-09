@@ -25,7 +25,7 @@
   "scripts": {
     "dev": "remotion studio",
     "build": "remotion bundle",
-    "render:gif": "remotion render KitsunePromo ../../docs/promo.gif --codec=gif --every-nth-frame=2",
+    "render:gif": "remotion render KitsunePromo ../../docs/promo-v1.1.5.gif --codec=gif --every-nth-frame=2",
     "render:mp4": "remotion render KitsunePromo out/promo.mp4",
     "upgrade": "remotion upgrade",
     "lint": "eslint src && tsc"
