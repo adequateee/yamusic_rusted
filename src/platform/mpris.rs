@@ -78,7 +78,7 @@ async fn run(player: Player, on_event: impl Fn(Event) + 'static) -> mpris_server
         if pos.as_micros() < 0 {
             return;
         }
-        let matches = p.state().track.as_ref().is_some_and(|t| track_id(&t.id) == id);
+        let matches = p.state().track.as_ref().is_some_and(|t| track_id(&t.id) == *id);
         if matches {
             f(Event::Seek(secs(pos)));
         }

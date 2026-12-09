@@ -748,10 +748,10 @@ fn create_cpu_session(model_path: &Path) -> Result<ort::session::Session, String
 }
 
 fn create_session(model_path: &Path) -> Result<(ort::session::Session, StemProvider), String> {
-    let env = ensure_ort_env()?;
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     if !DML_FAILED.load(Ordering::Relaxed) {
         use ort::ep::directml::{DeviceFilter, PerformancePreference};
+        let env = ensure_ort_env()?;
         let try_dml = || -> ort::Result<ort::session::Session> {
             let mut builder = ort::session::Session::builder(env)?;
             builder = builder.with_memory_pattern(false)?;

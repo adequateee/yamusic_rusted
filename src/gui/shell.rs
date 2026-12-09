@@ -63,7 +63,7 @@ pub(super) fn full_repaint(ui: &AppWindow) {
 
 #[cfg(target_os = "linux")]
 thread_local! {
-    static LAST_CURSOR: std::cell::Cell<slint::LogicalPosition> = const { std::cell::Cell::new(slint::LogicalPosition::new(0.0, 0.0)) };
+    pub(super) static LAST_CURSOR: std::cell::Cell<slint::LogicalPosition> = const { std::cell::Cell::new(slint::LogicalPosition::new(0.0, 0.0)) };
 }
 
 /// Окно двигает и тянет за край сама система, и отпускание кнопки до Slint не доходит.
