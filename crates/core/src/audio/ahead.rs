@@ -56,9 +56,18 @@ impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
     }
 
     pub fn new_with_control(inner: S, output_rate: u32, control: Option<Arc<ReaderControl>>) -> Self {
+        Self::new_with_ahead(inner, output_rate, control, AHEAD)
+    }
+
+    pub fn new_with_ahead(
+        inner: S,
+        output_rate: u32,
+        control: Option<Arc<ReaderControl>>,
+        ahead: Duration,
+    ) -> Self {
         let (channels, total) = (inner.channels(), inner.total_duration());
         let per_sec = output_rate as usize * channels.max(1) as usize;
-        let (tx, rx) = sync_channel((per_sec * AHEAD.as_millis() as usize / 1000 / CHUNK).max(2));
+        let (tx, rx) = sync_channel((per_sec * ahead.as_millis() as usize / 1000 / CHUNK).max(2));
         // Очередь rodio делит бесконечный источник на короткие кадры. Пересчитываем
         // частоту до очереди, чтобы микшер не сбрасывал фазу на каждой границе.
         let resampler = Arc::new(Mutex::new(Resampler::new(inner, output_rate)));
@@ -201,7 +210,7 @@ const INPUT_CHUNK: usize = 256;
 ///
 /// Задержка фильтра в начале отбрасывается, в конце добирается тишиной, чтобы
 /// длина совпала с отношением частот. Перемотка сбрасывает состояние фильтра.
-struct Resampler<S> {
+pub(crate) struct Resampler<S> {
     source: S,
     sinc: Option<Async<f32>>,
     input_rate: u32,
@@ -223,7 +232,7 @@ struct Resampler<S> {
 }
 
 impl<S: Source<Item = f32>> Resampler<S> {
-    fn new(source: S, output_rate: u32) -> Self {
+    pub(crate) fn new(source: S, output_rate: u32) -> Self {
         let channels = usize::from(source.channels());
         let input_rate = source.sample_rate();
         let same = input_rate == output_rate || input_rate == 0 || output_rate == 0 || channels == 0;

@@ -620,17 +620,139 @@ component AudioInfoRow inherits Rectangle {
     }
 }
 
-export component AudioInfoPopup inherits Rectangle {
-    width: 328px;
-    height: 266px;
-    border-radius: 16px;
-    background: Theme.background-color-primary-enabled-popover;
-    border-width: 1px;
-    border-color: Theme.outline-color-primary-disabled;
-    drop-shadow-blur: 20px;
-    drop-shadow-offset-y: 1px;
-    drop-shadow-color: Theme.dark ? #0000007a : #0000003d;
-    TouchArea { }
+component StemSlider inherits Rectangle {
+    in property <float> value: 1;
+    in property <bool> dimmed;
+    callback changed(float);
+    height: 24px;
+    property <float> v: max(0, min(1, value));
+    property <length> pad: 6px;
+    property <length> track-w: max(1px, self.width - 2 * pad);
+
+    function set-from-x(x: length) {
+        root.changed(max(0, min(1, (x - root.pad) / root.track-w)));
+    }
+
+    Rectangle {
+        x: root.pad;
+        y: (parent.height - 4px) / 2;
+        width: root.track-w;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.controls-color-primary-default-disabled;
+    }
+    Rectangle {
+        x: root.pad;
+        y: (parent.height - 4px) / 2;
+        width: root.track-w * root.v;
+        height: 4px;
+        border-radius: 2px;
+        background: root.dimmed
+            ? Theme.controls-color-primary-text-enabled
+            : Theme.controls-color-primary-default-enabled;
+    }
+    Rectangle {
+        x: root.pad + root.track-w * root.v - 6px;
+        y: (parent.height - 12px) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        border-width: 1.5px;
+        border-color: root.dimmed
+            ? Theme.controls-color-primary-text-enabled
+            : Theme.controls-color-primary-default-enabled;
+        background: Theme.background-color-primary-enabled-popover;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.kind != PointerEventKind.down { return; }
+            if e.button == PointerEventButton.left {
+                root.set-from-x(self.mouse-x);
+            } else if e.button == PointerEventButton.right {
+                root.changed(1.0);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.set-from-x(self.mouse-x);
+            }
+        }
+    }
+}
+
+component StemChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 26px;
+    border-radius: 8px;
+    background: active
+        ? Theme.controls-color-primary-default-enabled
+        : (ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled);
+    animate background { duration: App.motion ? 120ms : 0ms; }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 11px;
+        font-weight: 600;
+        color: root.active ? #000000 : Theme.controls-color-primary-text-enabled-variant;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component StemActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 34px;
+    border-radius: 10px;
+    background: !enabled
+        ? Theme.surface-color-primary-enabled-list
+        : (primary
+            ? (ta.has-hover ? Theme.controls-color-primary-default-hovered : Theme.controls-color-primary-default-enabled)
+            : (ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled));
+    animate background { duration: App.motion ? 150ms : 0ms; }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: Theme.font-size-label-s;
+        font-weight: 600;
+        color: !root.enabled
+            ? Theme.controls-color-primary-text-disabled
+            : (root.primary ? #000000 : Theme.controls-color-primary-text-enabled-variant);
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component AudioInfoContent inherits Rectangle {
+    width: App.stems-panel-open ? 388px : 328px;
+    height: 318px + stems-block.height;
+    animate width { duration: App.motion ? 260ms : 0ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+    property <length> stems-target-h:
+        App.stems-status == "ready" ? 334px
+        : App.stems-status == "not-installed" ? 104px
+        : App.stems-status == "downloading" ? 108px
+        : App.stems-status == "running" ? 108px
+        : App.stems-status == "idle" ? (App.stems-can-extract ? 92px : 108px)
+        : App.stems-status == "failed" ? 112px
+        : 54px;
+    property <bool> any-solo: App.stems-solo[0] || App.stems-solo[1] || App.stems-solo[2] || App.stems-solo[3] || App.stems-solo[4] || App.stems-solo[5];
 
     Text {
         x: 20px;
@@ -705,7 +827,7 @@ export component AudioInfoPopup inherits Rectangle {
 
         property <[string]> notes: ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
         for v[i] in App.audio-chroma: Rectangle {
-            x: 15px + i * 22px;
+            x: (parent.width - 258px) / 2 + i * 22px;
             y: 26px;
             width: 16px;
             height: 52px;
@@ -732,6 +854,513 @@ export component AudioInfoPopup inherits Rectangle {
                 font-weight: i == App.audio-tonic ? 700 : 500;
                 color: i == App.audio-tonic ? Theme.controls-color-primary-default-enabled : Theme.controls-color-primary-text-enabled;
             }
+        }
+    }
+
+    // Кнопка раскрытия секции «Разделить на стемы» под хромаграммой.
+    Rectangle {
+        x: 20px;
+        y: 258px;
+        width: parent.width - 40px;
+        height: 36px;
+        border-radius: 10px;
+        background: stems-toggle-ta.has-hover
+            ? Theme.controls-color-secondary-default-hovered
+            : Theme.controls-color-secondary-default-enabled;
+        animate background { duration: App.motion ? 150ms : 0ms; }
+
+        // Векторная иконка слайдеров/микшера.
+        Path {
+            x: 12px;
+            y: 10px;
+            width: 16px;
+            height: 16px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            stroke: App.stems-active
+                ? Theme.controls-color-primary-default-enabled
+                : Theme.controls-color-primary-text-enabled-variant;
+            stroke-width: 1.5px;
+            MoveTo { x: 3; y: 2; } LineTo { x: 3; y: 14; }
+            MoveTo { x: 8; y: 2; } LineTo { x: 8; y: 14; }
+            MoveTo { x: 13; y: 2; } LineTo { x: 13; y: 14; }
+            MoveTo { x: 1.5; y: 5; } LineTo { x: 4.5; y: 5; }
+            MoveTo { x: 6.5; y: 10.5; } LineTo { x: 9.5; y: 10.5; }
+            MoveTo { x: 11.5; y: 6.5; } LineTo { x: 14.5; y: 6.5; }
+        }
+
+        Text {
+            x: 36px;
+            height: parent.height;
+            vertical-alignment: center;
+            text: T.t("Разделить на стемы");
+            font-size: Theme.font-size-label-s;
+            font-weight: 600;
+            color: Theme.controls-color-primary-text-enabled-variant;
+        }
+
+        if App.stems-active: Rectangle {
+            x: parent.width - 44px;
+            y: (parent.height - 7px) / 2;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: Theme.controls-color-primary-default-enabled;
+        }
+
+        Image {
+            x: parent.width - 30px;
+            y: (parent.height - 18px) / 2;
+            width: 18px;
+            height: 18px;
+            source: Icons.arrow-down;
+            colorize: Theme.controls-color-primary-text-enabled;
+            transform-rotation: App.stems-panel-open ? 180deg : 0deg;
+            animate transform-rotation { duration: App.motion ? 220ms : 0ms; easing: ease-out; }
+        }
+
+        stems-toggle-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { App.stems-panel-open = !App.stems-panel-open; }
+        }
+    }
+
+    // Раскрывающийся блок стемов (6 состояний).
+    stems-block := Rectangle {
+        x: 20px;
+        y: 304px;
+        width: parent.width - 40px;
+        height: App.stems-panel-open ? root.stems-target-h : 0px;
+        opacity: App.stems-panel-open ? 1 : 0;
+        clip: true;
+        animate height, opacity { duration: App.motion ? 260ms : 0ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+        // 1. NotInstalled
+        if App.stems-status == "not-installed": Rectangle {
+            width: parent.width;
+            height: 92px;
+            border-radius: 12px;
+            background: Theme.surface-color-primary-enabled-list;
+            Text {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                text: T.t("HTDemucs 6s · 6 стемов · ~95 МБ с рантаймом");
+                wrap: word-wrap;
+                font-size: 11px;
+                font-weight: 500;
+                color: Theme.controls-color-primary-text-enabled;
+            }
+            StemActionButton {
+                x: 12px;
+                y: 46px;
+                width: parent.width - 24px;
+                text: T.t("Скачать модель");
+                primary: true;
+                clicked => { App.stems-download(); }
+            }
+        }
+
+        // 2. Downloading
+        if App.stems-status == "downloading": Rectangle {
+            width: parent.width;
+            height: 96px;
+            border-radius: 12px;
+            background: Theme.surface-color-primary-enabled-list;
+            Text {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                text: App.stems-message;
+                overflow: elide;
+                font-size: 11px;
+                font-weight: 500;
+                color: Theme.controls-color-primary-text-enabled-variant;
+            }
+            Rectangle {
+                x: 12px;
+                y: 34px;
+                width: parent.width - 24px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.controls-color-primary-default-disabled;
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width * max(0, min(1, App.stems-progress));
+                    height: parent.height;
+                    border-radius: 3px;
+                    background: Theme.controls-color-primary-default-enabled;
+                }
+            }
+            StemActionButton {
+                x: 12px;
+                y: 50px;
+                width: parent.width - 24px;
+                text: T.t("Отмена");
+                clicked => { App.stems-cancel(); }
+            }
+        }
+
+        // 3. Idle
+        if App.stems-status == "idle": Rectangle {
+            width: parent.width;
+            height: App.stems-can-extract ? 80px : 96px;
+            border-radius: 12px;
+            background: Theme.surface-color-primary-enabled-list;
+            Rectangle {
+                x: 12px;
+                y: 10px;
+                width: prov-txt.preferred-width + 14px;
+                height: 20px;
+                border-radius: 6px;
+                background: Theme.controls-color-secondary-default-enabled;
+                prov-txt := Text {
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    text: App.stems-provider;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+            }
+            if !App.stems-can-extract: Text {
+                x: 12px;
+                y: 34px;
+                width: parent.width - 24px;
+                text: T.t("Треки длиннее 15 минут не поддерживаются");
+                font-size: 11px;
+                color: Theme.controls-color-primary-text-enabled;
+            }
+            StemActionButton {
+                x: 12px;
+                y: App.stems-can-extract ? 36px : 52px;
+                width: parent.width - 24px;
+                text: T.t("Разделить текущий трек");
+                primary: true;
+                enabled: App.stems-can-extract;
+                clicked => { App.stems-extract(); }
+            }
+        }
+
+        // 4. Running
+        if App.stems-status == "running": Rectangle {
+            width: parent.width;
+            height: 96px;
+            border-radius: 12px;
+            background: Theme.surface-color-primary-enabled-list;
+            Text {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                text: App.stems-message;
+                overflow: elide;
+                font-size: 11px;
+                font-weight: 500;
+                color: Theme.controls-color-primary-text-enabled-variant;
+            }
+            Rectangle {
+                x: 12px;
+                y: 34px;
+                width: parent.width - 24px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.controls-color-primary-default-disabled;
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width * max(0, min(1, App.stems-progress));
+                    height: parent.height;
+                    border-radius: 3px;
+                    background: Theme.controls-color-primary-default-enabled;
+                }
+            }
+            StemActionButton {
+                x: 12px;
+                y: 50px;
+                width: parent.width - 24px;
+                text: T.t("Отмена");
+                clicked => { App.stems-cancel(); }
+            }
+        }
+
+        // 5. Ready — живой 6-канальный микшер
+        if App.stems-status == "ready": Rectangle {
+            width: parent.width;
+            height: 322px;
+            border-radius: 12px;
+            background: Theme.surface-color-primary-enabled-list;
+
+            // Верхняя строка: «Стемы / Оригинал» + бейдж ускорителя.
+            Rectangle {
+                x: 12px;
+                y: 10px;
+                width: 176px;
+                height: 28px;
+                border-radius: 8px;
+                background: Theme.controls-color-secondary-default-enabled;
+                StemChip {
+                    x: 2px;
+                    y: 2px;
+                    width: 85px;
+                    height: 24px;
+                    text: T.t("Стемы");
+                    active: !App.stems-bypass;
+                    clicked => { App.stems-set-bypass(false); }
+                }
+                StemChip {
+                    x: 89px;
+                    y: 2px;
+                    width: 85px;
+                    height: 24px;
+                    text: T.t("Оригинал");
+                    active: App.stems-bypass;
+                    clicked => { App.stems-set-bypass(true); }
+                }
+            }
+            Rectangle {
+                x: parent.width - ready-prov.preferred-width - 26px;
+                y: 14px;
+                width: ready-prov.preferred-width + 14px;
+                height: 20px;
+                border-radius: 6px;
+                background: Theme.controls-color-secondary-default-enabled;
+                ready-prov := Text {
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    text: App.stems-provider;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: Theme.controls-color-primary-text-enabled;
+                }
+            }
+
+            // Пресеты: Все, Караоке, Акапелла, Минус ударные.
+            HorizontalLayout {
+                x: 12px;
+                y: 46px;
+                width: parent.width - 24px;
+                height: 26px;
+                spacing: 6px;
+                StemChip { text: T.t("Все"); horizontal-stretch: 1; clicked => { App.stems-preset(0); } }
+                StemChip { text: T.t("Караоке"); horizontal-stretch: 1.3; clicked => { App.stems-preset(1); } }
+                StemChip { text: T.t("Акапелла"); horizontal-stretch: 1.4; clicked => { App.stems-preset(2); } }
+                StemChip { text: T.t("Минус ударные"); horizontal-stretch: 1.9; clicked => { App.stems-preset(3); } }
+            }
+
+            // 6 каналов микшера.
+            property <[string]> stem-labels: [
+                T.t("Вокал"),
+                T.t("Ударные"),
+                T.t("Бас"),
+                T.t("Гитара"),
+                T.t("Пианино"),
+                T.t("Остальное"),
+            ];
+            for g[i] in App.stems-gains: row := Rectangle {
+                x: 12px;
+                y: 80px + i * 32px;
+                width: parent.width - 24px;
+                height: 28px;
+                property <bool> is-muted: App.stems-muted[i];
+                property <bool> is-solo: App.stems-solo[i];
+                property <bool> dimmed: App.stems-bypass || is-muted || (root.any-solo && !is-solo);
+
+                Text {
+                    x: 0;
+                    width: 72px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: stem-labels[i];
+                    overflow: elide;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: row.dimmed
+                        ? Theme.controls-color-primary-text-enabled
+                        : Theme.controls-color-primary-text-enabled-variant;
+                }
+
+                StemSlider {
+                    x: 74px;
+                    y: 2px;
+                    width: parent.width - 74px - 86px;
+                    value: g;
+                    dimmed: row.dimmed;
+                    changed(v) => { App.stems-set-gain(i, v); }
+                }
+
+                // Кнопка Mute (M)
+                Rectangle {
+                    x: parent.width - 80px;
+                    y: 3px;
+                    width: 24px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: row.is-muted
+                        ? #e5484d
+                        : (m-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled);
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        text: "M";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: row.is-muted ? #ffffff : Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    m-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { App.stems-toggle-mute(i); }
+                    }
+                }
+
+                // Кнопка Solo (S)
+                Rectangle {
+                    x: parent.width - 52px;
+                    y: 3px;
+                    width: 24px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: row.is-solo
+                        ? Theme.controls-color-primary-default-enabled
+                        : (s-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled);
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        text: "S";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: row.is-solo ? #000000 : Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    s-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { App.stems-toggle-solo(i); }
+                    }
+                }
+
+                // Экспорт одного стема
+                Rectangle {
+                    x: parent.width - 24px;
+                    y: 2px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 6px;
+                    background: dl-ta.has-hover ? Theme.controls-color-secondary-default-hovered : transparent;
+                    Icon {
+                        source: Icons.download-small;
+                        size: 16px;
+                        colorize: dl-ta.has-hover
+                            ? Theme.controls-color-primary-text-enabled-variant
+                            : Theme.controls-color-primary-text-enabled;
+                    }
+                    dl-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { App.stems-export(i); }
+                    }
+                }
+            }
+
+            // Нижняя строка: «Сброс» и «Сохранить все».
+            HorizontalLayout {
+                x: 12px;
+                y: 278px;
+                width: parent.width - 24px;
+                height: 34px;
+                spacing: 8px;
+                StemActionButton {
+                    text: T.t("Сброс");
+                    horizontal-stretch: 1;
+                    clicked => { App.stems-reset-mix(); }
+                }
+                StemActionButton {
+                    text: T.t("Сохранить все");
+                    primary: true;
+                    horizontal-stretch: 1.5;
+                    clicked => { App.stems-export(-1); }
+                }
+            }
+        }
+
+        // 6. Failed
+        if App.stems-status == "failed": Rectangle {
+            width: parent.width;
+            height: 100px;
+            border-radius: 12px;
+            background: Theme.surface-color-primary-enabled-list;
+            Text {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                height: 36px;
+                text: App.stems-error;
+                wrap: word-wrap;
+                overflow: elide;
+                font-size: 11px;
+                color: #ff6b6b;
+            }
+            StemActionButton {
+                x: 12px;
+                y: 54px;
+                width: parent.width - 24px;
+                text: App.stems-retry-download ? T.t("Скачать заново") : T.t("Повторить");
+                primary: true;
+                clicked => {
+                    if App.stems-retry-download {
+                        App.stems-download();
+                    } else {
+                        App.stems-extract();
+                    }
+                }
+            }
+        }
+
+        // Unsupported
+        if App.stems-status == "unsupported": Rectangle {
+            width: parent.width;
+            height: 42px;
+            border-radius: 12px;
+            background: Theme.surface-color-primary-enabled-list;
+            Text {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: T.t("Разделение на стемы недоступно на этой платформе");
+                font-size: 11px;
+                color: Theme.controls-color-primary-text-enabled;
+            }
+        }
+    }
+}
+
+export component AudioInfoPopup inherits Rectangle {
+    in property <length> available-height;
+    width: info.width;
+    height: min(available-height, info.height);
+    border-radius: 16px;
+    background: Theme.background-color-primary-enabled-popover;
+    border-width: 1px;
+    border-color: Theme.outline-color-primary-disabled;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.dark ? #0000007a : #0000003d;
+    TouchArea { }
+
+    Flickable {
+        content-width: self.width;
+        content-height: info.height;
+        interactive: self.content-height > self.height;
+        mouse-drag-pan-enabled: false;
+        info := AudioInfoContent {
+            x: 0;
+            y: 0;
         }
     }
 }

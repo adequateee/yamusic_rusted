@@ -5,6 +5,7 @@ mod loading;
 mod output;
 mod progress;
 mod reactions;
+mod stems;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,9 @@ use crate::audio::decode::Decoded;
 use crate::audio::eq::EqParams;
 use crate::audio::fade::FadeOut;
 use crate::audio::output::Output;
+#[cfg(feature = "stems")]
+use crate::audio::stem_types::StemProvider;
+use crate::audio::stem_types::{StemMixSnapshot, StemState};
 use crate::audio::stream::{Buf, ReaderControl};
 use crate::config::log;
 
@@ -84,6 +88,20 @@ pub(super) struct Engine {
     current_buf: Option<Arc<Buf>>,
     analysis_cache: HashMap<String, TrackAnalysis>,
     analysis_cancel: Option<(Arc<AtomicBool>, Arc<Buf>)>,
+    stem_state: StemState,
+    stem_mix: StemMixSnapshot,
+    #[cfg(feature = "stems")]
+    stem_bypass: bool,
+    #[cfg(feature = "stems")]
+    stem_provider: StemProvider,
+    #[cfg(feature = "stems")]
+    stem_buffers: Option<(String, Arc<crate::audio::stems::StemBuffers>)>,
+    #[cfg(feature = "stems")]
+    stem_gains: Arc<crate::audio::stems::StemGains>,
+    #[cfg(feature = "stems")]
+    stem_extract_cancel: Option<(Arc<AtomicBool>, Arc<Buf>)>,
+    #[cfg(feature = "stems")]
+    stem_download_cancel: Option<Arc<AtomicBool>>,
     vk_mix_seen: HashSet<String>,
     vk_mix_offset: usize,
     resume_at: Option<(String, f32)>,
@@ -118,6 +136,7 @@ impl Engine {
                 }
             })
             .expect("bg thread");
+        let (stem_state, _stem_provider) = stems::initial_stem_state();
         Engine {
             tx,
             bg,
@@ -147,6 +166,20 @@ impl Engine {
             current_buf: None,
             analysis_cache: HashMap::new(),
             analysis_cancel: None,
+            stem_state,
+            stem_mix: StemMixSnapshot::default(),
+            #[cfg(feature = "stems")]
+            stem_bypass: false,
+            #[cfg(feature = "stems")]
+            stem_provider: _stem_provider,
+            #[cfg(feature = "stems")]
+            stem_buffers: None,
+            #[cfg(feature = "stems")]
+            stem_gains: Arc::new(crate::audio::stems::StemGains::new()),
+            #[cfg(feature = "stems")]
+            stem_extract_cancel: None,
+            #[cfg(feature = "stems")]
+            stem_download_cancel: None,
             vk_mix_seen: HashSet::new(),
             vk_mix_offset: 0,
             resume_at: None,
@@ -189,6 +222,7 @@ impl Engine {
         }
         self.drop_audio();
         self.cancel_analysis();
+        self.cancel_all_stems();
     }
 
     pub(super) fn sh(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -230,6 +264,7 @@ impl Engine {
     fn reset(&mut self) {
         self.stop_audio();
         self.cancel_analysis();
+        self.clear_track_stems();
         self.gen += 1;
         self.wave.reset(self.api.clone(), &self.bg);
         self.q.reset();
@@ -286,6 +321,7 @@ impl Engine {
         let playing = self.loaded && !self.paused && self.sink().map(|s| !s.is_paused()).unwrap_or(false);
         let pos = if self.loaded { self.pos() } else { 0.0 };
         let upcoming = self.q.upcoming(30);
+        let stems_active = self.is_stems_active();
         let mut s = self.shared.lock().unwrap();
         s.playing = playing;
         s.paused = self.paused;
@@ -296,6 +332,9 @@ impl Engine {
         s.repeat = self.q.repeat;
         s.shuffle = self.q.shuffle;
         s.upcoming = upcoming;
+        s.stems_state = self.stem_state.clone();
+        s.stems_mix = self.stem_mix.clone();
+        s.stems_active = stems_active;
     }
 
     fn tick(&mut self) {
@@ -379,6 +418,26 @@ impl Engine {
     }
 
     fn replay(&mut self) -> bool {
+        #[cfg(feature = "stems")]
+        if let Some(buffers) = self.active_stem_buffers() {
+            if !self.ensure_audio() {
+                return false;
+            }
+            self.cancel_playback();
+            let mixer = crate::audio::stems::StemMixerSource::new(buffers, self.stem_gains.clone());
+            let src = self.source_with_ahead(mixer, None, Duration::ZERO, Duration::from_millis(50));
+            let vol = self.gain();
+            let Some((out, sink)) = &mut self.audio else { return false };
+            if out.broken() {
+                self.drop_audio();
+                return false;
+            }
+            *sink = out.sink();
+            sink.set_volume(vol);
+            sink.append(src);
+            sink.play();
+            return true;
+        }
         let Some(buf) = self.current_buf.clone() else { return false };
         if !self.ensure_audio() {
             return false;
@@ -531,6 +590,16 @@ impl Engine {
                     }
                 }
             }
+            #[cfg(feature = "stems")]
+            Msg::StemsDownloadProgress { stage, done, total } => self.on_stems_download_progress(stage, done, total),
+            #[cfg(feature = "stems")]
+            Msg::StemsDownloadFinished(res) => self.on_stems_download_finished(res),
+            #[cfg(feature = "stems")]
+            Msg::StemsExtractProgress { stage, done_chunks, total_chunks, progress } => {
+                self.on_stems_extract_progress(stage, done_chunks, total_chunks, progress);
+            }
+            #[cfg(feature = "stems")]
+            Msg::StemsExtractFinished { gen, track_id, res } => self.on_stems_extract_finished(gen, track_id, res),
             Msg::Audio { gen, res } => {
                 if gen == self.gen {
                     match res {
@@ -780,6 +849,16 @@ impl Engine {
                     }
                 }
             }
+            Cmd::StemsDownload => self.stems_download(),
+            Cmd::StemsCancel => self.stems_cancel(),
+            Cmd::StemsExtract => self.stems_extract(),
+            Cmd::StemsSetBypass(bypass) => self.stems_set_bypass(bypass),
+            Cmd::StemsSetGain(idx, val) => self.stems_set_gain(idx, val),
+            Cmd::StemsToggleMute(idx) => self.stems_toggle_mute(idx),
+            Cmd::StemsToggleSolo(idx) => self.stems_toggle_solo(idx),
+            Cmd::StemsResetMix => self.stems_reset_mix(),
+            Cmd::StemsPreset(preset) => self.stems_preset(preset),
+            Cmd::StemsExport { base_dir, stem, on_done } => self.stems_export(base_dir, stem, on_done),
         }
     }
 }

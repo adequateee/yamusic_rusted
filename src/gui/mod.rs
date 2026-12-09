@@ -472,6 +472,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             download: None,
             vk_qr_session: None,
             analysis_shown: None,
+            stems_shown: None,
             plays_sent: 0,
         }),
     });
@@ -1440,6 +1441,54 @@ fn register_extra(app: &App) {
                 }
             }
             c.apply_eq();
+        })
+    });
+    app.on_stems_download(|| with_ctx(|c| c.player.send(Cmd::StemsDownload)));
+    app.on_stems_cancel(|| with_ctx(|c| c.player.send(Cmd::StemsCancel)));
+    app.on_stems_extract(|| with_ctx(|c| c.player.send(Cmd::StemsExtract)));
+    app.on_stems_set_bypass(|b| with_ctx(|c| c.player.send(Cmd::StemsSetBypass(b))));
+    app.on_stems_set_gain(|i, v| {
+        if i >= 0 {
+            with_ctx(|c| c.player.send(Cmd::StemsSetGain(i as usize, v)));
+        }
+    });
+    app.on_stems_toggle_mute(|i| {
+        if i >= 0 {
+            with_ctx(|c| c.player.send(Cmd::StemsToggleMute(i as usize)));
+        }
+    });
+    app.on_stems_toggle_solo(|i| {
+        if i >= 0 {
+            with_ctx(|c| c.player.send(Cmd::StemsToggleSolo(i as usize)));
+        }
+    });
+    app.on_stems_reset_mix(|| with_ctx(|c| c.player.send(Cmd::StemsResetMix)));
+    app.on_stems_preset(|p| {
+        use yamusic_core::audio::stem_types::StemPreset;
+        let preset = match p {
+            1 => StemPreset::Karaoke,
+            2 => StemPreset::Acapella,
+            3 => StemPreset::NoDrums,
+            _ => StemPreset::All,
+        };
+        with_ctx(|c| c.player.send(Cmd::StemsPreset(preset)));
+    });
+    app.on_stems_export(|i| {
+        with_ctx(|c| {
+            let base_dir = music_dir(&c.st.borrow().cfg);
+            let stem = (i >= 0).then_some(i as usize);
+            c.player.send(Cmd::StemsExport {
+                base_dir,
+                stem,
+                on_done: Box::new(move |res| {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctx(|c| match res {
+                            Ok(path) => c.toast_saved(&path),
+                            Err(e) => c.toast(format!("Не удалось сохранить стемы: {e}")),
+                        });
+                    });
+                }),
+            });
         })
     });
     app.on_open_wave_settings(|| with_ctx(|c| c.open_wave_settings()));

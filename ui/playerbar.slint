@@ -176,17 +176,27 @@ export component PlayerBar inherits Rectangle {
             TransportButton { x: c + 72px; y: 24px; icon: App.repeat == 2 ? Icons.repeat-one : Icons.repeat; enabled: on && !App.nonmusic; active: App.repeat > 0; ink-hover: self.ink; clicked => { App.cycle-repeat(); } }
             BarButton { x: c + 120px; y: 18px; width: 44px; height: 44px; icon: App.liked ? Icons.liked : Icons.like; enabled: on; clicked => { App.like(); } }
 
-            // По высоте кнопок справа (y 24, 32 px): клик открывает BPM, тональность и хромаграмму.
+            // По высоте кнопок справа (y 24, 32 px): клик открывает BPM, тональность, хромаграмму и стемы.
             if on && App.track-format != "": Rectangle {
                 x: parent.width - 199px - self.width;
                 visible: self.x >= c + 172px;
                 y: 26px;
-                width: fmt-text.preferred-width + 16px;
+                width: fmt-text.preferred-width + (App.stems-active ? 28px : 16px);
                 height: 28px;
                 border-radius: 14px;
                 background: App.audio-info-open ? #ffffff24 : (fmt-ta.has-hover ? #ffffff14 : transparent);
                 animate background { duration: App.motion ? 150ms : 0ms; }
+                if App.stems-active: Rectangle {
+                    x: 8px;
+                    y: (parent.height - 6px) / 2;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.controls-color-primary-default-enabled;
+                }
                 fmt-text := Text {
+                    x: App.stems-active ? 19px : 8px;
+                    height: parent.height;
                     text: App.track-format;
                     vertical-alignment: center;
                     font-size: Theme.font-size-label-s;

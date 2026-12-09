@@ -267,14 +267,14 @@ export component AppWindow inherits Window {
         sound := SoundSettings { available-height: max(0px, sound-bottom - top); }
     }
 
-    // Карточка анализа звука (BPM, тональность, хромаграмма) над форматом трека.
+    // Карточка анализа звука (BPM, тональность, хромаграмма, стемы) над форматом трека.
     if App.audio-info-open && App.has-track: Fade {
         x: max(16px, min(parent.width - audio-info.width - 16px, parent.width - audio-info.width - 200px));
         y: sound-bottom - audio-info.height;
         width: audio-info.width;
         height: audio-info.height;
         rise: 8px;
-        audio-info := AudioInfoPopup { }
+        audio-info := AudioInfoPopup { available-height: max(0px, sound-bottom - top); }
     }
 
     // «О треке» (TrackAboutModalDesktop): панель справа на прозрачной подложке, клик мимо

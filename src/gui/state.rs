@@ -100,6 +100,13 @@ pub(super) struct State {
     pub(super) vk_qr_session: Option<crate::vk_auth::QrSession>,
     /// Кэш уже отправленного в UI анализа трека и формата, чтобы не обновлять модель каждые 200 мс.
     pub(super) analysis_shown: Option<(Option<crate::analyze::TrackAnalysis>, String)>,
+    /// Кэш уже отправленного в UI состояния стемов и микшера.
+    pub(super) stems_shown: Option<(
+        yamusic_core::audio::stem_types::StemState,
+        yamusic_core::audio::stem_types::StemMixSnapshot,
+        bool,
+        bool,
+    )>,
     pub(super) plays_sent: u64,
 }
 

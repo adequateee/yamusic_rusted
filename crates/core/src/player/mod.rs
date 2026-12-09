@@ -9,6 +9,9 @@ use crate::api::{Account, Batch, Res, Track, WAVE};
 use crate::audio::analyze::TrackAnalysis;
 use crate::audio::decode::Decoded;
 use crate::audio::eq::EqParams;
+use crate::audio::stem_types::{StemExportDone, StemMixSnapshot, StemPreset, StemState};
+#[cfg(feature = "stems")]
+use crate::audio::stem_types::StemProvider;
 use crate::audio::stream::{Buf, ReaderControl};
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Sender};
@@ -104,6 +107,12 @@ pub struct Shared {
     pub format: String,
     /// Результат анализа BPM, тональности и хромаграммы текущего трека.
     pub analysis: Option<TrackAnalysis>,
+    /// Состояние локального разделения трека на 6 стемов.
+    pub stems_state: StemState,
+    /// Текущие громкости и M/S 6-канального микшера стемов.
+    pub stems_mix: StemMixSnapshot,
+    /// Активен ли сейчас живой микшер стемов (готовые буферы и не включён байпас «Оригинал»).
+    pub stems_active: bool,
     /// Сколько прослушиваний принял сервер: по нему обновляется история.
     pub plays_sent: u64,
 }
@@ -152,6 +161,30 @@ pub enum Cmd {
     Leave(Sender<()>),
     /// Добавить/обновить клиент VK Музыки в движке (не трогая Яндекс-сессию).
     Vk(Option<crate::vk_api::VkApi>),
+    /// Скачать ONNX Runtime и модель BS-RoFormer-SW.
+    StemsDownload,
+    /// Отменить активное скачивание модели или разделение текущего трека.
+    StemsCancel,
+    /// Запустить разделение текущего трека на 6 стемов.
+    StemsExtract,
+    /// Переключить воспроизведение между «Стемы» (`false`) и «Оригинал» (`true`).
+    StemsSetBypass(bool),
+    /// Установить громкость стема (`0..6`, `0.0..=1.0`).
+    StemsSetGain(usize, f32),
+    /// Переключить Mute стема (`0..6`).
+    StemsToggleMute(usize),
+    /// Переключить Solo стема (`0..6`).
+    StemsToggleSolo(usize),
+    /// Сбросить микшер (все громкости 100%, снять M/S).
+    StemsResetMix,
+    /// Применить быстрый пресет микшера.
+    StemsPreset(StemPreset),
+    /// Экспортировать один стем (`Some(idx)`) или все 6 (`None`) в WAV.
+    StemsExport {
+        base_dir: std::path::PathBuf,
+        stem: Option<usize>,
+        on_done: StemExportDone,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -202,6 +235,18 @@ enum Msg {
     Audio { gen: u64, res: Res<Audio> },
     Prefetch { request: u64, key: PrefetchKey, res: Res<Audio> },
     Analysis { id: String, res: Option<TrackAnalysis> },
+    #[cfg(feature = "stems")]
+    StemsDownloadProgress { stage: String, done: u64, total: u64 },
+    #[cfg(feature = "stems")]
+    StemsDownloadFinished(Result<StemProvider, String>),
+    #[cfg(feature = "stems")]
+    StemsExtractProgress { stage: String, done_chunks: usize, total_chunks: usize, progress: f32 },
+    #[cfg(feature = "stems")]
+    StemsExtractFinished {
+        gen: u64,
+        track_id: String,
+        res: Result<(Arc<crate::audio::stems::StemBuffers>, StemProvider), String>,
+    },
     Resume { gen: u64, res: Res<Option<Resume>> },
     PlaySent,
     Shutdown,

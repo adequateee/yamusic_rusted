@@ -105,6 +105,7 @@ impl Ctx {
         }
         items.push(self.menu_entry("queue", "Открыть очередь", icons.get_queue(), false));
         items.push(self.menu_entry("wave-sound", "Настройки звука", icons.get_m_settings(), false));
+        items.push(self.menu_entry("wave-audio-info", "Анализ аудио", icons.get_m_info(), false));
         items.push(MenuEntry { divider: true, ..self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true) });
         items.push(self.menu_entry("share", "Поделиться", icons.get_m_share(), true));
         if !is_vk && t.album_id.is_some() {
@@ -377,11 +378,25 @@ impl Ctx {
                 return;
             }
             "wave-repeat" => return self.ui().global::<App>().invoke_cycle_repeat(),
-            "wave-sound" => return self.ui().global::<App>().set_eq_open(true),
+            "wave-sound" => {
+                let ui = self.ui();
+                let app = ui.global::<App>();
+                app.set_audio_info_open(false);
+                app.set_eq_open(true);
+                return;
+            }
+            "wave-audio-info" => {
+                let ui = self.ui();
+                let app = ui.global::<App>();
+                app.set_eq_open(false);
+                app.set_audio_info_open(true);
+                return;
+            }
             _ => {}
         }
         if let Some(idx) = id.strip_prefix("go-artist:").and_then(|s| s.parse::<usize>().ok()) {
-            if let Some(a) = self.st.borrow().menu_track.as_ref().and_then(|t| t.artist_list.get(idx)).cloned() {
+            let artist = self.st.borrow().menu_track.as_ref().and_then(|t| t.artist_list.get(idx)).cloned();
+            if let Some(a) = artist {
                 self.open_artist(&a);
             }
             return;

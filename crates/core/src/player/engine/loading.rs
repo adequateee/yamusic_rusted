@@ -46,6 +46,7 @@ impl Engine {
         self.gen += 1;
         self.loaded = false;
         self.cancel_analysis();
+        self.clear_track_stems();
         self.wave.listen = None;
         self.current_buf = None;
         let Some(t) = self.q.current.clone() else { return };

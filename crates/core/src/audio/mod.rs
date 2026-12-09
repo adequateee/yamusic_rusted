@@ -7,4 +7,9 @@ pub mod eq;
 pub mod fade;
 pub mod flac;
 pub mod output;
+pub mod stem_types;
+#[cfg(feature = "stems")]
+pub mod stems;
+#[cfg(feature = "stems")]
+pub mod stft;
 pub mod stream;

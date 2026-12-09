@@ -121,9 +121,12 @@ pub fn open_url(url: &str) {
     }
 }
 
-/// Открыть папку файла в файловом менеджере.
+/// Открыть папку в файловом менеджере (если передана директория) или папку файла.
 pub fn reveal_file(path: &str) {
-    if let Some(dir) = std::path::Path::new(path).parent() {
+    let p = std::path::Path::new(path);
+    if p.is_dir() {
+        open_url(&p.to_string_lossy());
+    } else if let Some(dir) = p.parent() {
         open_url(&dir.to_string_lossy());
     }
 }

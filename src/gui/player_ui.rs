@@ -48,6 +48,7 @@ impl Ctx {
         app.set_position(s.position);
         app.set_track_format(s.format.as_str().into());
         self.sync_audio_analysis(&app, &s, started);
+        self.sync_stems(&app, &s, started);
         app.set_duration(s.duration);
         app.set_volume(s.volume);
         app.set_shuffle(s.shuffle);
@@ -167,6 +168,135 @@ impl Ctx {
         let chroma: Vec<f32> = a.as_ref().map(|x| x.chroma.to_vec()).unwrap_or_else(|| vec![0.0; 12]);
         app.set_audio_chroma(ModelRc::from(Rc::new(VecModel::from(chroma))));
         self.st.borrow_mut().analysis_shown = Some(cur);
+    }
+
+    pub(super) fn sync_stems(self: &Rc<Self>, app: &App<'_>, s: &crate::player::Shared, started: bool) {
+        use yamusic_core::audio::stem_types::{StemState, MAX_STEM_DURATION_SECS};
+
+        let can_extract = started
+            && s.track
+                .as_ref()
+                .is_some_and(|t| t.duration_ms <= MAX_STEM_DURATION_SECS * 1000);
+        let cur = (s.stems_state.clone(), s.stems_mix.clone(), s.stems_active && started, can_extract);
+        if self.st.borrow().stems_shown.as_ref() == Some(&cur) {
+            return;
+        }
+        let (state, mix, active, can_extract) = &cur;
+        app.set_stems_active(*active);
+        app.set_stems_can_extract(*can_extract);
+
+        match state {
+            StemState::Unsupported => {
+                app.set_stems_status("unsupported".into());
+                app.set_stems_bypass(false);
+                app.set_stems_progress(0.0);
+                app.set_stems_message(SharedString::new());
+                app.set_stems_error(SharedString::new());
+                app.set_stems_retry_download(false);
+            }
+            StemState::NotInstalled => {
+                app.set_stems_status("not-installed".into());
+                app.set_stems_bypass(false);
+                app.set_stems_progress(0.0);
+                app.set_stems_message(SharedString::new());
+                app.set_stems_error(SharedString::new());
+                app.set_stems_retry_download(false);
+            }
+            StemState::Downloading { stage, done_bytes, total_bytes } => {
+                app.set_stems_status("downloading".into());
+                app.set_stems_bypass(false);
+                let progress = if *total_bytes > 0 {
+                    (*done_bytes as f32 / *total_bytes as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                app.set_stems_progress(progress);
+                let msg = if *total_bytes > 0 {
+                    let done_mb = *done_bytes as f64 / (1024.0 * 1024.0);
+                    let total_mb = *total_bytes as f64 / (1024.0 * 1024.0);
+                    let pct = (progress * 100.0).round() as u32;
+                    format!("{stage} {done_mb:.1} / {total_mb:.1} МБ ({pct}%)")
+                } else {
+                    stage.clone()
+                };
+                app.set_stems_message(msg.into());
+                app.set_stems_error(SharedString::new());
+                app.set_stems_retry_download(false);
+            }
+            StemState::Idle { provider } => {
+                app.set_stems_status("idle".into());
+                app.set_stems_provider(provider.label().into());
+                app.set_stems_bypass(false);
+                app.set_stems_progress(0.0);
+                app.set_stems_message(SharedString::new());
+                app.set_stems_error(SharedString::new());
+                app.set_stems_retry_download(false);
+            }
+            StemState::Running { stage, done_chunks, total_chunks, progress } => {
+                app.set_stems_status("running".into());
+                app.set_stems_bypass(false);
+                app.set_stems_progress(progress.clamp(0.0, 1.0));
+                let msg = if *total_chunks > 0 {
+                    format!("{stage}: чанк {done_chunks} / {total_chunks}")
+                } else {
+                    stage.clone()
+                };
+                app.set_stems_message(msg.into());
+                app.set_stems_error(SharedString::new());
+                app.set_stems_retry_download(false);
+            }
+            StemState::Ready { provider, bypass, .. } => {
+                app.set_stems_status("ready".into());
+                app.set_stems_provider(provider.label().into());
+                app.set_stems_bypass(*bypass);
+                app.set_stems_progress(1.0);
+                app.set_stems_message(SharedString::new());
+                app.set_stems_error(SharedString::new());
+                app.set_stems_retry_download(false);
+            }
+            StemState::Failed { message, retry_download } => {
+                app.set_stems_status("failed".into());
+                app.set_stems_bypass(false);
+                app.set_stems_error(message.as_str().into());
+                app.set_stems_retry_download(*retry_download);
+            }
+        }
+
+        // Обновляем модели ползунков и кнопок M/S in-place через set_row_data, чтобы не срывать drag.
+        let gains_model = app.get_stems_gains();
+        if gains_model.row_count() == mix.gains.len() {
+            for (i, &val) in mix.gains.iter().enumerate() {
+                if gains_model.row_data(i) != Some(val) {
+                    gains_model.set_row_data(i, val);
+                }
+            }
+        } else {
+            app.set_stems_gains(ModelRc::from(Rc::new(VecModel::from(mix.gains.to_vec()))));
+        }
+
+        let muted_model = app.get_stems_muted();
+        if muted_model.row_count() == mix.muted.len() {
+            for (i, &val) in mix.muted.iter().enumerate() {
+                if muted_model.row_data(i) != Some(val) {
+                    muted_model.set_row_data(i, val);
+                }
+            }
+        } else {
+            app.set_stems_muted(ModelRc::from(Rc::new(VecModel::from(mix.muted.to_vec()))));
+        }
+
+        let solo_model = app.get_stems_solo();
+        if solo_model.row_count() == mix.solo.len() {
+            for (i, &val) in mix.solo.iter().enumerate() {
+                if solo_model.row_data(i) != Some(val) {
+                    solo_model.set_row_data(i, val);
+                }
+            }
+        } else {
+            app.set_stems_solo(ModelRc::from(Rc::new(VecModel::from(mix.solo.to_vec()))));
+        }
+
+        self.st.borrow_mut().stems_shown = Some(cur);
     }
 
 

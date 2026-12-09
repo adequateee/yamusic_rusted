@@ -475,10 +475,14 @@ pub fn open_url(url: &str) {
     }
 }
 
-/// Открыть папку файла в проводнике и выделить его.
+/// Открыть папку в проводнике (если передана директория) или выделить файл в его папке.
 pub fn reveal_file(path: &str) {
     use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+    if std::path::Path::new(path).is_dir() {
+        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("\"{path}\"")).spawn();
+    } else {
+        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+    }
 }
 
 /// Отдать системе память, которую процесс сейчас не трогает (в основном —

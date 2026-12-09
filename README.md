@@ -16,7 +16,7 @@
 
 </div>
 
-**Яндекс Музыка Rusted** (`v1.1.3 (Kitsune)`) - активный форк [yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) на Rust с интерфейсом на [Slint 1.19.1](https://slint.dev) и программным рендером [Skia](https://skia.org) на CPU. Вместо официального Electron-клиента (7 процессов и сотни мегабайт ОЗУ) приложение собирается в один файл `~28.7 МБ` для Windows (`yamusic_rusted.exe`) и `~9.2 МБ` APK для Android (`arm64-v8a`), работая в одном процессе.
+**Яндекс Музыка Rusted** (`v1.1.5 (Kitsune)`) - активный форк [yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) на Rust с интерфейсом на [Slint 1.19.1](https://slint.dev) и программным рендером [Skia](https://skia.org) на CPU. Вместо официального Electron-клиента (7 процессов и сотни мегабайт ОЗУ) приложение собирается в один файл `~28.7 МБ` для Windows (`yamusic_rusted.exe`) и `~9.2 МБ` APK для Android (`arm64-v8a`), работая в одном процессе.
 
 > [!IMPORTANT]
 > Это неофициальный клиент. Проект не связан с Яндексом и ВКонтакте и не поддерживается ими; все права на названия и товарные знаки принадлежат их владельцам.
@@ -46,7 +46,7 @@
 - **Локальный анализатор BPM, тональности и хромаграммы:** фоновый поток декодирует до 75 с трека в моно 22.05 кГц (кэш в памяти до 128 треков), считает темп (4-уровневый DWT Daubechies D4 + автокорреляция), тональность (Krumhansl-Schmuckler) и 12-полосную хромаграмму (`C..B`). Карточка **«Анализ аудио»** открывается по клику на бейдж формата (`FLAC`, `MP3 320`, `AAC`) в нижней панели.
 - **Выделение текста и копирование обложек:** браузерное выделение мышью на любых экранах, `Ctrl+C` (включая русскую раскладку), ПКМ -> **«Копировать»** и ПКМ по картинкам -> **«Скопировать изображение»**. Патчи `i-slint-core` и `i-slint-compiler` вынесены в отдельный репозиторий [yamusic-slint-patch](https://github.com/adequateee/yamusic-slint-patch) и подключены через `[patch.crates-io]`.
 - **Android-версия (`arm64-v8a`):** мобильный клиент на общем ядре `yamusic-core` с QR-входом VK, системными панелями Android 15+, адаптивной иконкой Kitsune и скачиванием альбомов Яндекса.
-- **Прочие удобства:** регулировка громкости колесом мыши (на панели плеера, в мини-плеере и на волне), автосброс кэша иконки Windows (`SHChangeNotify`) при автообновлении, брендинг и иконка **Kitsune Edition** (`v1.1.3`), собственный Discord Rich Presence («Яндекс Музыка Rusted» со ссылками и иконками для Яндекса и VK).
+- **Прочие удобства:** регулировка громкости колесом мыши (на панели плеера, в мини-плеере и на волне), автосброс кэша иконки Windows (`SHChangeNotify`) при автообновлении, брендинг и иконка **Kitsune Edition** (`v1.1.5`), собственный Discord Rich Presence («Яндекс Музыка Rusted» со ссылками и иконками для Яндекса и VK).
 
 ## Основные возможности
 
@@ -131,7 +131,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\android\build.ps1 -Abi arm
 
 ## English summary
 
-**Yandex Music Rusted · Kitsune Edition** (`v1.1.3`) is an unofficial native **Yandex Music + VK Music** client written in Rust (Slint 1.19.1 + CPU Skia) for Windows, Linux, and Android. It replaces the multi-process Electron desktop app with a single `~28.7 MB` Windows executable (`yamusic_rusted.exe`) and a `~9.2 MB` Android APK (`arm64-v8a`).
+**Yandex Music Rusted · Kitsune Edition** (`v1.1.5`) is an unofficial native **Yandex Music + VK Music** client written in Rust (Slint 1.19.1 + CPU Skia) for Windows, Linux, and Android. It replaces the multi-process Electron desktop app with a single `~28.7 MB` Windows executable (`yamusic_rusted.exe`) and a `~9.2 MB` Android APK (`arm64-v8a`).
 
 - **Two sources in one app:** Yandex / VK switcher, QR-code VK ID login (+ 6-digit OTP) with no embedded browser, endless **VK Mix**, sidebar VK playlist pins, VK/Yandex lyrics, and missing VK cover lookup (`Yandex -> Deezer -> iTunes`).
 - **Local DSP audio analyzer:** background analysis of up to 75 s of audio for **BPM** (4-level Daubechies D4 DWT + autocorrelation), **musical key** (Krumhansl-Schmuckler), and a 12-bin **chromagram** accessible from the player format badge.

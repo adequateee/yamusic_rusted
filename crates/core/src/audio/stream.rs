@@ -238,6 +238,12 @@ impl Buf {
         self.state.lock().unwrap().done
     }
 
+    /// Текущий прогресс загрузки: `(скачано байт, всего байт если известно, завершено)`.
+    pub fn progress(&self) -> (u64, Option<u64>, bool) {
+        let st = self.state.lock().unwrap();
+        (st.have, st.len, st.done)
+    }
+
     /// Ждёт, пока придёт больше `pos` байтов или загрузка закончится.
     fn wait_past(
         &self,

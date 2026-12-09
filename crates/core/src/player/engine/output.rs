@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rodio::{Sink, Source as _};
+use rodio::Sink;
 
 use crate::audio::ahead::Ahead;
 use crate::audio::decode::Decoded;
@@ -171,10 +171,21 @@ impl Engine {
         control: Option<Arc<ReaderControl>>,
         fade_in: Duration,
     ) -> impl rodio::Source<Item = f32> + Send + 'static {
+        self.source_with_ahead(src, control, fade_in, Duration::from_millis(250))
+    }
+
+    /// Обобщённый источник с настраиваемой глубиной упреждающего буфера (`Ahead`).
+    pub(super) fn source_with_ahead<S: rodio::Source<Item = f32> + Send + 'static>(
+        &mut self,
+        src: S,
+        control: Option<Arc<ReaderControl>>,
+        fade_in: Duration,
+        ahead: Duration,
+    ) -> impl rodio::Source<Item = f32> + Send + 'static {
         self.fade_out = Arc::default();
         let rate = self.audio.as_ref().map_or_else(|| src.sample_rate(), |(out, _)| out.sample_rate());
         let eq = Eq::new(src, self.eq.clone());
-        Fade::new(Ahead::new_with_control(eq, rate, control), fade_in, self.fade_out.clone())
+        Fade::new(Ahead::new_with_ahead(eq, rate, control, ahead), fade_in, self.fade_out.clone())
     }
 
     pub(super) fn crossfade_due(&self) -> bool {
@@ -293,6 +304,44 @@ impl Engine {
     }
 
     pub(super) fn restore_at(&mut self, pos: f32) -> bool {
+        #[cfg(feature = "stems")]
+        if let Some(buffers) = self.active_stem_buffers() {
+            if !self.ensure_audio() {
+                return false;
+            }
+            self.cancel_playback();
+            let mixer = crate::audio::stems::StemMixerSource::new(buffers, self.stem_gains.clone());
+            let src = self.source_with_ahead(mixer, None, Duration::ZERO, Duration::from_millis(50));
+            let (vol, paused) = (self.gain(), self.paused);
+            {
+                let Some((out, sink)) = &mut self.audio else { return false };
+                if out.broken() {
+                    self.drop_audio();
+                    return false;
+                }
+                *sink = out.sink();
+                sink.pause();
+                sink.set_volume(vol);
+                sink.append(src);
+            }
+            if pos > 0.0 {
+                if let Err(e) = self.seek_sink(Duration::from_secs_f32(pos)) {
+                    log(format!("seek: {e:?}"));
+                }
+                if self.audio.is_none() {
+                    return false;
+                }
+            }
+            if !paused {
+                if let Some(sink) = self.live_sink() {
+                    sink.play();
+                } else {
+                    return false;
+                }
+            }
+            self.held_pos = None;
+            return true;
+        }
         let Some(buf) = self.current_buf.clone() else { return false };
         let (reader, ctrl) = buf.controlled_reader();
         let Ok(src) = Decoded::open(reader) else { return false };
