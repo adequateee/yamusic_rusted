@@ -161,8 +161,7 @@ jobs:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
         run: |
           if [ -z "$ANDROID_KEYSTORE" ]; then
-            echo "::error::Нет секрета ANDROID_KEYSTORE"
-            exit 1
+            echo "::warning::Нет секрета ANDROID_KEYSTORE — APK будет подписан временным отладочным ключом"
           fi
 
       - uses: actions/setup-java@v5

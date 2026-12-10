@@ -1515,6 +1515,7 @@ mod tests {
             .unwrap()
             .commit_from_file(&model_path)
             .unwrap();
+        #[cfg_attr(not(windows), allow(unused_variables))]
         let cpu_stems = run_with(&mut cpu_sess, "CPU");
         drop(cpu_sess);
 
