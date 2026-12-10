@@ -926,7 +926,13 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     // Задаём целевой физический размер напрямую из стабильного логического размера и
     // ограничиваем его рабочей областью монитора.
     #[cfg(windows)]
-    let dpi_anchor: Rc<RefCell<(Option<(f32, f32)>, Option<Instant>)>> = Rc::new(RefCell::new((None, None)));
+    #[derive(Default)]
+    struct DpiAnchor {
+        logical: Option<(f32, f32)>,
+        changed_at: Option<Instant>,
+    }
+    #[cfg(windows)]
+    let dpi_anchor = Rc::new(RefCell::new(DpiAnchor::default()));
     #[cfg(windows)]
     let dpi_anchor_ev = dpi_anchor.clone();
     ui.window().on_winit_window_event(move |_w, ev| {
@@ -981,12 +987,12 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 if !is_max && !is_mini {
                     let mut st = dpi_anchor_ev.borrow_mut();
                     let old_sf = _w.scale_factor().max(0.5);
-                    let (lw, lh) = st.0.unwrap_or_else(|| {
+                    let (lw, lh) = st.logical.unwrap_or_else(|| {
                         let s = _w.size();
                         ((s.width as f32 / old_sf).max(960.0), (s.height as f32 / old_sf).max(640.0))
                     });
-                    st.0 = Some((lw, lh));
-                    st.1 = Some(Instant::now());
+                    st.logical = Some((lw, lh));
+                    st.changed_at = Some(Instant::now());
                     let (l, t, r, b) = sys::work_area(_w);
                     let max_w = ((r - l).max(960)) as u32;
                     let max_h = ((b - t).max(640)) as u32;
@@ -1020,7 +1026,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                     let is_mini = CTX.with(|c| c.borrow().as_ref().is_some_and(|c| c.ui().global::<App>().get_mini()));
                     if !is_mini {
                         let mut st = dpi_anchor_ev.borrow_mut();
-                        let cooling = st.1.is_some_and(|t| t.elapsed() < Duration::from_millis(450));
+                        let cooling = st.changed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(450));
                         if !cooling {
                             let sf = sys::scale(_w).max(0.5);
                             let (l, t, r, b) = sys::work_area(_w);
@@ -1028,7 +1034,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                             let max_h = (b - t).max(640) as f32 / sf;
                             let lw = (size.width as f32 / sf).clamp(960.0, max_w);
                             let lh = (size.height as f32 / sf).clamp(640.0, max_h);
-                            st.0 = Some((lw, lh));
+                            st.logical = Some((lw, lh));
                         }
                     }
                 }
