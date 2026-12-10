@@ -1,12 +1,11 @@
-# Каждый push и PR: clippy, тесты и сборки в артефактах: exe для Windows, .deb, .rpm и
-# AppImage для Linux (x86_64 и aarch64), APK для Android. Тег v* (например v1.0.1): то же
-# и релиз со всеми файлами. Его создаёт отдельное задание после всех сборок. Встроенная
-# обновлялка на Windows ищет в релизе yamusic_rusted.exe, на Android — APK.
+# Тег v* (например v1.1.7), PR или ручной запуск: clippy, тесты и сборки в артефактах:
+# exe для Windows, .deb, .rpm и AppImage для Linux (x86_64 и aarch64), APK для Android.
+# По тегу v* после всех сборок публикуется релиз со всеми файлами. Встроенная обновлялка
+# на Windows ищет в релизе yamusic_rusted.exe, на Android — APK.
 name: Сборка
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
