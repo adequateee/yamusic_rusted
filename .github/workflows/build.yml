@@ -11,19 +11,32 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Отменяем устаревшие прогоны на ветках и PR, но никогда не отменяем релизные теги.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Тег совпадает с версией в Cargo.toml
+      - name: Тег совпадает с версией в манифестах
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
-          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Тег $GITHUB_REF_NAME, а в Cargo.toml версия $v"
+          tag="${GITHUB_REF_NAME#v}"
+          for f in Cargo.toml crates/core/Cargo.toml android/Cargo.toml; do
+            v=$(grep -m1 '^version' "$f" | cut -d'"' -f2)
+            if [ "$v" != "$tag" ]; then
+              echo "::error::Тег $GITHUB_REF_NAME, а в $f версия $v"
+              exit 1
+            fi
+          done
+          av=$(grep -m1 'android:versionName=' android/AndroidManifest.xml | cut -d'"' -f2)
+          if [ "$av" != "$tag" ]; then
+            echo "::error::Тег $GITHUB_REF_NAME, а в android/AndroidManifest.xml версия $av"
             exit 1
           fi
 
@@ -148,8 +161,8 @@ jobs:
           path: ${{ steps.pkg.outputs.rpm }}
           archive: false
 
-  # APK для телефонов (arm64-v8a, Android 8+). Ключ выпуска лежит в секретах репозитория,
-  # без него по тегу сборка падает: APK с другой подписью не встанет поверх уже установленного.
+  # APK для телефонов (arm64-v8a, Android 8+). Если в секретах репозитория задан
+  # ANDROID_KEYSTORE, подписывается им; иначе tools/apk.sh использует временный ключ.
   android:
     runs-on: ubuntu-22.04
     steps:
@@ -213,13 +226,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          prev=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          prev=$(gh release list --limit 5 --json tagName --jq "[.[] | select(.tagName != \"$GITHUB_REF_NAME\")][0].tagName // \"\"" 2>/dev/null || true)
           if [ -n "$prev" ]; then
             gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" -f previous_tag_name="$prev" --jq .body > notes.md
-            # Свои коммиты, без PR: заголовок «… (#N)» ставит squash-слияние PR, «X.Y.Z» — коммит версии.
+            # Свои коммиты, без PR и коммитов поднятия версии.
             gh api "repos/$GH_REPO/compare/$prev...$GITHUB_REF_NAME" --paginate --jq '.commits[]
               | (.commit.message | split("\n")[0]) as $t
-              | select(($t | test("\\(#[0-9]+\\)")) or ($t | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | not)
+              | select(($t | test("\\(#[0-9]+\\)")) or ($t | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) or ($t | test("^Обновлена версия до ")) | not)
               | "* \($t) by @\(.author.login // .commit.author.name) in \(.html_url)"' > own.md
           else
             gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
@@ -244,4 +257,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Яндекс Музыка RS ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        run: |
+          title="Яндекс Музыка Rusted ${GITHUB_REF_NAME#v} (Kitsune)"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$title" --notes-file notes.md
+          fi
