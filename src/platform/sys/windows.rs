@@ -52,6 +52,7 @@ pub fn prepare(w: &slint::Window) {
 }
 
 const WND_SUBCLASS_ID: usize = 2;
+static IN_DPI_CHANGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
@@ -65,6 +66,18 @@ unsafe extern "system" fn wnd_proc(
         WM_NCDESTROY => {
             RemoveWindowSubclass(hwnd, Some(wnd_proc), WND_SUBCLASS_ID);
             return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
+        // Защита от рекурсивного WM_DPICHANGED на Windows 11 24H2+ при переносе окна между
+        // мониторами с разным DPI: SetWindowPos внутри обработчика winit может снова вызвать
+        // WM_DPICHANGED, из-за чего окно начинает циклически раздуваться.
+        WM_DPICHANGED => {
+            use std::sync::atomic::Ordering;
+            if IN_DPI_CHANGE.swap(true, Ordering::AcqRel) {
+                return 0;
+            }
+            let res = DefSubclassProc(hwnd, msg, wparam, lparam);
+            IN_DPI_CHANGE.store(false, Ordering::Release);
+            return res;
         }
         WM_NCCALCSIZE if wparam != 0 => {
             if IsZoomed(hwnd) != 0 {

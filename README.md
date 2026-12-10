@@ -1,6 +1,6 @@
 # Яндекс Музыка Rusted · Kitsune Edition
 
-Неофициальный нативный клиент Яндекс Музыки и VK Музыки на Rust ([Slint 1.19](https://slint.dev) + CPU [Skia](https://skia.org)) для Windows, Linux и Android: один процесс без Chromium и Electron.
+Неофициальный нативный клиент Яндекс Музыки и VK Музыки на Rust ([Slint 1.19](https://slint.dev) + [Skia](https://skia.org)) для Windows, Linux и Android: один процесс без Chromium и Electron.
 
 [![Релиз](https://img.shields.io/github/v/release/adequateee/yamusic_rusted?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=ffd60a&labelColor=1c1c1f)](https://github.com/adequateee/yamusic_rusted/releases/latest)
 ![Платформы](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20Android-2b2b30?labelColor=1c1c1f)
@@ -22,7 +22,7 @@
 
 | Критерий | Официальный клиент (Electron) | Яндекс Музыка Rusted (Kitsune `v1.1.5`) |
 | --- | --- | --- |
-| Архитектура | Chromium + 7 процессов | Rust + Slint + CPU Skia, 1 процесс |
+| Архитектура | Chromium + 7 процессов | Rust + Slint + Skia, 1 процесс |
 | Размер сборки | Установщик + сотни МБ файлов | `~30.3 МБ` Windows `.exe`, пакеты Linux, `~9.2 МБ` Android APK |
 | Источники музыки | Только Яндекс Музыка | Яндекс Музыка + VK Музыка, VK Микс и «Обзор» в одном окне |
 | Разделение на стемы | Нет | Локальный HTDemucs 6s (6 каналов), живой микшер и экспорт в WAV (тест) |
@@ -166,7 +166,7 @@ npm run render:gif
 
 ## English summary
 
-**Yandex Music Rusted · Kitsune Edition** (`v1.1.5`) is an unofficial native **Yandex Music + VK Music** client written in Rust (Slint 1.19 + CPU Skia) for Windows, Linux, and Android. It replaces the multi-process Electron desktop app with a single-process `~30.3 MB` Windows executable (`yamusic_rusted.exe`), Linux packages (`AppImage`, `.deb`, `.rpm`, AUR), and a `~9.2 MB` Android APK (`arm64-v8a`).
+**Yandex Music Rusted · Kitsune Edition** (`v1.1.5`) is an unofficial native **Yandex Music + VK Music** client written in Rust (Slint 1.19 + Skia) for Windows, Linux, and Android. It replaces the multi-process Electron desktop app with a single-process `~30.3 MB` Windows executable (`yamusic_rusted.exe`), Linux packages (`AppImage`, `.deb`, `.rpm`, AUR), and a `~9.2 MB` Android APK (`arm64-v8a`).
 
 - **Two sources in one window:** Yandex / VK switcher, QR-code VK ID login (+ 6-digit OTP) with no embedded browser, endless **VK Mix**, VK Overview & search history, VK/Yandex lyrics, missing VK cover lookup (`Yandex -> Deezer -> iTunes`), and local track downloads for both Yandex Music (MP3/FLAC with tags) and VK Music (MP3 ID3 / HLS AAC).
 - **6-stem separation (HTDemucs 6s, experimental):** live 6-channel mixer (`Vocals`, `Drums`, `Bass`, `Guitar`, `Piano`, `Other`) with `Solo`/`Mute`, quick presets (`All`, `Karaoke`, `Acapella`, `No Drums`), WAV export, and on-demand SHA-256-verified downloads of the `59 MB` FP16 ONNX model + ONNX Runtime (DirectML GPU on Windows x64, CPU on Linux).

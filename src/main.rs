@@ -39,12 +39,13 @@ fn main() -> Result<(), slint::PlatformError> {
         sys::wake_existing();
         return Ok(());
     }
-    // Skia без видеокарты: память не зависит от драйвера, и на Windows работает
-    // стеклянный фон (Acrylic) через DWM. Режим работы («Плавный» или «Лёгкий»)
-    // меняет только анимации и кэши и переключается на лету (gui::apply_mode).
+    // Аппаратный Skia (с приоритетом OpenGL, чтобы на Windows работал прозрачный
+    // стеклянный фон Acrylic через DWM; при отсутствии GPU Slint сам откатится
+    // на программный Skia). Режим работы («Плавный» или «Лёгкий») меняет только
+    // анимации и кэши и переключается на лету (gui::apply_mode).
     slint::BackendSelector::new()
         .backend_name("winit".into())
-        .renderer_name("skia-software".into())
+        .renderer_name("skia".into())
         .with_winit_window_attributes_hook(|attrs| attrs.with_transparent(true))
         .select()?;
     // По app_id (Wayland) и WM_CLASS (X11) окружение находит .desktop и значок.

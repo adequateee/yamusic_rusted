@@ -2,47 +2,29 @@
 
 use super::*;
 
-/// Масштаб как у оригинала: начиная с 1920 CSS-пикселей ширины корневой шрифт
-/// `0.75rem + 0.3vw`, и всё, что задано в rem, растёт вместе с ним.
+/// Обновляет `App.dpr` и `App.ui_scale` по реальному масштабу окна.
+/// Синтетические `ScaleFactorChanged`/`Resized` не отправляем ни на Linux (#252),
+/// ни на Windows: в Slint 1.19 `WinitWindowAdapter::update_window_properties`
+/// сравнивает логический размер окна с физическим через системный DPI и начинает
+/// циклически вызывать `request_inner_size`, из-за чего при переносе между
+/// мониторами с разным DPI (например, 2K и 4K) окно бесконтрольно раздувается.
 pub(super) fn apply_ui_scale(ui: &AppWindow) {
     rescale(ui, false);
 }
 
-/// `force` — после переноса на монитор с другим масштабом: размер и масштаб окна пересылаются
-/// Slint заново, даже если масштаб совпал, и окно перерисовывается целиком. Иначе после
-/// переноса могла остаться недорисованная часть окна (#16).
+/// `force` — после переноса на монитор с другим масштабом: обновляем `dpr` и
+/// перерисовываем окно целиком, чтобы не осталась недорисованная область (#16).
 pub(super) fn rescale(ui: &AppWindow, force: bool) {
     let w = ui.window();
-    #[cfg(windows)]
-    let phys = w.with_winit_window(|ww| {
-        let size = ww.inner_size();
-        slint::PhysicalSize::new(size.width, size.height)
-    }).unwrap_or_else(|| w.size());
-    #[cfg(not(windows))]
-    let phys = w.size();
-    if phys.width == 0 || phys.height == 0 {
-        return;
-    }
-    let base = std::env::var("SLINT_SCALE_FACTOR").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or_else(|| sys::scale(ui.window()));
-    let css_w = phys.width as f32 / base;
-    let k = if css_w >= 1920.0 { (12.0 + 0.003 * css_w) / 16.0 } else { 1.0 };
-    let target = base * k;
-    ui.global::<App>().set_ui_scale(k);
-    ui.global::<App>().set_dpr(target);
-    if !force && (w.scale_factor() - target).abs() < 0.001 {
-        return;
-    }
-    // Windows: масштаб окна задаёт само приложение (DPI монитора). На Linux масштабом владеет
-    // композитор: синтетические события заставляют Slint менять размер настоящего окна, и на
-    // широком экране окно растёт с каждым тиком — `Resized` считается от `target`, а следующий
-    // пересчёт берёт уже новый размер (#252).
-    #[cfg(windows)]
-    {
-        w.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: target });
-        w.dispatch_event(slint::platform::WindowEvent::Resized { size: phys.to_logical(target) });
-    }
-    #[cfg(not(windows))]
-    let _ = (phys, target);
+    let dpr = std::env::var("SLINT_SCALE_FACTOR")
+        .ok()
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or_else(|| {
+            let s = sys::scale(w);
+            if s > 0.0 { s } else { w.scale_factor() }
+        });
+    ui.global::<App>().set_ui_scale(1.0);
+    ui.global::<App>().set_dpr(dpr);
     if force {
         full_repaint(ui);
     }

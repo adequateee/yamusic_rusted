@@ -921,7 +921,15 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         slint::CloseRequestResponse::KeepWindowShown
     });
 
-    ui.window().on_winit_window_event(|_w, ev| {
+    // Якорь логического размера окна на Windows: при переносе между мониторами с разным DPI
+    // (например, 2K и 4K) winit может накапливать масштабирование или дрейф рамок.
+    // Задаём целевой физический размер напрямую из стабильного логического размера и
+    // ограничиваем его рабочей областью монитора.
+    #[cfg(windows)]
+    let dpi_anchor: Rc<RefCell<(Option<(f32, f32)>, Option<Instant>)>> = Rc::new(RefCell::new((None, None)));
+    #[cfg(windows)]
+    let dpi_anchor_ev = dpi_anchor.clone();
+    ui.window().on_winit_window_event(move |_w, ev| {
         use slint::winit_030::EventResult;
         use winit::event::{ElementState, MouseButton, WindowEvent};
         match ev {
@@ -966,6 +974,31 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 with_ctx(|c| c.go_forward());
                 EventResult::PreventDefault
             }
+            #[cfg(windows)]
+            WindowEvent::ScaleFactorChanged { scale_factor, inner_size_writer } => {
+                let is_max = sys::is_maximized(_w);
+                let is_mini = CTX.with(|c| c.borrow().as_ref().is_some_and(|c| c.ui().global::<App>().get_mini()));
+                if !is_max && !is_mini {
+                    let mut st = dpi_anchor_ev.borrow_mut();
+                    let old_sf = _w.scale_factor().max(0.5);
+                    let (lw, lh) = st.0.unwrap_or_else(|| {
+                        let s = _w.size();
+                        ((s.width as f32 / old_sf).max(960.0), (s.height as f32 / old_sf).max(640.0))
+                    });
+                    st.0 = Some((lw, lh));
+                    st.1 = Some(Instant::now());
+                    let (l, t, r, b) = sys::work_area(_w);
+                    let max_w = ((r - l).max(960)) as u32;
+                    let max_h = ((b - t).max(640)) as u32;
+                    let new_sf = *scale_factor as f32;
+                    let pw = ((lw * new_sf).round() as u32).clamp(320, max_w);
+                    let ph = ((lh * new_sf).round() as u32).clamp(88, max_h);
+                    let _ = inner_size_writer.clone().request_inner_size(winit::dpi::PhysicalSize::new(pw, ph));
+                }
+                after_dpi_change();
+                EventResult::Propagate
+            }
+            #[cfg(not(windows))]
             WindowEvent::ScaleFactorChanged { .. } => {
                 after_dpi_change();
                 EventResult::Propagate
@@ -977,7 +1010,30 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             // Кадры, нарисованные до того, как окно показано и растянуто, теряются (i3 — #87,
             // Windows под нагрузкой при открытии из трея — #194), а Slint дорисовывает только
             // изменившееся: окно оставалось пустым кусками. Ждём, пока окно сменит размер или станет видно.
-            WindowEvent::Occluded(false) | WindowEvent::Focused(true) | WindowEvent::Resized(_) => {
+            WindowEvent::Occluded(false) | WindowEvent::Focused(true) => {
+                Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
+                EventResult::Propagate
+            }
+            WindowEvent::Resized(size) => {
+                #[cfg(windows)]
+                if size.width > 0 && size.height > 0 && !sys::is_maximized(_w) && !sys::is_minimized(_w) {
+                    let is_mini = CTX.with(|c| c.borrow().as_ref().is_some_and(|c| c.ui().global::<App>().get_mini()));
+                    if !is_mini {
+                        let mut st = dpi_anchor_ev.borrow_mut();
+                        let cooling = st.1.is_some_and(|t| t.elapsed() < Duration::from_millis(450));
+                        if !cooling {
+                            let sf = sys::scale(_w).max(0.5);
+                            let (l, t, r, b) = sys::work_area(_w);
+                            let max_w = (r - l).max(960) as f32 / sf;
+                            let max_h = (b - t).max(640) as f32 / sf;
+                            let lw = (size.width as f32 / sf).clamp(960.0, max_w);
+                            let lh = (size.height as f32 / sf).clamp(640.0, max_h);
+                            st.0 = Some((lw, lh));
+                        }
+                    }
+                }
+                #[cfg(not(windows))]
+                let _ = size;
                 Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
                 EventResult::Propagate
             }

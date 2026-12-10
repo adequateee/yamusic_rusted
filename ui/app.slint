@@ -99,17 +99,20 @@ export component AppWindow inherits Window {
 
     // Фон «Моей волны»: 16 ступеней палитры трека справа налево, как у оригинала.
     // На паузе все ступени чёрные: сплошная заливка вместо градиента на всё окно.
-    if new-vibe && (!App.glass || App.glass-gradient): Rectangle {
+    // Прозрачность задаём прямо на цветах, а не через `opacity` на весь прямоугольник,
+    // чтобы Skia не выделял отдельный полноэкранный слой (saveLayer) каждый кадр.
+    if new-vibe && !App.fullscreen && (!App.glass || App.glass-gradient): Rectangle {
         property <bool> flat: App.vibe-stops[0] == App.vibe-stops[15] && App.vibe-stops[0] == App.vibe-stops[7];
-        opacity: App.glass ? (flat ? 0.0 : 0.65) : 1.0;
+        property <float> a: App.glass ? 0.65 : 1.0;
+        visible: !(App.glass && flat);
         background: flat ? App.vibe-stops[0] : @linear-gradient(270deg,
-            App.vibe-stops[0] 0%, App.vibe-stops[1] 10%, App.vibe-stops[2] 19%, App.vibe-stops[3] 25%,
-            App.vibe-stops[4] 30%, App.vibe-stops[5] 34%, App.vibe-stops[6] 37%, App.vibe-stops[7] 40%,
-            App.vibe-stops[8] 42%, App.vibe-stops[9] 44%, App.vibe-stops[10] 47%, App.vibe-stops[11] 50%,
-            App.vibe-stops[12] 54%, App.vibe-stops[13] 60%, App.vibe-stops[14] 67%, App.vibe-stops[15] 75%);
+            App.vibe-stops[0].with-alpha(a) 0%, App.vibe-stops[1].with-alpha(a) 10%, App.vibe-stops[2].with-alpha(a) 19%, App.vibe-stops[3].with-alpha(a) 25%,
+            App.vibe-stops[4].with-alpha(a) 30%, App.vibe-stops[5].with-alpha(a) 34%, App.vibe-stops[6].with-alpha(a) 37%, App.vibe-stops[7].with-alpha(a) 40%,
+            App.vibe-stops[8].with-alpha(a) 42%, App.vibe-stops[9].with-alpha(a) 44%, App.vibe-stops[10].with-alpha(a) 47%, App.vibe-stops[11].with-alpha(a) 50%,
+            App.vibe-stops[12].with-alpha(a) 54%, App.vibe-stops[13].with-alpha(a) 60%, App.vibe-stops[14].with-alpha(a) 67%, App.vibe-stops[15].with-alpha(a) 75%);
     }
 
-    if App.glass: Rectangle {
+    if App.glass && !App.fullscreen: Rectangle {
         x: pad;
         y: top - 16px;
         width: navbar-w;
@@ -121,6 +124,7 @@ export component AppWindow inherits Window {
     }
 
     navbar := Navbar {
+        visible: !App.fullscreen;
         x: pad;
         y: top - 16px;
         width: navbar-w;
@@ -128,6 +132,7 @@ export component AppWindow inherits Window {
     }
 
     content := Rectangle {
+        visible: !App.fullscreen;
         x: pad + navbar-w + gap;
         y: new-vibe ? 20px : top;
         width: parent.width - self.x - pad-r;
@@ -241,7 +246,7 @@ export component AppWindow inherits Window {
         clicked => { App.audio-info-open = false; }
     }
 
-    if bar-h > 0: PlayerBar {
+    if bar-h > 0 && !App.fullscreen: PlayerBar {
         x: content.x;
         y: bar-y;
         width: content.width;

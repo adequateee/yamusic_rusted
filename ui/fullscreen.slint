@@ -439,10 +439,12 @@ component SyncLyrics inherits Rectangle {
         }
         for l[i] in App.lyrics: LyricRow {
             property <bool> target: i + 1 == root.slide;
+            property <length> cy: list.y + self.y + self.height / 2;
+            property <float> edge: App.glass ? clamp(min(cy, root.height - cy) / 80px, 0, 1) : 1;
             in-view: list.y + self.y + self.height >= -80px && list.y + self.y <= root.height + 80px;
             text: l.text;
             font-size: root.font;
-            fade: root.appear;
+            fade: root.appear * self.edge;
             active: i == root.cur;
             clickable: root.scrolled;
             shade: root.scrolled ? 1
@@ -479,14 +481,16 @@ component SyncLyrics inherits Rectangle {
         }
     }
 
-    // Затухание сверху и снизу цветом плеера, 5rem (отключено в стеклянном режиме без градиента).
-    if !App.glass || App.glass-gradient: Rectangle {
+    // Затухание сверху и снизу цветом плеера, 5rem. В стеклянном режиме фон полупрозрачный
+    // поверх Acrylic, поэтому непрозрачный градиент App.tint рисует заметную полосу — там
+    // строки плавно гаснут через собственный `edge` без наложения прямоугольников.
+    if !App.glass: Rectangle {
         y: 0;
         height: 80px;
         cache-rendering-hint: App.motion;
         background: @linear-gradient(180deg, App.tint 0%, App.tint.transparentize(1) 100%);
     }
-    if !App.glass || App.glass-gradient: Rectangle {
+    if !App.glass: Rectangle {
         y: parent.height - 80px;
         height: 80px;
         cache-rendering-hint: App.motion;
