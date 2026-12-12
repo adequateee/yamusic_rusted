@@ -223,6 +223,7 @@ export component App inherits EdgeSwipeGuard {
     out property <bool> light-bars: !T.dark && root.logged-in && Pages.shown && !player.open && !Pages.viewer-open;
     callback light-bars-changed(bool);
     changed light-bars => { root.light-bars-changed(self.light-bars); }
+    changed virtual-keyboard-size => { T.ime-height = self.virtual-keyboard-size.height; }
     out property <length> wave-shift: root.wide-wave ? root.rail-width + min(600px, (root.width - root.rail-width) * 0.52) / 2 - root.width / 2 : 0px;
     property <length> rail-width: root.rail ? 88px : 0px;
     // Вкладки 64 dp и системная навигация под ними: полоска жестов или три кнопки (#96).

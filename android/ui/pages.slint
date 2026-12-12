@@ -1853,6 +1853,12 @@ export component PageView inherits Rectangle {
                     Pages.search-submit(self.text);
                 }
             }
+            if T.ime-height == 0px && search-input.has-focus: TouchArea {
+                clicked => {
+                    search-input.focus();
+                    Pages.show-keyboard();
+                }
+            }
         }
         if Pages.query == "": Text {
             x: 50px;

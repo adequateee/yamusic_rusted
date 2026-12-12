@@ -681,6 +681,11 @@ export component TimerSheet inherits Sheet {
 export component VkLoginSheet inherits Sheet {
     open <=> Prof.vk-login-open;
     panel-height: Prof.vk-qr-need-otp ? 560px : 490px;
+    changed open => {
+        if !self.open {
+            Pages.hide-keyboard();
+        }
+    }
     HorizontalLayout {
         y: 26px;
         height: 36px;
@@ -743,6 +748,10 @@ export component VkLoginSheet inherits Sheet {
         width: parent.width - 48px;
         height: 44px;
         spacing: 8px;
+        init => {
+            otp-input.focus();
+            Pages.show-keyboard();
+        }
         Rectangle {
             horizontal-stretch: 1;
             border-radius: 12px;
@@ -757,10 +766,22 @@ export component VkLoginSheet inherits Sheet {
                 font-size: 17px;
                 input-type: InputType.number;
                 vertical-alignment: center;
+                changed has-focus => {
+                    if self.has-focus {
+                        Pages.show-keyboard();
+                    }
+                }
                 accepted => {
                     if !Prof.vk-qr-otp-busy {
+                        Pages.hide-keyboard();
                         Prof.vk-qr-submit-otp(self.text);
                     }
+                }
+            }
+            if T.ime-height == 0px && otp-input.has-focus: TouchArea {
+                clicked => {
+                    otp-input.focus();
+                    Pages.show-keyboard();
                 }
             }
             if otp-input.text == "": Text {

@@ -283,13 +283,13 @@ export component Sheet inherits Rectangle {
         }
         panel := Rectangle {
             x: (root.width - self.width) / 2;
-            y: (root.open ? root.height - self.height : root.height) + root.drag;
+            y: (root.open ? root.height - T.ime-height - self.height : root.height) + root.drag;
             animate y {
                 duration: swipe.swiping ? 0ms : 280ms;
                 easing: ease-out;
             }
             width: min(root.width, 520px);
-            height: min(root.panel-height, max(0px, root.height - 24px));
+            height: min(root.panel-height, max(0px, root.height - T.ime-height - 24px));
             background: root.panel-color;
             border-top-left-radius: 24px;
             border-top-right-radius: 24px;
@@ -358,7 +358,9 @@ export global T {
     in property <string> display-font: "YS Display";
     in property <bool> dark;
     // Высота статус-бара: окно лежит под ним.
-    in property <length> top: 52px;
+    in-out property <length> top: 52px;
+    // Высота активной виртуальной клавиатуры.
+    in-out property <length> ime-height: 0px;
     out property <color> bg: root.dark ? #000 : #fff;
     out property <color> fg: root.dark ? #fff : #000;
     out property <color> card: root.dark ? #141414 : #f5f5f5;
