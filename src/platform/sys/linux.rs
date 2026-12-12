@@ -47,6 +47,10 @@ pub fn prepare(w: &slint::Window) {
 
 pub fn set_glass(_w: &slint::Window, _on: bool, _dark: bool) {}
 
+pub fn is_occluded(w: &slint::Window) -> bool {
+    w.is_minimized()
+}
+
 /// Wayland не сообщает, что окно развернули из панели, и Slint считает его свёрнутым до сих пор:
 /// следующая просьба свернуть до winit уже не доходит. Поэтому сначала сбрасываем это состояние.
 pub fn minimize(w: &slint::Window) {

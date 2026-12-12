@@ -44,6 +44,8 @@ struct Ctx {
     ui: slint::Weak<AppWindow>,
     /// Лёгкий режим работы: без анимаций, кэши меньше.
     lite: Cell<bool>,
+    /// Флаг перекрытия от winit (используется на Linux/Wayland; на Windows проверяем Z-порядок).
+    occluded: Cell<bool>,
     player: Player,
     discord: Arc<crate::discord::Discord>,
     images: Images,
@@ -402,6 +404,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let ctx = Rc::new(Ctx {
         ui: ui.as_weak(),
         lite: Cell::new(lite),
+        occluded: Cell::new(false),
         player: player.clone(),
         discord,
         images: Images::new(lite),
@@ -1018,8 +1021,31 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             // Кадры, нарисованные до того, как окно показано и растянуто, теряются (i3 — #87,
             // Windows под нагрузкой при открытии из трея — #194), а Slint дорисовывает только
             // изменившееся: окно оставалось пустым кусками. Ждём, пока окно сменит размер или станет видно.
-            WindowEvent::Occluded(false) | WindowEvent::Focused(true) => {
+            WindowEvent::Occluded(occluded) => {
+                let occluded = *occluded;
+                with_ctx(|c| {
+                    c.occluded.set(occluded);
+                    if occluded {
+                        c.sync_window_hidden();
+                    } else {
+                        c.wake_from_hidden();
+                    }
+                });
+                if !occluded {
+                    Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
+                }
+                EventResult::Propagate
+            }
+            WindowEvent::Focused(true) => {
+                with_ctx(|c| c.wake_from_hidden());
                 Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
+                EventResult::Propagate
+            }
+            WindowEvent::Focused(false) => {
+                // После потери фокуса проверяем, не перекрыло ли окно другое приложение (например, браузер).
+                Timer::single_shot(Duration::from_millis(120), || with_ctx(|c| {
+                    c.sync_window_hidden();
+                }));
                 EventResult::Propagate
             }
             WindowEvent::Resized(size) => {
@@ -1057,7 +1083,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         with_ctx(|c| {
             let ui = c.ui();
             let app = ui.global::<App>();
-            if app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing() {
+            if !app.get_window_hidden() && app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing() {
                 c.update_lyric_current(c.player.state().position);
             }
         })

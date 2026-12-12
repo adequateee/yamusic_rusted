@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_CLOAKED,
+    DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, SetProcessWorkingSetSize};
@@ -237,6 +238,132 @@ pub fn hide(w: &slint::Window) {
     unsafe {
         ShowWindow(h(handle(w)), SW_HIDE);
     }
+}
+
+fn window_frame_rect(hwnd: HWND) -> Option<RECT> {
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let ok = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            &mut r as *mut _ as *mut c_void,
+            std::mem::size_of::<RECT>() as u32,
+        ) == 0
+    };
+    if !ok && unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
+        return None;
+    }
+    (r.right > r.left && r.bottom > r.top).then_some(r)
+}
+
+fn is_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked: u32 = 0;
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED as u32,
+            &mut cloaked as *mut _ as *mut c_void,
+            std::mem::size_of::<u32>() as u32,
+        ) == 0
+            && cloaked != 0
+    }
+}
+
+fn subtract_rect(rects: Vec<RECT>, cut: RECT) -> Vec<RECT> {
+    let mut out = Vec::with_capacity(rects.len());
+    for r in rects {
+        if cut.right <= r.left || cut.left >= r.right || cut.bottom <= r.top || cut.top >= r.bottom {
+            out.push(r);
+            continue;
+        }
+        if cut.top > r.top {
+            out.push(RECT { left: r.left, top: r.top, right: r.right, bottom: cut.top });
+        }
+        if cut.bottom < r.bottom {
+            out.push(RECT { left: r.left, top: cut.bottom, right: r.right, bottom: r.bottom });
+        }
+        let mid_top = r.top.max(cut.top);
+        let mid_bottom = r.bottom.min(cut.bottom);
+        if mid_bottom > mid_top {
+            if cut.left > r.left {
+                out.push(RECT { left: r.left, top: mid_top, right: cut.left, bottom: mid_bottom });
+            }
+            if cut.right < r.right {
+                out.push(RECT { left: cut.right, top: mid_top, right: r.right, bottom: mid_bottom });
+            }
+        }
+    }
+    out
+}
+
+/// Окно полностью не видно пользователю: скрыто, свёрнуто, на другом виртуальном рабочем столе
+/// или целиком перекрыто непрозрачными окнами поверх него в Z-порядке.
+pub fn is_occluded(w: &slint::Window) -> bool {
+    let raw = handle(w);
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = h(raw);
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return true;
+        }
+    }
+    if is_cloaked(hwnd) {
+        return true;
+    }
+    let Some(mut my) = window_frame_rect(hwnd) else {
+        return false;
+    };
+    unsafe {
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if vw > 0 && vh > 0 {
+            my.left = my.left.max(vx);
+            my.top = my.top.max(vy);
+            my.right = my.right.min(vx + vw);
+            my.bottom = my.bottom.min(vy + vh);
+        }
+    }
+    if my.right - my.left > 4 && my.bottom - my.top > 4 {
+        my.left += 1;
+        my.top += 1;
+        my.right -= 1;
+        my.bottom -= 1;
+    }
+    if my.right <= my.left || my.bottom <= my.top {
+        return true;
+    }
+
+    let mut uncovered = vec![my];
+    let mut cur = unsafe { GetWindow(hwnd, GW_HWNDPREV) };
+    let mut steps = 0usize;
+    while !cur.is_null() && steps < 256 {
+        steps += 1;
+        let skip = unsafe {
+            if IsWindowVisible(cur) == 0 || IsIconic(cur) != 0 {
+                true
+            } else {
+                let ex = GetWindowLongW(cur, GWL_EXSTYLE) as u32;
+                (ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW)) != 0
+            }
+        };
+        if !skip && !is_cloaked(cur) {
+            if let Some(other) = window_frame_rect(cur) {
+                uncovered = subtract_rect(uncovered, other);
+                if uncovered.is_empty() {
+                    return true;
+                }
+                if uncovered.len() > 64 {
+                    return false;
+                }
+            }
+        }
+        cur = unsafe { GetWindow(cur, GW_HWNDPREV) };
+    }
+    false
 }
 
 /// SetForegroundWindow с обходом ограничений Windows на кражу фокуса.
@@ -691,5 +818,29 @@ fn set_clipboard(format: u32, data: &[u8]) {
             }
         }
         CloseClipboard();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn subtract_rect_detects_single_and_split_full_occlusion() {
+        let base = vec![r(100, 100, 500, 400)];
+        // Один развёрнутый браузер перекрывает окно целиком.
+        assert!(subtract_rect(base.clone(), r(0, 0, 1920, 1080)).is_empty());
+        // Два соседних окна рядом перекрывают окно целиком.
+        let half = subtract_rect(base.clone(), r(0, 0, 300, 1080));
+        assert!(!half.is_empty());
+        assert!(subtract_rect(half, r(300, 0, 1920, 1080)).is_empty());
+        // Частичное перекрытие оставляет видимую область.
+        let partial = subtract_rect(base, r(0, 0, 490, 400));
+        assert_eq!(partial.len(), 1);
+        assert_eq!((partial[0].left, partial[0].right), (490, 500));
     }
 }

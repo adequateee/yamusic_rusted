@@ -11,6 +11,29 @@ pub(super) fn music_dir(cfg: &Config) -> std::path::PathBuf {
 
 
 impl Ctx {
+    pub(super) fn sync_window_hidden(&self) -> bool {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        #[cfg(windows)]
+        let hidden = sys::is_occluded(ui.window());
+        #[cfg(not(windows))]
+        let hidden = self.occluded.get() || sys::is_occluded(ui.window());
+        if app.get_window_hidden() != hidden {
+            app.set_window_hidden(hidden);
+        }
+        hidden
+    }
+
+    pub(super) fn wake_from_hidden(self: &Rc<Self>) {
+        self.occluded.set(false);
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_window_hidden() {
+            app.set_window_hidden(false);
+            self.sync_player();
+        }
+    }
+
     pub(super) fn sync_player(self: &Rc<Self>) {
         let s = self.player.state();
         let ui = self.ui();
@@ -26,9 +49,6 @@ impl Ctx {
                 self.toast(e.clone());
             }
         }
-        if app.get_page() == Page::Settings {
-            app.set_discord_status(self.discord.status().into());
-        }
         if s.status == Status::Ready && self.st.borrow().uid.is_empty() {
             self.on_ready(&s.uid);
         }
@@ -37,11 +57,21 @@ impl Ctx {
             self.st.borrow_mut().started = true;
         }
         let started = self.st.borrow().started;
+        #[cfg(windows)]
+        crate::thumbbar::update(ui.window(), started && s.track.is_some(), s.playing);
+
+        // Когда окно свёрнуто или полностью перекрыто другим окном, не дёргаем свойства Slint,
+        // чтобы не вызывать лишние перерисовки Skia и не нагружать CPU/GPU в фоне.
+        if self.sync_window_hidden() {
+            return;
+        }
+
+        if app.get_page() == Page::Settings {
+            app.set_discord_status(self.discord.status().into());
+        }
         app.set_has_track(started && s.track.is_some());
         app.set_playing(s.playing);
         app.set_user_paused(s.paused);
-        #[cfg(windows)]
-        crate::thumbbar::update(ui.window(), started && s.track.is_some(), s.playing);
         self.update_source(&s.source);
         app.set_likes_revision(s.likes_revision);
         app.set_loading(s.loading);
