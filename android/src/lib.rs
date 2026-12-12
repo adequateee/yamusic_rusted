@@ -443,11 +443,7 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     let p = player.clone();
     now.on_download(move || {
         let Some(t) = p.state().track else { return };
-        let Some(api) = now::api() else {
-            toast("Войдите в Яндекс Музыку для скачивания");
-            return;
-        };
-        download::start(api, std::path::Path::new(""), crate::save::Naming::Plain, vec![t]);
+        download::start(now::api(), now::vk(), std::path::Path::new(""), crate::save::Naming::Plain, vec![t]);
     });
     let p = player.clone();
     now.on_trailer(move || {

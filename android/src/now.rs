@@ -37,6 +37,10 @@ pub fn set_vk(vk: Option<VkApi>) {
     VK_API.with(|v| *v.borrow_mut() = vk);
 }
 
+pub fn vk() -> Option<VkApi> {
+    VK_API.with(|v| v.borrow().clone())
+}
+
 #[derive(Clone, Copy)]
 enum Pic {
     Cover,

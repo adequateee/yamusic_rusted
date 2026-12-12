@@ -1035,10 +1035,6 @@ fn action(b: usize, n: i32) {
                 s.rebuild_block(b);
             }
             (6, _) => {
-                let Some(api) = s.api.clone() else {
-                    toast("Войдите в Яндекс Музыку для скачивания");
-                    return;
-                };
                 let tracks = d.tracks().to_vec();
                 let artist = matches!(d.entity, Entity::Album(_)).then(|| {
                     d.head
@@ -1047,7 +1043,7 @@ fn action(b: usize, n: i32) {
                         .unwrap_or_default()
                 });
                 let (folder, naming) = list_dir(artist.as_deref(), &d.title);
-                crate::download::start(api, &folder, naming, tracks);
+                crate::download::start(s.api.clone(), s.vk.clone(), &folder, naming, tracks);
             }
             (3, Entity::Album(id)) => sys::share(&format!("https://music.yandex.ru/album/{id}")),
             (3, Entity::Playlist(u, k)) if u.starts_with("vk_") => {

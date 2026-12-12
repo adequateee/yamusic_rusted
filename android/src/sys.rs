@@ -166,11 +166,53 @@ pub fn scan_file(path: &std::path::Path) {
     });
 }
 
-/// Можно ли писать в «Музыку». До Android 10 включительно на это нужно разрешение: спросим его.
+/// Версия Android SDK (Build.VERSION.SDK_INT).
+pub fn sdk_int() -> i32 {
+    with_env(|env, _| env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()).unwrap_or(0)
+}
+
+/// Сохранить готовый аудиофайл в «Музыку» через MediaStore (Android 10+).
+pub fn save_to_media_store(src: &std::path::Path, rel_dir: &str, display_name: &str, mime: &str) -> Result<(), String> {
+    let res = with_env(|env, activity| {
+        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.adequateee.yamusicrusted.MediaStoreWriter")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        let src_j = env.new_string(src.to_string_lossy())?;
+        let rel_j = env.new_string(rel_dir)?;
+        let disp_j = env.new_string(display_name)?;
+        let mime_j = env.new_string(mime)?;
+        let err = env
+            .call_static_method(
+                JClass::from(class),
+                "save",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &[
+                    JValue::Object(activity),
+                    JValue::Object(&src_j),
+                    JValue::Object(&rel_j),
+                    JValue::Object(&disp_j),
+                    JValue::Object(&mime_j),
+                ],
+            )?
+            .l()?;
+        if err.as_raw().is_null() {
+            Ok(None)
+        } else {
+            Ok(Some(java_string(env, err)?))
+        }
+    });
+    match res {
+        Some(None) => Ok(()),
+        Some(Some(e)) => Err(e),
+        None => Err("JNI ошибка при сохранении в MediaStore".into()),
+    }
+}
+
+/// Можно ли писать в «Музыку». До Android 9 включительно на это нужно разрешение: спросим его.
 pub fn storage_permission() -> bool {
     with_env(|env, activity| {
         let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
-        if sdk > 29 {
+        if sdk >= 29 {
             return Ok(true);
         }
         let perm = env.new_string("android.permission.WRITE_EXTERNAL_STORAGE")?;
