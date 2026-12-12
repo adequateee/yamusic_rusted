@@ -584,7 +584,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 if App.glass: SettingItem {
                     title: T.t("Градиент на стекле");
-                    desc: T.t("Цветной градиент обложки и волны поверх стеклянного фона");
+                    desc: T.t("Цветной фоновый градиент обложки поверх стеклянного фона");
                     toggle: true;
                     on: App.glass-gradient;
                     clicked => { App.setting("glass-gradient"); }

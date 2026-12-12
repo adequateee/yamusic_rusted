@@ -392,7 +392,7 @@ export component WavePage inherits Rectangle {
 
     // Пятно: картинка оригинала, перекрашенная под трек. С движением медленно вращается,
     // дышит и плывёт; периоды взаимно простые, чтобы рисунок не повторялся.
-    if !App.glass || App.glass-gradient: Image {
+    Image {
         property <duration> tick: App.wave-motion && !App.fullscreen && !App.window-hidden ? animation-tick() : 0ms;
         x: cx - blob / 2 + blob * 0.02 * sin(tick / 11s * 360deg);
         y: 284px + db - blob / 2 + blob * 0.02 * cos(tick / 13s * 360deg);
