@@ -261,6 +261,7 @@ export component TrackRow inherits Rectangle {
 export component Sheet inherits Rectangle {
     in-out property <bool> open;
     in property <length> panel-height;
+    in property <length> max-panel-height: root.height;
     in property <color> panel-color: T.sheet;
     visible: root.open || panel.y < root.height - 1px;
     // Насколько шторку утянули пальцем вниз.
@@ -289,7 +290,7 @@ export component Sheet inherits Rectangle {
                 easing: ease-out;
             }
             width: min(root.width, 520px);
-            height: min(root.panel-height, max(0px, root.height - T.ime-height - 24px));
+            height: min(root.panel-height, root.max-panel-height, max(0px, root.height - T.ime-height - 24px));
             background: root.panel-color;
             border-top-left-radius: 24px;
             border-top-right-radius: 24px;
