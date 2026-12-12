@@ -164,7 +164,7 @@ export component Player inherits Rectangle {
     property <length> card-h: 422px;
     property <length> similar-y: root.card-y + (Now.artist-cards.length > 0 ? root.card-h + 32px : 0);
     property <length> playlists-y: root.similar-y + (Now.similar.length > 0 ? 64.4px + Now.similar.length * 76.6px + 21px : 0);
-    property <length> buttons-y: root.playlists-y + (Now.playlists.length > 0 ? 74.3px + Now.playlists.length * 96px + 3px : 0);
+    property <length> buttons-y: root.playlists-y + (Now.playlists.length > 0 ? 74.3px + min(3, Now.playlists.length) * 96px + 3px : 0);
     // Плеер уехал вверх вместе с кнопками: внизу появляется плашка.
     property <bool> mini: flick.content-y < -(root.base + 210px);
 
@@ -705,7 +705,7 @@ export component Player inherits Rectangle {
                     colorize: #fff;
                 }
             }
-            for row[i] in Now.playlists: Rectangle {
+            for i in min(3, Now.playlists.length): Rectangle {
                 y: root.playlists-y + 74.3px - 21px + i * 96px;
                 width: body.width;
                 height: 80px;
@@ -713,13 +713,13 @@ export component Player inherits Rectangle {
                     x: root.side;
                     width: 80px;
                     height: 80px;
-                    source: row.cover;
+                    source: Now.playlists[i].cover;
                 }
                 Text {
                     x: 120.4px;
                     y: 21px;
                     width: 227px;
-                    text: row.title;
+                    text: Now.playlists[i].title;
                     color: #fff;
                     font-size: 17px;
                     font-weight: 500;
@@ -729,7 +729,7 @@ export component Player inherits Rectangle {
                     x: 120.4px;
                     y: 43.1px;
                     width: 227px;
-                    text: row.subtitle;
+                    text: Now.playlists[i].subtitle;
                     color: #ffffff80;
                     font-size: 14px;
                 }
