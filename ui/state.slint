@@ -419,6 +419,8 @@ export global App {
     // Меню профиля и настройки.
     in-out property <bool> account-open;
     in-out property <int> account-sub: -1;
+    // Вкладка страницы настроек: 0 — официальные («Основные»), 1 — «Настройки проекта».
+    in-out property <int> settings-tab: 0;
     in property <string> theme-mode: "system";
     in property <string> lang: "ru";
     in property <bool> less-ai;

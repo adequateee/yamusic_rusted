@@ -2,6 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, NavCircle, PillButton, ScrollBar, Field, Label } from "widgets.slint";
+import { Tab } from "rows.slint";
 import { T, App } from "state.slint";
 
 // Меню профиля — окно Яндекс ID оригинала (iframe yandex.ru/user-id): 320 в ширину,
@@ -184,8 +185,7 @@ export component AccountMenu inherits Rectangle {
             ink: ink;
             icon: Icons.id-appearance;
             text: T.t("Внешний вид");
-            active: App.account-sub == 1;
-            clicked => { App.account-sub = App.account-sub == 1 ? -1 : 1; }
+            clicked => { root.act("appearance"); }
         }
         // Своё, в Яндекс ID такого нет: просили держать под рукой, а не в настройках.
         IdRow {
@@ -214,21 +214,6 @@ export component AccountMenu inherits Rectangle {
             PickRow { y: 48px; visible: App.translations; width: parent.width; ink: ink; code: "en"; text: "English"; selected: App.lang == "en"; clicked => { root.act("lang:en"); } }
             PickRow { y: 96px; visible: App.translations; width: parent.width; ink: ink; code: "uz"; text: "O‘zbek"; selected: App.lang == "uz"; clicked => { root.act("lang:uz"); } }
             PickRow { y: 144px; visible: App.translations; width: parent.width; ink: ink; code: "kk"; text: "Қазақша"; selected: App.lang == "kk"; clicked => { root.act("lang:kk"); } }
-        }
-        if App.account-sub == 1: Rectangle {
-            x: 12px;
-            y: 339px - 4px - self.height;
-            width: 296px;
-            height: 3 * 48px;
-            border-radius: 20px;
-            background: bg-sub;
-            drop-shadow-blur: 16px;
-            drop-shadow-offset-y: 2px;
-            drop-shadow-color: #00000033;
-            TouchArea { }
-            PickRow { y: 0; width: parent.width; ink: ink; icon: Icons.id-appearance; text: T.t("Всегда светлый"); selected: App.theme-mode == "light"; clicked => { root.act("theme:light"); } }
-            PickRow { y: 48px; width: parent.width; ink: ink; icon: Icons.id-dark; text: T.t("Всегда тёмный"); selected: App.theme-mode == "dark"; clicked => { root.act("theme:dark"); } }
-            PickRow { y: 96px; width: parent.width; ink: ink; icon: Icons.id-system; text: T.t("Как в системе"); selected: App.theme-mode != "light" && App.theme-mode != "dark"; clicked => { root.act("theme:system"); } }
         }
     }
 }
@@ -386,7 +371,82 @@ component ModeOption inherits Rectangle {
     }
 }
 
+// Заголовок смысловой секции во вкладке настроек проекта.
+component SectionTitle inherits Rectangle {
+    in property <string> text;
+    in property <bool> first;
+    height: first ? 26px : 48px;
+    if !first: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 1px;
+        background: Theme.outline-color-primary-disabled;
+    }
+    Label {
+        x: 0;
+        y: first ? 0px : 22px;
+        height: 26px;
+        text: root.text;
+        vertical-alignment: center;
+        font-family: "YS Music Headline";
+        font-size: Theme.font-size-headline-xs;
+        font-weight: 700;
+        color: Theme.controls-color-primary-text-enabled-variant;
+    }
+}
+
+// Кнопка выбора темы оформления («Светлая» / «Тёмная» / «Как в системе»).
+component ThemeChip inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> disabled;
+    callback clicked;
+    height: 44px;
+    border-radius: Theme.radius-size-l;
+    background: selected
+        ? Theme.controls-color-secondary-outline-selected
+        : (ta.has-hover && !disabled ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled);
+    border-width: selected ? 1.5px : 1px;
+    border-color: selected
+        ? Theme.controls-color-primary-default-enabled
+        : Theme.outline-color-primary-disabled;
+    opacity: disabled ? 0.45 : 1.0;
+    animate background { duration: App.motion ? 150ms : 0ms; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        padding-left: 10px;
+        padding-right: 10px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            size: 18px;
+            colorize: Theme.controls-color-primary-text-enabled-variant;
+        }
+        Label {
+            text: root.text;
+            vertical-alignment: center;
+            font-size: Theme.font-size-label-s;
+            font-weight: selected ? 700 : 500;
+            color: Theme.controls-color-primary-text-enabled-variant;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        enabled: !disabled;
+        mouse-cursor: disabled ? MouseCursor.default : MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component SettingsPage inherits Rectangle {
+    property <int> active-tab: App.settings-tab;
+    changed active-tab => {
+        flick.content-y = 0px;
+    }
+
     flick := Flickable {
         mouse-drag-pan-enabled: false;
         content-height: list.y + list.preferred-height + 40px;
@@ -407,181 +467,272 @@ export component SettingsPage inherits Rectangle {
             font-weight: 700;
             color: Theme.controls-color-primary-text-enabled-variant;
         }
+        HorizontalLayout {
+            x: 24px;
+            y: 76px;
+            height: 36px;
+            spacing: 8px;
+            alignment: start;
+            Tab {
+                text: T.t("Основные");
+                selected: App.settings-tab == 0;
+                clicked => { App.settings-tab = 0; }
+            }
+            Tab {
+                text: T.t("Настройки проекта");
+                selected: App.settings-tab == 1;
+                clicked => { App.settings-tab = 1; }
+            }
+        }
         list := VerticalLayout {
             x: 24px;
-            y: 116px;
-            width: 482px;
-            spacing: 36px;
+            y: 136px;
+            width: min(520px, root.width - 48px);
+            spacing: 28px;
             alignment: start;
-            SettingItem { title: T.t("Очистить память"); clicked => { App.setting("clear"); } }
-            SettingItem { title: T.t("Горячие клавиши"); clicked => { App.shortcuts-open = true; } }
-            VerticalLayout {
-                spacing: 16px;
-                Label {
-                    text: T.t("Разделы боковой панели");
-                    font-size: 16px;
-                    font-weight: 700;
-                    color: Theme.controls-color-primary-text-enabled-variant;
-                }
-                SettingItem { title: T.t("Для вас и Тренды"); toggle: true; on: !App.hide-nav-trends; clicked => { App.setting("nav-trends"); } }
-                SettingItem { title: T.t("Концерты"); toggle: true; on: !App.hide-nav-concerts; clicked => { App.setting("nav-concerts"); } }
-                SettingItem { title: T.t("Книги и подкасты"); toggle: true; on: !App.hide-nav-nonmusic; clicked => { App.setting("nav-nonmusic"); } }
-            }
-            SettingItem {
-                title: T.t("Эквалайзер");
-                desc: App.eq-on ? T.t("Включен") : T.t("Выключен");
-                clicked => { App.eq-open = true; }
-            }
-            VerticalLayout {
-                spacing: 16px;
-                Label {
-                    height: 24px;
-                    text: T.t("Режим работы");
-                    vertical-alignment: center;
-                    font-size: 16px;
-                    font-weight: 700;
-                    color: Theme.controls-color-primary-text-enabled-variant;
-                }
-                ModeOption {
-                    title: T.t("Плавный");
-                    desc: T.t("Все анимации интерфейса");
-                    selected: App.motion;
-                    clicked => { App.setting("mode:smooth"); }
-                }
-                ModeOption {
-                    title: T.t("Лёгкий");
-                    desc: T.t("Без анимаций, меньше памяти");
-                    selected: !App.motion;
-                    clicked => { App.setting("mode:lite"); }
-                }
-            }
-            SettingItem {
-                title: T.t("Стеклянный фон");
-                desc: T.t("Прозрачное размытое стекло вместо чёрного фона (Windows 11)");
-                toggle: true;
-                on: App.glass;
-                clicked => { App.setting("glass"); }
-            }
-            if App.glass: SettingItem {
-                title: T.t("Градиент на стекле");
-                desc: T.t("Цветной градиент обложки и волны поверх стеклянного фона");
-                toggle: true;
-                on: App.glass-gradient;
-                clicked => { App.setting("glass-gradient"); }
-            }
-            SettingItem {
-                title: T.t("Движение волны");
-                desc: T.t("Пятно «Моей волны» плавно вращается и дышит. Нагружает процессор");
-                toggle: true;
-                on: App.wave-motion;
-                clicked => { App.setting("wave-motion"); }
-            }
-            SettingItem {
-                title: T.t("Логарифмическая громкость");
-                desc: T.t("Громкость меняется ровнее на слух, тихие уровни настраиваются точнее");
-                toggle: true;
-                on: App.log-volume;
-                clicked => { App.setting("log-volume"); }
-            }
-            VerticalLayout {
-                spacing: 8px;
+
+            // Вкладка 0: официальные настройки Яндекс Музыки.
+            if App.settings-tab == 0: VerticalLayout {
+                spacing: 32px;
+                alignment: start;
+                SettingItem { title: T.t("Очистить память"); clicked => { App.setting("clear"); } }
+                SettingItem { title: T.t("Горячие клавиши"); clicked => { App.shortcuts-open = true; } }
                 SettingItem {
-                    title: T.t("Плавный переход между треками");
-                    desc: T.t("Конец трека затихает, а следующий звучит поверх него");
-                    toggle: true;
-                    on: App.crossfade;
-                    clicked => { App.setting("crossfade"); }
+                    title: T.t("Эквалайзер");
+                    desc: App.eq-on ? T.t("Включен") : T.t("Выключен");
+                    clicked => { App.eq-open = true; }
                 }
-                if App.crossfade: SecondsSlider {
-                    value: App.crossfade-secs;
-                    changed(v) => { App.setting("crossfade:" + v); }
-                }
-            }
-            SettingItem {
-                title: T.t("Папка для скачивания");
-                desc: App.download-dir;
-                clicked => { App.setting("download-dir"); }
-            }
-            SettingItem {
-                title: T.t("Скачивать в FLAC");
-                desc: T.t("Без потерь, если у трека есть такая версия. Если нет, скачается MP3");
-                toggle: true;
-                on: App.download-flac;
-                clicked => { App.setting("download-flac"); }
-            }
-            SettingItem {
-                title: T.t("Искать обложки для VK");
-                desc: T.t("Подгружать недостающие обложки треков через Яндекс, Deezer и iTunes (кэшируются только ссылки)");
-                toggle: true;
-                on: App.vk-cover-lookup;
-                clicked => { App.setting("vk-cover-lookup"); }
-            }
-            SettingItem {
-                title: T.t("Кэшировать обложки на диске");
-                desc: T.t("Сохранять обложки треков и альбомов на диск, чтобы они не загружались заново");
-                toggle: true;
-                on: App.cover-disk-cache;
-                clicked => { App.setting("cover-disk-cache"); }
-            }
-            if App.hidden-blocks != "": SettingItem {
-                title: T.t("Вернуть скрытые блоки");
-                desc: App.hidden-blocks;
-                clicked => { App.setting("hidden-blocks"); }
-            }
-            SettingItem {
-                title: T.t("Меньше ИИ");
-                desc: T.t("В рекомендациях будет реже встречаться музыка, созданная с помощью ИИ");
-                toggle: true;
-                on: App.less-ai;
-                clicked => { App.setting("less-ai"); }
-            }
-            VerticalLayout {
-                spacing: 8px;
                 SettingItem {
-                    title: T.t("Статус в Discord");
-                    desc: App.discord-on && App.discord-status != "" ? App.discord-status : T.t("Показывать в профиле Discord, что вы слушаете");
+                    title: T.t("Меньше ИИ");
+                    desc: T.t("В рекомендациях будет реже встречаться музыка, созданная с помощью ИИ");
                     toggle: true;
-                    on: App.discord-on;
-                    clicked => { App.setting("discord"); }
+                    on: App.less-ai;
+                    clicked => { App.setting("less-ai"); }
                 }
-                // Частая причина «у меня видно, у друзей нет» — выключенная настройка Discord,
-                // а не приложение: подсказываем, где её включить.
-                if App.discord-on: Label {
-                    text: T.t("Если статус не видят другие, включите «Делиться активностью» в настройках Discord");
-                    wrap: word-wrap;
-                    font-size: 12px;
-                    font-weight: 500;
-                    color: Theme.controls-color-primary-text-enabled;
+                SettingItem {
+                    title: T.t("Выйти из аккаунта");
+                    desc: App.login;
+                    clicked => { App.setting("logout"); }
+                }
+                SettingItem {
+                    title: T.t("О приложении");
+                    desc: App.app-name + " · " + App.version;
+                    clicked => { App.setting("about"); }
                 }
             }
-            SettingItem {
-                title: App.linux ? T.t("Запускать вместе с системой") : T.t("Запускать вместе с Windows");
-                desc: App.linux ? T.t("Приложение откроется при входе в систему") : T.t("Приложение откроется в трее, без окна");
-                toggle: true;
-                on: App.autostart;
-                clicked => { App.setting("autostart"); }
-            }
-            SettingItem {
-                title: T.t("Проверять обновления");
-                desc: T.t("Раз в полчаса спрашивать GitHub, нет ли новой версии");
-                toggle: true;
-                on: App.check-updates;
-                clicked => { App.setting("check-updates"); }
-            }
-            SettingItem {
-                title: T.t("Выйти из аккаунта");
-                desc: App.login;
-                clicked => { App.setting("logout"); }
-            }
-            if App.vk-login != "": SettingItem {
-                title: T.t("Выйти из VK");
-                desc: App.vk-login;
-                clicked => { App.setting("vk-logout"); }
-            }
-            SettingItem {
-                title: T.t("О приложении");
-                desc: App.app-name + " · " + App.version;
-                clicked => { App.setting("about"); }
+
+            // Вкладка 1: настройки проекта, разделённые по функционалу.
+            if App.settings-tab == 1: VerticalLayout {
+                spacing: 24px;
+                alignment: start;
+
+                // — Внешний вид —
+                SectionTitle { text: T.t("Внешний вид"); first: true; }
+                VerticalLayout {
+                    spacing: 10px;
+                    Label {
+                        height: 24px;
+                        text: T.t("Тема оформления");
+                        vertical-alignment: center;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    Label {
+                        text: App.glass
+                            ? T.t("Работает только при стандартной теме (отключите стеклянный фон)")
+                            : T.t("Работает только при стандартной теме, не с прозрачным фоном");
+                        wrap: word-wrap;
+                        font-size: 12px;
+                        font-weight: 500;
+                        color: Theme.controls-color-primary-text-enabled;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ThemeChip {
+                            horizontal-stretch: 1;
+                            icon: Icons.id-appearance;
+                            text: T.t("Светлая");
+                            selected: App.theme-mode == "light";
+                            disabled: App.glass;
+                            clicked => { App.setting("theme:light"); }
+                        }
+                        ThemeChip {
+                            horizontal-stretch: 1;
+                            icon: Icons.id-dark;
+                            text: T.t("Тёмная");
+                            selected: App.theme-mode == "dark";
+                            disabled: App.glass;
+                            clicked => { App.setting("theme:dark"); }
+                        }
+                        ThemeChip {
+                            horizontal-stretch: 1;
+                            icon: Icons.id-system;
+                            text: T.t("Как в системе");
+                            selected: App.theme-mode != "light" && App.theme-mode != "dark";
+                            disabled: App.glass;
+                            clicked => { App.setting("theme:system"); }
+                        }
+                    }
+                }
+                SettingItem {
+                    title: T.t("Стеклянный фон");
+                    desc: T.t("Прозрачное размытое стекло вместо стандартного фона (Windows 11)");
+                    toggle: true;
+                    on: App.glass;
+                    clicked => { App.setting("glass"); }
+                }
+                if App.glass: SettingItem {
+                    title: T.t("Градиент на стекле");
+                    desc: T.t("Цветной градиент обложки и волны поверх стеклянного фона");
+                    toggle: true;
+                    on: App.glass-gradient;
+                    clicked => { App.setting("glass-gradient"); }
+                }
+                SettingItem {
+                    title: T.t("Движение волны");
+                    desc: T.t("Пятно «Моей волны» плавно вращается и дышит. Нагружает процессор");
+                    toggle: true;
+                    on: App.wave-motion;
+                    clicked => { App.setting("wave-motion"); }
+                }
+                VerticalLayout {
+                    spacing: 14px;
+                    Label {
+                        text: T.t("Разделы боковой панели");
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    SettingItem { title: T.t("Для вас и Тренды"); toggle: true; on: !App.hide-nav-trends; clicked => { App.setting("nav-trends"); } }
+                    SettingItem { title: T.t("Концерты"); toggle: true; on: !App.hide-nav-concerts; clicked => { App.setting("nav-concerts"); } }
+                    SettingItem { title: T.t("Книги и подкасты"); toggle: true; on: !App.hide-nav-nonmusic; clicked => { App.setting("nav-nonmusic"); } }
+                }
+                if App.hidden-blocks != "": SettingItem {
+                    title: T.t("Вернуть скрытые блоки");
+                    desc: App.hidden-blocks;
+                    clicked => { App.setting("hidden-blocks"); }
+                }
+
+                // — Звук —
+                SectionTitle { text: T.t("Звук"); }
+                SettingItem {
+                    title: T.t("Логарифмическая громкость");
+                    desc: T.t("Громкость меняется ровнее на слух, тихие уровни настраиваются точнее");
+                    toggle: true;
+                    on: App.log-volume;
+                    clicked => { App.setting("log-volume"); }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    SettingItem {
+                        title: T.t("Плавный переход между треками");
+                        desc: T.t("Конец трека затихает, а следующий звучит поверх него");
+                        toggle: true;
+                        on: App.crossfade;
+                        clicked => { App.setting("crossfade"); }
+                    }
+                    if App.crossfade: SecondsSlider {
+                        value: App.crossfade-secs;
+                        changed(v) => { App.setting("crossfade:" + v); }
+                    }
+                }
+
+                // — Загрузки и кэш —
+                SectionTitle { text: T.t("Загрузки и кэш"); }
+                SettingItem {
+                    title: T.t("Папка для скачивания");
+                    desc: App.download-dir;
+                    clicked => { App.setting("download-dir"); }
+                }
+                SettingItem {
+                    title: T.t("Скачивать в FLAC");
+                    desc: T.t("Без потерь, если у трека есть такая версия. Если нет, скачается MP3");
+                    toggle: true;
+                    on: App.download-flac;
+                    clicked => { App.setting("download-flac"); }
+                }
+                SettingItem {
+                    title: T.t("Кэшировать обложки на диске");
+                    desc: T.t("Сохранять обложки треков и альбомов на диск, чтобы они не загружались заново");
+                    toggle: true;
+                    on: App.cover-disk-cache;
+                    clicked => { App.setting("cover-disk-cache"); }
+                }
+
+                // — Интеграции и VK —
+                SectionTitle { text: T.t("Интеграции и VK"); }
+                SettingItem {
+                    title: T.t("Искать обложки для VK");
+                    desc: T.t("Подгружать недостающие обложки треков через Яндекс, Deezer и iTunes (кэшируются только ссылки)");
+                    toggle: true;
+                    on: App.vk-cover-lookup;
+                    clicked => { App.setting("vk-cover-lookup"); }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    SettingItem {
+                        title: T.t("Статус в Discord");
+                        desc: App.discord-on && App.discord-status != "" ? App.discord-status : T.t("Показывать в профиле Discord, что вы слушаете");
+                        toggle: true;
+                        on: App.discord-on;
+                        clicked => { App.setting("discord"); }
+                    }
+                    // Частая причина «у меня видно, у друзей нет» — выключенная настройка Discord,
+                    // а не приложение: подсказываем, где её включить.
+                    if App.discord-on: Label {
+                        text: T.t("Если статус не видят другие, включите «Делиться активностью» в настройках Discord");
+                        wrap: word-wrap;
+                        font-size: 12px;
+                        font-weight: 500;
+                        color: Theme.controls-color-primary-text-enabled;
+                    }
+                }
+                if App.vk-login != "": SettingItem {
+                    title: T.t("Выйти из VK");
+                    desc: App.vk-login;
+                    clicked => { App.setting("vk-logout"); }
+                }
+
+                // — Система —
+                SectionTitle { text: T.t("Система"); }
+                VerticalLayout {
+                    spacing: 14px;
+                    Label {
+                        height: 24px;
+                        text: T.t("Режим работы");
+                        vertical-alignment: center;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    ModeOption {
+                        title: T.t("Плавный");
+                        desc: T.t("Все анимации интерфейса");
+                        selected: App.motion;
+                        clicked => { App.setting("mode:smooth"); }
+                    }
+                    ModeOption {
+                        title: T.t("Лёгкий");
+                        desc: T.t("Без анимаций, меньше памяти");
+                        selected: !App.motion;
+                        clicked => { App.setting("mode:lite"); }
+                    }
+                }
+                SettingItem {
+                    title: App.linux ? T.t("Запускать вместе с системой") : T.t("Запускать вместе с Windows");
+                    desc: App.linux ? T.t("Приложение откроется при входе в систему") : T.t("Приложение откроется в трее, без окна");
+                    toggle: true;
+                    on: App.autostart;
+                    clicked => { App.setting("autostart"); }
+                }
+                SettingItem {
+                    title: T.t("Проверять обновления");
+                    desc: T.t("Раз в полчаса спрашивать GitHub, нет ли новой версии");
+                    toggle: true;
+                    on: App.check-updates;
+                    clicked => { App.setting("check-updates"); }
+                }
             }
         }
     }

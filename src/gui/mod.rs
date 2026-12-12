@@ -1079,7 +1079,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             }
             c.st.borrow_mut().dark = dark;
             let ui = c.ui();
-            ui.global::<Theme>().set_dark(ui.global::<App>().get_page() == Page::Wave || dark);
+            ui.global::<Theme>().set_dark(c.effective_dark(ui.global::<App>().get_page()));
         })
     });
 

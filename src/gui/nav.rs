@@ -52,7 +52,7 @@ impl Ctx {
         }
         app.set_can_back(!self.st.borrow().history.is_empty());
         app.set_can_forward(!self.st.borrow().forward.is_empty());
-        ui.global::<Theme>().set_dark(page == Page::Wave || self.st.borrow().dark);
+        ui.global::<Theme>().set_dark(self.effective_dark(page));
         match page {
             Page::List => {
                 if let Some(k) = key {

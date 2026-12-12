@@ -692,6 +692,13 @@ impl Ctx {
     }
 
 
+    /// Итоговая тёмная тема: на «Моей волне» и при стеклянном фоне всегда тёмная,
+    /// переключение светлая/тёмная работает только со стандартным непрозрачным фоном.
+    pub(super) fn effective_dark(&self, page: Page) -> bool {
+        let st = self.st.borrow();
+        page == Page::Wave || st.cfg.glass || st.dark
+    }
+
     pub(super) fn account_action(self: &Rc<Self>, id: &str) {
         let ui = self.ui();
         let app = ui.global::<App>();
@@ -706,22 +713,6 @@ impl Ctx {
             st.cfg.save();
             return;
         }
-        if let Some(mode) = id.strip_prefix("theme:") {
-            let dark = match mode {
-                "dark" => true,
-                "light" => false,
-                _ => !sys::system_light_theme(),
-            };
-            app.set_theme_mode(mode.into());
-            {
-                let mut st = self.st.borrow_mut();
-                st.dark = dark;
-                st.cfg.theme = mode.to_string();
-                st.cfg.save();
-            }
-            ui.global::<Theme>().set_dark(app.get_page() == Page::Wave || dark);
-            return;
-        }
         if id == "explicit" {
             let allow = !app.get_allow_explicit();
             app.set_allow_explicit(allow);
@@ -734,7 +725,14 @@ impl Ctx {
         app.set_account_open(false);
         match id {
             "account" => sys::open_url("https://id.yandex.ru"),
-            "settings" => self.navigate(Page::Settings, None, true),
+            "settings" => {
+                app.set_settings_tab(0);
+                self.navigate(Page::Settings, None, true);
+            }
+            "appearance" => {
+                app.set_settings_tab(1);
+                self.navigate(Page::Settings, None, true);
+            }
             "support" => sys::open_url(SUPPORT_CHAT),
             _ => {}
         }
@@ -826,10 +824,14 @@ impl Ctx {
             "glass" => {
                 let on = !app.get_glass();
                 app.set_glass(on);
-                sys::set_glass(ui.window(), on, ui.global::<Theme>().get_dark());
-                let mut st = self.st.borrow_mut();
-                st.cfg.glass = on;
-                st.cfg.save();
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.glass = on;
+                    st.cfg.save();
+                }
+                let dark = self.effective_dark(app.get_page());
+                ui.global::<Theme>().set_dark(dark);
+                sys::set_glass(ui.window(), on, dark);
             }
             "glass-gradient" => {
                 let on = !app.get_glass_gradient();
@@ -909,6 +911,25 @@ impl Ctx {
             "logout" => self.logout(),
             "vk-logout" => self.vk_logout(),
             _ => {
+                if let Some(mode) = id.strip_prefix("theme:") {
+                    if app.get_glass() {
+                        return;
+                    }
+                    let dark = match mode {
+                        "dark" => true,
+                        "light" => false,
+                        _ => !sys::system_light_theme(),
+                    };
+                    app.set_theme_mode(mode.into());
+                    {
+                        let mut st = self.st.borrow_mut();
+                        st.dark = dark;
+                        st.cfg.theme = mode.to_string();
+                        st.cfg.save();
+                    }
+                    ui.global::<Theme>().set_dark(self.effective_dark(app.get_page()));
+                    return;
+                }
                 let Some(secs) = id.strip_prefix("crossfade:").and_then(|n| n.parse::<u32>().ok()) else { return };
                 let mut st = self.st.borrow_mut();
                 st.cfg.crossfade_len = secs;
