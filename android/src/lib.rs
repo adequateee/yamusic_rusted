@@ -260,15 +260,17 @@ fn run() -> Result<(), slint::PlatformError> {
     ui.on_open_login(|| sys::open_url("https://ya.ru/device"));
 
     // Плеер шлёт notify на каждое событие, а позиция трека меняется и без событий.
+    let sync_cache = Rc::new(RefCell::new(SyncCache::default()));
     let refresh = {
         let weak = ui.as_weak();
         let player = player.clone();
         let wave = wave.clone();
         let queue = queue_cache.clone();
         let analysis = analysis_cache.clone();
+        let sync_cache = sync_cache.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                sync(&ui, &player, &wave, &queue, &analysis);
+                sync(&ui, &player, &wave, &queue, &analysis, &sync_cache);
                 tick_sleep(&ui, &player, &sleep);
             }
         }
@@ -531,7 +533,9 @@ fn tick_sleep(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
         // Заиграл следующий трек: тот, на котором ставили таймер, доиграл.
         (None, Some(_)) => 0.0,
         (None, None) => {
-            now.set_timer_on(false);
+            if now.get_timer_on() {
+                now.set_timer_on(false);
+            }
             return;
         }
     };
@@ -547,6 +551,22 @@ fn tick_sleep(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
 
 type AnalysisCache = Rc<RefCell<Option<(Option<crate::analyze::TrackAnalysis>, String)>>>;
 
+#[derive(Default)]
+struct SyncCache {
+    track_id: Option<String>,
+    playing: Option<bool>,
+    loading: Option<bool>,
+    liked: Option<bool>,
+    progress: Option<f32>,
+    pos_sec: Option<u64>,
+    dur_sec: Option<u64>,
+    lyric: Option<i32>,
+    repeat: Option<i32>,
+    source: Option<String>,
+    pill: Option<String>,
+    status: Option<String>,
+}
+
 /// Состояние плеера → свойства окна и сцена волны.
 fn sync(
     ui: &App,
@@ -554,43 +574,87 @@ fn sync(
     wave: &Rc<RefCell<Option<wave_gl::Wave>>>,
     queue: &Rc<RefCell<Vec<String>>>,
     analysis_cache: &AnalysisCache,
+    cache: &Rc<RefCell<SyncCache>>,
 ) {
     let s = player.state();
     now::set_uid(&s.uid);
     now::track_changed(s.track.as_ref());
     let now = ui.global::<Now>();
-    now.set_track_id(s.track.as_ref().map(|t| t.id.as_str()).unwrap_or("").into());
-    now.set_playing(s.playing);
-    now.set_loading(s.loading);
-    if s.playing {
+    let mut c = cache.borrow_mut();
+
+    let track_id = s.track.as_ref().map(|t| t.id.as_str()).unwrap_or("");
+    let track_changed = c.track_id.as_deref() != Some(track_id);
+    if track_changed {
+        now.set_track_id(track_id.into());
+        c.track_id = Some(track_id.to_string());
+    }
+    if c.playing != Some(s.playing) {
+        now.set_playing(s.playing);
+        c.playing = Some(s.playing);
+    }
+    if c.loading != Some(s.loading) {
+        now.set_loading(s.loading);
+        c.loading = Some(s.loading);
+    }
+    if s.playing && !ui.get_started() {
         ui.set_started(true);
     }
-    now.set_liked(s.track.as_ref().is_some_and(|t| player.is_liked(&t.id)));
-    now.set_progress(if s.duration > 0.0 { s.position / s.duration } else { 0.0 });
-    now.set_position_text(now::time(s.position).into());
-    if s.duration > 0.0 {
-        now.set_duration_text(now::time(s.duration).into());
+    let liked = s.track.as_ref().is_some_and(|t| player.is_liked(&t.id));
+    if c.liked != Some(liked) {
+        now.set_liked(liked);
+        c.liked = Some(liked);
     }
-    now.set_lyric(now::lyric_at(s.position));
-    now.set_repeat(match s.repeat {
+    let pos_sec = s.position.max(0.0) as u64;
+    let dur_sec = s.duration.max(0.0) as u64;
+    let progress = if s.duration > 0.0 { s.position / s.duration } else { 0.0 };
+    if s.playing || s.loading || track_changed || c.pos_sec != Some(pos_sec) || c.dur_sec != Some(dur_sec) {
+        if c.progress.is_none_or(|prev| (prev - progress).abs() > 0.0005 || (progress == 0.0 && prev != 0.0)) {
+            now.set_progress(progress);
+            c.progress = Some(progress);
+        }
+        if c.pos_sec != Some(pos_sec) {
+            now.set_position_text(now::time(s.position).into());
+            c.pos_sec = Some(pos_sec);
+        }
+        if s.duration > 0.0 && c.dur_sec != Some(dur_sec) {
+            now.set_duration_text(now::time(s.duration).into());
+            c.dur_sec = Some(dur_sec);
+        }
+        let lyric = now::lyric_at(s.position);
+        if c.lyric != Some(lyric) {
+            now.set_lyric(lyric);
+            c.lyric = Some(lyric);
+        }
+    }
+    let repeat = match s.repeat {
         Repeat::Off => 0,
         Repeat::All => 1,
         Repeat::One => 2,
-    });
+    };
+    if c.repeat != Some(repeat) {
+        now.set_repeat(repeat);
+        c.repeat = Some(repeat);
+    }
     let source = match &s.source {
         Source::Wave => "Моя волна",
         Source::VkMix => "VK Микс",
         Source::Seed { header, .. } => header.as_str(),
         Source::List { title, .. } => title.as_str(),
     };
-    now.set_source(source.into());
+    if c.source.as_deref() != Some(source) {
+        now.set_source(source.into());
+        c.source = Some(source.to_string());
+    }
     let pill = match &s.source {
         Source::Wave | Source::VkMix => "",
         Source::Seed { title, .. } if !title.is_empty() => title.as_str(),
         Source::Seed { header, .. } => header.as_str(),
         Source::List { title, .. } => title.as_str(),
     };
-    now.set_pill(pill.into());
+    if c.pill.as_deref() != Some(pill) {
+        now.set_pill(pill.into());
+        c.pill = Some(pill.to_string());
+    }
     let status = match &s.status {
         Status::LoggedOut => "",
         Status::Connecting => "Подключаемся…",
@@ -605,7 +669,11 @@ fn sync(
         Status::Failed(e) => e.as_str(),
     };
     let status = s.error.as_ref().map(|(e, _)| e.as_str()).unwrap_or(status);
-    now.set_status(status.into());
+    if c.status.as_deref() != Some(status) {
+        now.set_status(status.into());
+        c.status = Some(status.to_string());
+    }
+    drop(c);
 
     let cur_analysis = if s.track.is_some() {
         (s.analysis.clone(), s.format.clone())
