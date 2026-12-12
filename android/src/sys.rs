@@ -269,6 +269,17 @@ pub fn set_light_bars(light: bool) {
     });
 }
 
+/// Снять WindowInsetsAnimation.Callback со SlintInputView после создания окна.
+pub fn prepare_keyboard() {
+    with_env(|env, activity| {
+        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.adequateee.yamusicrusted.Keyboard")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        env.call_static_method(JClass::from(class), "prepare", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
+        Ok(())
+    });
+}
+
 /// Надёжно показать системную клавиатуру поверх NativeActivity.
 pub fn show_keyboard() {
     with_env(|env, activity| {

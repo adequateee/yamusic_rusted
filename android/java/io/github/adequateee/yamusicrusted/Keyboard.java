@@ -17,26 +17,51 @@ public final class Keyboard {
 
     private Keyboard() {}
 
+    /**
+     * Снимает WindowInsetsAnimation.Callback со SlintInputView: в NativeActivity (takeSurface)
+     * ViewRootImpl не рисует Java-кадры, поэтому наличие animation callback оставляет
+     * SurfaceControl-leash клавиатуры скрытым (eLayerHidden) на Android 11/12 (EMUI/MIUI/AOSP).
+     * При этом OnApplyWindowInsetsListener на rootView остаётся и продолжает отдавать высоту IME.
+     */
+    public static void prepare(Activity activity) {
+        if (activity == null || Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            clearAnimationCallbacks(activity);
+            Window w = activity.getWindow();
+            if (w != null && w.getDecorView() != null) {
+                w.getDecorView().post(() -> clearAnimationCallbacks(activity));
+            }
+        });
+    }
+
     public static void show(Activity activity) {
         if (activity == null) {
             return;
         }
         activity.runOnUiThread(() -> {
+            clearAnimationCallbacks(activity);
             View target = findInputView(activity);
             if (target == null) {
                 return;
             }
             target.requestFocus();
             target.post(() -> {
+                clearAnimationCallbacks(activity);
                 target.requestFocus();
                 showIme(activity, target);
             });
             target.postDelayed(() -> {
                 if (!isImeVisible(target)) {
+                    clearAnimationCallbacks(activity);
                     target.requestFocus();
-                    showIme(activity, target);
+                    InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT);
+                    }
                 }
-            }, 60);
+            }, 100);
         });
     }
 
@@ -69,8 +94,33 @@ public final class Keyboard {
         });
     }
 
+    private static void clearAnimationCallbacks(Activity activity) {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
+        Window window = activity.getWindow();
+        if (window == null) {
+            return;
+        }
+        View decor = window.getDecorView();
+        if (decor != null) {
+            clearAnimationCallbacksRecursive(decor);
+        }
+    }
+
+    private static void clearAnimationCallbacksRecursive(View view) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            view.setWindowInsetsAnimationCallback(null);
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                clearAnimationCallbacksRecursive(group.getChildAt(i));
+            }
+        }
+    }
+
     private static void showIme(Activity activity, View target) {
-        boolean handled = false;
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = target.getWindowInsetsController();
             if (c == null && activity.getWindow() != null) {
@@ -78,11 +128,11 @@ public final class Keyboard {
             }
             if (c != null) {
                 c.show(WindowInsets.Type.ime());
-                handled = true;
+                return;
             }
         }
         InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null && (!handled || !isImeVisible(target))) {
+        if (imm != null) {
             imm.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT);
         }
     }

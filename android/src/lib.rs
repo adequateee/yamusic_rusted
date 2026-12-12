@@ -157,6 +157,12 @@ fn purge_allocator() {
 fn run() -> Result<(), slint::PlatformError> {
     let ui = App::new()?;
     let _ = UI.set(ui.as_weak());
+    sys::prepare_keyboard();
+    {
+        let p = ui.global::<Pages>();
+        p.on_show_keyboard(sys::show_keyboard);
+        p.on_hide_keyboard(sys::hide_keyboard);
+    }
     if let Some(top) = sys::status_bar_height() {
         ui.set_fallback_top(top);
         ui.global::<T>().set_top(top);
