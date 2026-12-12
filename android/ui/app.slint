@@ -232,6 +232,8 @@ export component App inherits Window {
     callback retry-login();
     // Плеер что-то поменял: перечитать его состояние.
     callback refresh();
+    // Свернуть приложение в фон на корневом экране вместо finish().
+    callback move-to-back();
 
     // Шаг колеса волн: расстояние между центрами соседних карточек.
     out property <length> wheel-spacing: 131px;
@@ -914,7 +916,7 @@ export component App inherits Window {
             } else if Pages.shown {
                 Pages.back();
             } else {
-                return reject;
+                root.move-to-back();
             }
             accept
         }

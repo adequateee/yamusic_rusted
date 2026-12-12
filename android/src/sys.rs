@@ -249,6 +249,14 @@ pub fn hide_keyboard() {
     });
 }
 
+/// Свернуть приложение в фон, не уничтожая Activity (чтобы MediaService и Slint-окно остались живы).
+pub fn move_task_to_back() {
+    with_env(|env, activity| {
+        let _ = env.call_method(activity, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)])?;
+        Ok(())
+    });
+}
+
 /// Высота статус-бара в dp.
 pub fn status_bar_height() -> Option<f32> {
     with_env(|env, activity| {

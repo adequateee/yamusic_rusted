@@ -308,6 +308,7 @@ fn run() -> Result<(), slint::PlatformError> {
         }
     };
     ui.on_refresh(refresh.clone());
+    ui.on_move_to_back(sys::move_task_to_back);
     ui.on_light_bars_changed(sys::set_light_bars);
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), refresh);
