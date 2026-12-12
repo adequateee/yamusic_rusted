@@ -57,6 +57,38 @@ pub fn toast(text: impl Into<String>) {
 thread_local! {
     // Бюджет обложек как у «Лёгкого» режима десктопа: экран телефона меньше.
     static IMAGES: Images = Images::new();
+    static CFG_CACHE: RefCell<Option<Config>> = const { RefCell::new(None) };
+}
+
+static CFG_WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<Config>> = std::sync::OnceLock::new();
+
+pub(crate) fn cfg_read() -> Config {
+    CFG_CACHE.with(|c| {
+        let mut slot = c.borrow_mut();
+        slot.get_or_insert_with(Config::load).clone()
+    })
+}
+
+pub(crate) fn cfg_update(f: impl FnOnce(&mut Config)) {
+    let snapshot = CFG_CACHE.with(|c| {
+        let mut slot = c.borrow_mut();
+        let cfg = slot.get_or_insert_with(Config::load);
+        f(cfg);
+        cfg.clone()
+    });
+    let tx = CFG_WRITER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Config>();
+        let _ = std::thread::Builder::new().name("cfg-writer".into()).spawn(move || {
+            while let Ok(mut latest) = rx.recv() {
+                while let Ok(newer) = rx.try_recv() {
+                    latest = newer;
+                }
+                latest.save();
+            }
+        });
+        tx
+    });
+    let _ = tx.send(snapshot);
 }
 
 /// Таймер сна: пауза в назначенное время или когда доиграет трек `after_track`.
@@ -184,7 +216,7 @@ fn run() -> Result<(), slint::PlatformError> {
             logout(&ui, &p);
         });
     }
-    let cfg = Config::load();
+    let cfg = cfg_read();
     api::QUALITY.store(cfg.quality, std::sync::atomic::Ordering::Relaxed);
     ui.global::<Now>().set_quality(quality_index(cfg.quality));
     if let Some(token) = cfg.token {
@@ -332,18 +364,20 @@ fn logout(ui: &App, player: &Player) {
     LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     crate::covers::set_yandex_api(None);
     player.send(Cmd::Logout);
-    let mut c = Config::load();
-    if let Some(token) = c.token.clone() {
+    let mut token_to_revoke = None;
+    cfg_update(|c| {
+        token_to_revoke = c.token.clone();
+        c.forget_token();
+        c.forget_refresh();
+        c.token_expires = None;
+    });
+    if let Some(token) = token_to_revoke {
         std::thread::spawn(move || {
             if let Err(e) = auth::revoke(&token) {
                 log(format!("выход: токен не отозван: {e}"));
             }
         });
     }
-    c.forget_token();
-    c.forget_refresh();
-    c.token_expires = None;
-    c.save();
     ui.set_started(false);
     ui.set_yandex_logged_in(false);
     ui.global::<Now>().set_vk_mode(false);
@@ -490,9 +524,7 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     now.on_set_quality(move |i| {
         let q = [3, 0, 1, 2][i.clamp(0, 3) as usize];
         api::QUALITY.store(q, std::sync::atomic::Ordering::Relaxed);
-        let mut c = Config::load();
-        c.quality = q;
-        c.save();
+        cfg_update(|c| c.quality = q);
         if let Some(ui) = weak.upgrade() {
             ui.global::<Now>().set_quality(i);
         }
@@ -798,11 +830,11 @@ fn start_login(ui: &App, player: Player) {
                         if LOGIN_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
                             return;
                         }
-                        let mut c = Config::load();
-                        c.token = Some(token.access.clone());
-                        c.refresh_token = token.refresh;
-                        c.token_expires = token.expires_in.map(|s| config::now_secs() + s);
-                        c.save();
+                        cfg_update(|c| {
+                            c.token = Some(token.access.clone());
+                            c.refresh_token = token.refresh;
+                            c.token_expires = token.expires_in.map(|s| config::now_secs() + s);
+                        });
                         player.send(Cmd::Login(token.access.clone()));
                         if let Some(ui) = weak.upgrade() {
                             logged_in(&ui, &token.access, &player);

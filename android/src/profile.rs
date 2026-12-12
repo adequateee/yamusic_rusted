@@ -1,7 +1,7 @@
 //! Профиль и настройки.
 
 use crate::api::{self, Api};
-use crate::config::{log, Config};
+use crate::config::log;
 use crate::player::{Cmd, Player};
 use crate::vk_api::VkApi;
 use crate::vk_auth::{qr_poll, qr_start, qr_svg, qr_validate_otp, QrPoll, QrSession, VkToken};
@@ -54,7 +54,7 @@ pub fn load_pictures(ui: &App) {
 
 /// Настройки из config.json в интерфейс и плеер, кнопки экранов настроек.
 pub fn bind(ui: &App, player: &Player) {
-    let c = Config::load();
+    let c = crate::cfg_read();
     let p = ui.global::<Prof>();
     p.set_theme(match c.theme.as_str() {
         "light" => 1,
@@ -90,32 +90,36 @@ pub fn bind(ui: &App, player: &Player) {
     p.on_changed(move || {
         let Some(ui) = weak.upgrade() else { return };
         let p = ui.global::<Prof>();
-        let mut c = Config::load();
-        c.theme = ["system", "light", "dark"][p.get_theme().clamp(0, 2) as usize].into();
+        let mut should_check_updates = false;
+        crate::cfg_update(|c| {
+            c.theme = ["system", "light", "dark"][p.get_theme().clamp(0, 2) as usize].into();
+            let allow = !p.get_kids();
+            if allow != c.allow_explicit {
+                api::ALLOW_EXPLICIT.store(allow, Relaxed);
+                pl.send(Cmd::AllowExplicit(allow));
+            }
+            c.allow_explicit = allow;
+            c.add_to_end = p.get_to_end();
+            c.wave_motion = p.get_wave_motion();
+            let crossfade = if p.get_crossfade() { c.crossfade_len() } else { 0 };
+            if crossfade != c.crossfade_secs {
+                c.crossfade_secs = crossfade;
+                pl.send(Cmd::Crossfade(c.crossfade()));
+            }
+            api::ADD_TO_END.store(c.add_to_end, Relaxed);
+            if p.get_updates() && !c.check_updates {
+                should_check_updates = true;
+            }
+            c.check_updates = p.get_updates();
+            if p.get_vk_cover_lookup() != c.vk_cover_lookup {
+                c.vk_cover_lookup = p.get_vk_cover_lookup();
+                crate::covers::set_enabled(c.vk_cover_lookup);
+            }
+        });
         apply_theme(&ui);
-        let allow = !p.get_kids();
-        if allow != c.allow_explicit {
-            api::ALLOW_EXPLICIT.store(allow, Relaxed);
-            pl.send(Cmd::AllowExplicit(allow));
-        }
-        c.allow_explicit = allow;
-        c.add_to_end = p.get_to_end();
-        c.wave_motion = p.get_wave_motion();
-        let crossfade = if p.get_crossfade() { c.crossfade_len() } else { 0 };
-        if crossfade != c.crossfade_secs {
-            c.crossfade_secs = crossfade;
-            pl.send(Cmd::Crossfade(c.crossfade()));
-        }
-        api::ADD_TO_END.store(c.add_to_end, Relaxed);
-        if p.get_updates() && !c.check_updates {
+        if should_check_updates {
             check_updates(&ui);
         }
-        c.check_updates = p.get_updates();
-        if p.get_vk_cover_lookup() != c.vk_cover_lookup {
-            c.vk_cover_lookup = p.get_vk_cover_lookup();
-            crate::covers::set_enabled(c.vk_cover_lookup);
-        }
-        c.save();
     });
 
     let weak = ui.as_weak();
@@ -135,13 +139,16 @@ pub fn bind(ui: &App, player: &Player) {
     p.on_eq_changed(move || {
         EQ_SAVE_TIMER.with(|t| *t.borrow_mut() = None);
         let Some(ui) = weak.upgrade() else { return };
-        let mut c = Config::load();
-        c.eq_on = ui.global::<Prof>().get_eq_on();
-        c.eq_gains = read_ui_gains(&ui);
-        c.eq_preset = ui.global::<Prof>().get_eq_preset().max(0) as usize;
-        EQ_PREAMP.with(|p| p.set(c.eq_preamp));
-        pl.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
-        c.save();
+        let eq_on = ui.global::<Prof>().get_eq_on();
+        let eq_gains = read_ui_gains(&ui);
+        let eq_preset = ui.global::<Prof>().get_eq_preset().max(0) as usize;
+        crate::cfg_update(|c| {
+            c.eq_on = eq_on;
+            c.eq_gains = eq_gains;
+            c.eq_preset = eq_preset;
+            EQ_PREAMP.with(|p| p.set(c.eq_preamp));
+            pl.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
+        });
     });
 
     let (weak, pl) = (ui.as_weak(), player.clone());
@@ -166,11 +173,14 @@ pub fn bind(ui: &App, player: &Player) {
         let timer = slint::Timer::default();
         timer.start(slint::TimerMode::SingleShot, Duration::from_millis(300), move || {
             let Some(ui) = w.upgrade() else { return };
-            let mut c = Config::load();
-            c.eq_on = ui.global::<Prof>().get_eq_on();
-            c.eq_gains = read_ui_gains(&ui);
-            c.eq_preset = ui.global::<Prof>().get_eq_preset().max(0) as usize;
-            c.save();
+            let eq_on = ui.global::<Prof>().get_eq_on();
+            let eq_gains = read_ui_gains(&ui);
+            let eq_preset = ui.global::<Prof>().get_eq_preset().max(0) as usize;
+            crate::cfg_update(|c| {
+                c.eq_on = eq_on;
+                c.eq_gains = eq_gains;
+                c.eq_preset = eq_preset;
+            });
         });
         EQ_SAVE_TIMER.with(|t| *t.borrow_mut() = Some(timer));
     });
@@ -180,20 +190,23 @@ pub fn bind(ui: &App, player: &Player) {
         EQ_SAVE_TIMER.with(|t| *t.borrow_mut() = None);
         let Some(ui) = weak.upgrade() else { return };
         let i = (i.max(0) as usize).min(eq::PRESETS.len() - 1);
-        let mut c = Config::load();
-        c.eq_preset = i;
-        // «Своя настройка» оставляет то, что накручено руками.
-        if i > 0 {
-            c.eq_gains = eq::PRESETS[i].1;
-        } else {
-            c.eq_gains = read_ui_gains(&ui);
-        }
+        let ui_gains = read_ui_gains(&ui);
+        let mut final_gains = ui_gains;
+        crate::cfg_update(|c| {
+            c.eq_preset = i;
+            // «Своя настройка» оставляет то, что накручено руками.
+            if i > 0 {
+                c.eq_gains = eq::PRESETS[i].1;
+            } else {
+                c.eq_gains = ui_gains;
+            }
+            final_gains = c.eq_gains;
+            EQ_PREAMP.with(|p| p.set(c.eq_preamp));
+            pl.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
+        });
         let p = ui.global::<Prof>();
         p.set_eq_preset(i as i32);
-        p.set_eq_gains(gains_model(&c.eq_gains));
-        EQ_PREAMP.with(|p| p.set(c.eq_preamp));
-        pl.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
-        c.save();
+        p.set_eq_gains(gains_model(&final_gains));
     });
 
     p.on_link(|id| {
@@ -250,7 +263,7 @@ pub fn bind(ui: &App, player: &Player) {
 /// Подключить сохранённый токен VK Музыки при запуске / после входа.
 pub fn attach_vk_from_cfg(ui: &App, player: &Player) {
     let gen = VK_ATTACH_GEN.fetch_add(1, SeqCst) + 1;
-    let c = Config::load();
+    let c = crate::cfg_read();
     let p = ui.global::<Prof>();
     let now = ui.global::<Now>();
     let Some(tok) = c.vk_token else {
@@ -281,14 +294,15 @@ pub fn attach_vk_from_cfg(ui: &App, player: &Player) {
             if VK_ATTACH_GEN.load(SeqCst) != gen {
                 return;
             }
-            let mut c = Config::load();
+            let c = crate::cfg_read();
             if c.vk_token.as_deref() != Some(expected_tok.as_str()) {
                 return;
             }
             if c.vk_user_id.as_deref() != Some(u.uid.as_str()) || c.vk_name.as_deref() != Some(u.name.as_str()) {
-                c.vk_user_id = Some(u.uid.clone());
-                c.vk_name = Some(u.name.clone());
-                c.save();
+                crate::cfg_update(|c| {
+                    c.vk_user_id = Some(u.uid.clone());
+                    c.vk_name = Some(u.name.clone());
+                });
             }
             let updated = VkApi::new(&expected_tok, &c.vk_client, &u.uid);
             crate::pages::set_vk(Some(updated.clone()));
@@ -502,13 +516,13 @@ fn submit_vk_otp(weak: &slint::Weak<App>, player: &Player, code: String) {
 
 fn vk_login_done(ui: &App, player: &Player, tok: VkToken) {
     VK_QR_GEN.fetch_add(1, SeqCst);
-    let mut c = Config::load();
-    c.vk_token = Some(tok.access);
-    c.vk_client = tok.client;
-    if tok.user_id.is_some() {
-        c.vk_user_id = tok.user_id;
-    }
-    c.save();
+    crate::cfg_update(|c| {
+        c.vk_token = Some(tok.access);
+        c.vk_client = tok.client;
+        if tok.user_id.is_some() {
+            c.vk_user_id = tok.user_id;
+        }
+    });
     VK_QR_SESSION.with(|s| *s.borrow_mut() = None);
     let p = ui.global::<Prof>();
     p.set_vk_login_open(false);
@@ -529,9 +543,7 @@ fn vk_login_done(ui: &App, player: &Player, tok: VkToken) {
 fn vk_logout(ui: &App, player: &Player) {
     VK_QR_GEN.fetch_add(1, SeqCst);
     VK_ATTACH_GEN.fetch_add(1, SeqCst);
-    let mut c = Config::load();
-    c.forget_vk_token();
-    c.save();
+    crate::cfg_update(|c| c.forget_vk_token());
     VK_QR_SESSION.with(|s| *s.borrow_mut() = None);
     player.send(Cmd::Vk(None));
     crate::pages::set_vk(None);
