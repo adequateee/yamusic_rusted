@@ -18,6 +18,8 @@ component TabIcon inherits Rectangle {
 
     width: root.rail ? 80px : 48px;
     height: root.rail ? 60px : 48px;
+    border-radius: root.rail ? 12px : 24px;
+    background: ta.pressed ? root.tint.with-alpha(0.14) : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -45,7 +47,7 @@ component TabIcon inherits Rectangle {
         font-size: 11px;
         horizontal-alignment: center;
     }
-    TouchArea {
+    ta := TouchArea {
         clicked => { root.clicked(); }
     }
 }

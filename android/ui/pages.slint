@@ -222,7 +222,7 @@ component TrackLine inherits Rectangle {
     callback menu();
     height: 76px;
     property <bool> current: root.item.id != "" && root.item.id == Now.track-id;
-    background: self.current ? T.card : transparent;
+    background: ta.pressed ? T.fg.with-alpha(0.08) : self.current ? T.card : transparent;
     if root.item.pos != "": Text {
         x: root.plain ? 16px : 8px;
         width: root.plain ? 32px : 24px;
@@ -281,19 +281,23 @@ component TrackLine inherits Rectangle {
         font-size: 14px;
         overflow: elide;
     }
-    TouchArea {
+    ta := TouchArea {
         clicked => { root.clicked(); }
     }
     Rectangle {
         x: root.width - 52px;
         width: 48px;
+        height: 48px;
+        y: (root.height - self.height) / 2;
+        border-radius: 24px;
+        background: more-ta.pressed ? T.fg.with-alpha(0.10) : transparent;
         Image {
             width: 24px;
             height: 24px;
             source: root.icons.more;
             colorize: T.fg.with-alpha(0.40);
         }
-        TouchArea {
+        more-ta := TouchArea {
             clicked => { root.menu(); }
         }
     }
@@ -308,13 +312,14 @@ component RoundButton inherits Rectangle {
     callback clicked();
     width: 96px;
     height: 100px;
+    opacity: ta.pressed ? 0.8 : 1;
     Rectangle {
-        x: 16px;
+        x: (root.width - self.width) / 2;
         width: 64px;
         height: 64px;
         y: 0;
         border-radius: 32px;
-        background: root.fill;
+        background: ta.pressed ? root.fill.darker(0.15) : root.fill;
         Image {
             width: 28px;
             height: 28px;
@@ -331,7 +336,7 @@ component RoundButton inherits Rectangle {
         font-weight: 500;
         horizontal-alignment: center;
     }
-    TouchArea {
+    ta := TouchArea {
         clicked => { root.clicked(); }
     }
 }

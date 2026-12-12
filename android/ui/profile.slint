@@ -131,6 +131,7 @@ component SetRow inherits Rectangle {
     in property <bool> on;
     callback clicked();
     height: max(56px, lay.preferred-height + 36px);
+    background: ta.pressed ? T.fg.with-alpha(0.08) : transparent;
     lay := VerticalLayout {
         x: 16px;
         y: (root.height - self.preferred-height) / 2;
@@ -163,7 +164,7 @@ component SetRow inherits Rectangle {
         source: root.icons.open;
         colorize: T.fg.with-alpha(0.30);
     }
-    TouchArea {
+    ta := TouchArea {
         clicked => { root.clicked(); }
     }
 }
@@ -250,6 +251,7 @@ component MenuRow inherits Rectangle {
     in property <bool> last;
     callback clicked();
     height: 56px;
+    background: ta.pressed ? T.fg.with-alpha(0.08) : transparent;
     Text {
         x: 16px;
         text: root.title;
@@ -264,7 +266,7 @@ component MenuRow inherits Rectangle {
         height: 1px;
         background: T.line;
     }
-    TouchArea {
+    ta := TouchArea {
         clicked => { root.clicked(); }
     }
 }
