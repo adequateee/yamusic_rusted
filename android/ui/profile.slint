@@ -860,79 +860,95 @@ component AboutLink inherits Rectangle {
 export component AboutPage inherits Rectangle {
     background: T.bg;
     TouchArea { }
+    Flickable {
+        y: T.top + 56px;
+        width: root.width;
+        height: max(0px, root.height - self.y);
+        content-width: self.width;
+        content-height: max(self.height, 64px + links.preferred-height + 24px);
+        Text {
+            x: 16px;
+            y: 6px;
+            width: parent.width - 32px;
+            text: "О приложении";
+            color: T.fg;
+            font-family: T.display-font;
+            font-weight: 800;
+            font-size: 30px;
+            overflow: elide;
+        }
+        links := VerticalLayout {
+            x: 0;
+            y: max(64px, parent.height - self.preferred-height - 24px);
+            width: parent.width;
+            height: self.preferred-height;
+            Text {
+                text: "Яндекс Музыка Rusted " + Prof.version + " (Kitsune)" + (Prof.update != "" ? "\nДоступна версия " + Prof.update : "");
+                color: T.fg.with-alpha(0.48);
+                font-size: 15px;
+                horizontal-alignment: center;
+                TouchArea {
+                    clicked => { Prof.link("update"); }
+                }
+            }
+            Rectangle { height: 16px; }
+            AboutLink {
+                title: "Лицензионное соглашение";
+                clicked => { Prof.link("terms"); }
+            }
+            AboutLink {
+                title: "Сторонние компоненты";
+                clicked => { Prof.link("components"); }
+            }
+            AboutLink {
+                title: "Политика конфиденциальности";
+                clicked => { Prof.link("privacy"); }
+            }
+            AboutLink {
+                title: "Правила рекомендаций";
+                clicked => { Prof.link("recommendations"); }
+            }
+            Rectangle {
+                height: 1px;
+                background: T.line;
+            }
+            Rectangle {
+                height: 80px;
+                Text {
+                    width: parent.width - 32px;
+                    text: "Сервис Яндекс Музыка может содержать информацию, не предназначенную для несовершеннолетних";
+                    color: T.fg.with-alpha(0.48);
+                    font-size: 15px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: T.line;
+            }
+            Text {
+                height: 72px;
+                text: "Неофициальный клиент Яндекс Музыки и VK Музыки\ngithub.com/adequateee/yamusic_rusted";
+                color: T.fg.with-alpha(0.48);
+                font-size: 15px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                TouchArea {
+                    clicked => { Prof.link("components"); }
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: 0;
+        height: T.top + 56px;
+        background: T.bg;
+    }
     BackArrow {
         x: 4px;
         y: T.top + 4px;
         clicked => { Prof.about-open = false; }
-    }
-    Text {
-        x: 16px;
-        y: T.top + 62px;
-        text: "О приложении";
-        color: T.fg;
-        font-family: T.display-font;
-        font-weight: 800;
-        font-size: 30px;
-    }
-    VerticalLayout {
-        y: root.height - self.preferred-height - 24px;
-        height: self.preferred-height;
-        Text {
-            text: "Яндекс Музыка Rusted " + Prof.version + " (Kitsune)" + (Prof.update != "" ? "\nДоступна версия " + Prof.update : "");
-            color: T.fg.with-alpha(0.48);
-            font-size: 15px;
-            horizontal-alignment: center;
-            TouchArea {
-                clicked => { Prof.link("update"); }
-            }
-        }
-        Rectangle { height: 16px; }
-        AboutLink {
-            title: "Лицензионное соглашение";
-            clicked => { Prof.link("terms"); }
-        }
-        AboutLink {
-            title: "Сторонние компоненты";
-            clicked => { Prof.link("components"); }
-        }
-        AboutLink {
-            title: "Политика конфиденциальности";
-            clicked => { Prof.link("privacy"); }
-        }
-        AboutLink {
-            title: "Правила рекомендаций";
-            clicked => { Prof.link("recommendations"); }
-        }
-        Rectangle {
-            height: 1px;
-            background: T.line;
-        }
-        Rectangle {
-            height: 80px;
-            Text {
-                width: parent.width - 32px;
-                text: "Сервис Яндекс Музыка может содержать информацию, не предназначенную для несовершеннолетних";
-                color: T.fg.with-alpha(0.48);
-                font-size: 15px;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-            }
-        }
-        Rectangle {
-            height: 1px;
-            background: T.line;
-        }
-        Text {
-            height: 72px;
-            text: "Неофициальный клиент Яндекс Музыки и VK Музыки\ngithub.com/adequateee/yamusic_rusted";
-            color: T.fg.with-alpha(0.48);
-            font-size: 15px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            TouchArea {
-                clicked => { Prof.link("components"); }
-            }
-        }
     }
 }
 
