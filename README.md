@@ -10,7 +10,7 @@
   <img src="docs/promo-v1.1.5.gif" width="720" alt="Промо Яндекс Музыка Rusted v1.1.5 Kitsune: переключение Яндекс и VK Музыки, разделение на 6 стемов HTDemucs 6s с живым микшером, локальный анализатор BPM, тональности и хромаграммы, нативное выделение текста и сборки для Windows, Linux и Android">
 </p>
 
-**Статус:** активный форк [yamusic-rs](https://github.com/SpolzerMod/yamusic-rs), актуальная версия в репозитории - `v1.1.6 (Kitsune Edition)`. Разделение треков на 6 стемов (`HTDemucs 6s`) находится в статусе тестирования. Распространяется по лицензии [GNU GPL-3.0-only](LICENSE).
+**Статус:** активный форк [yamusic-rs](https://github.com/SpolzerMod/yamusic-rs), актуальная версия в репозитории - `v1.1.7 (Kitsune Edition)`. Разделение треков на 6 стемов (`HTDemucs 6s`) находится в статусе тестирования. Распространяется по лицензии [GNU GPL-3.0-only](LICENSE).
 
 > [!IMPORTANT]
 > Это неофициальный клиент. Проект не связан с Яндексом и ВКонтакте и не поддерживается ими; все права на названия и товарные знаки принадлежат их владельцам.
@@ -20,7 +20,7 @@
 
 Вместо официального Electron-клиента (7 процессов и сотни мегабайт распакованных файлов) приложение работает в одном процессе и собирается в один файл `~30.3 МБ` для Windows (`yamusic_rusted.exe`), готовые пакеты для Linux (`AppImage`, `.deb`, `.rpm`) и `~9.2 МБ` APK для Android (`arm64-v8a`).
 
-| Критерий | Официальный клиент (Electron) | Яндекс Музыка Rusted (Kitsune `v1.1.6`) |
+| Критерий | Официальный клиент (Electron) | Яндекс Музыка Rusted (Kitsune `v1.1.7`) |
 | --- | --- | --- |
 | Архитектура | Chromium + 7 процессов | Rust + Slint + Skia, 1 процесс |
 | Размер сборки | Установщик + сотни МБ файлов | `~30.3 МБ` Windows `.exe`, пакеты Linux, `~9.2 МБ` Android APK |
@@ -166,7 +166,7 @@ npm run render:gif
 
 ## English summary
 
-**Yandex Music Rusted · Kitsune Edition** (`v1.1.6`) is an unofficial native **Yandex Music + VK Music** client written in Rust (Slint 1.19 + Skia) for Windows, Linux, and Android. It replaces the multi-process Electron desktop app with a single-process `~30.3 MB` Windows executable (`yamusic_rusted.exe`), Linux packages (`AppImage`, `.deb`, `.rpm`, AUR), and a `~9.2 MB` Android APK (`arm64-v8a`).
+**Yandex Music Rusted · Kitsune Edition** (`v1.1.7`) is an unofficial native **Yandex Music + VK Music** client written in Rust (Slint 1.19 + Skia) for Windows, Linux, and Android. It replaces the multi-process Electron desktop app with a single-process `~30.3 MB` Windows executable (`yamusic_rusted.exe`), Linux packages (`AppImage`, `.deb`, `.rpm`, AUR), and a `~9.2 MB` Android APK (`arm64-v8a`).
 
 - **Two sources in one window:** Yandex / VK switcher, QR-code VK ID login (+ 6-digit OTP) with no embedded browser, endless **VK Mix**, VK Overview & search history, VK/Yandex lyrics, missing VK cover lookup (`Yandex -> Deezer -> iTunes`), and local track downloads for both Yandex Music (MP3/FLAC with tags) and VK Music (MP3 ID3 / HLS AAC).
 - **6-stem separation (HTDemucs 6s, experimental):** live 6-channel mixer (`Vocals`, `Drums`, `Bass`, `Guitar`, `Piano`, `Other`) with `Solo`/`Mute`, quick presets (`All`, `Karaoke`, `Acapella`, `No Drums`), WAV export, and on-demand SHA-256-verified downloads of the `59 MB` FP16 ONNX model + ONNX Runtime (DirectML GPU on Windows x64, CPU on Linux).
