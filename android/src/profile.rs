@@ -217,6 +217,10 @@ pub fn bind(ui: &App, player: &Player) {
             }
         });
     }
+    p.on_vk_qr_cancel(|| {
+        VK_QR_GEN.fetch_add(1, SeqCst);
+        VK_QR_SESSION.with(|s| *s.borrow_mut() = None);
+    });
     p.on_vk_qr_open_url(|| {
         if let Some(url) = VK_QR_SESSION.with(|s| s.borrow().as_ref().map(|x| x.auth_url.clone())) {
             sys::open_url(&url);
@@ -382,6 +386,7 @@ pub fn start_vk_qr(ui: &App, player: Player) {
             String::new(),
         );
         let deadline = Instant::now() + Duration::from_secs(sess.expires_in);
+        let mut otp_shown = false;
         while alive() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2500));
             if !alive() {
@@ -390,12 +395,13 @@ pub fn start_vk_qr(ui: &App, player: Player) {
             match qr_poll(&sess) {
                 QrPoll::Pending => continue,
                 QrPoll::Scanned => {
-                    if alive() {
+                    if alive() && !otp_shown {
                         set_ui(false, None, None, "Подтвердите вход в приложении VK".into(), String::new());
                     }
                 }
                 QrPoll::NeedOtp => {
-                    if alive() {
+                    if alive() && !otp_shown {
+                        otp_shown = true;
                         let w = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {
                             if VK_QR_GEN.load(SeqCst) != gen {
@@ -533,6 +539,8 @@ fn vk_logout(ui: &App, player: &Player) {
     if !ui.get_yandex_logged_in() {
         crate::return_to_login(ui, player);
     } else {
+        ui.global::<Now>().set_vk_mode(false);
+        crate::pages::set_vk_mode(false);
         crate::pages::refresh_vk();
     }
 }
@@ -583,12 +591,22 @@ pub fn start(ui: &App, api: Arc<Api>) {
 
 /// Забыть аккаунт: профиль пустой до следующего входа.
 pub fn clear(ui: &App) {
+    VK_QR_GEN.fetch_add(1, SeqCst);
+    VK_ATTACH_GEN.fetch_add(1, SeqCst);
+    VK_QR_SESSION.with(|s| *s.borrow_mut() = None);
     API.with(|a| *a.borrow_mut() = None);
     let p = ui.global::<Prof>();
     p.set_screen(0);
     p.set_name("".into());
     p.set_login("".into());
     p.set_avatar(Image::default());
+    p.set_vk_login_open(false);
+    p.set_vk_qr_need_otp(false);
+    p.set_vk_qr_otp_busy(false);
+    p.set_vk_qr_image(Image::default());
+    p.set_vk_qr_url("".into());
+    p.set_vk_qr_status("".into());
+    p.set_vk_qr_error("".into());
 }
 
 fn apply_theme(ui: &App) {

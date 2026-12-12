@@ -702,6 +702,7 @@ export component VkLoginSheet inherits Sheet {
     changed open => {
         if !self.open {
             Pages.hide-keyboard();
+            Prof.vk-qr-cancel();
         }
     }
     HorizontalLayout {
