@@ -32,13 +32,14 @@ impl Apk {
         apk
     }
 
-    /// Сплит с растровыми картинками под плотность экрана: в base.apk их нет.
+    /// Сплит с растровыми картинками под плотность экрана, с фоллбеком на универсальный base.apk.
     pub fn open_density_split() -> Option<Apk> {
         let base = crate::sys::package_path(PACKAGE)?;
         let dir = base.parent()?;
         ["xxhdpi", "xxxhdpi", "xhdpi", "hdpi", "mdpi"]
             .iter()
             .find_map(|d| Apk::open(&dir.join(format!("split_config.{d}.apk"))))
+            .or_else(|| Apk::open(&base))
     }
 
     fn open(path: &Path) -> Option<Apk> {
@@ -192,12 +193,22 @@ pub fn wave_shader(apk: &mut Apk) -> Option<String> {
 fn find_shader(dex: &[u8]) -> Option<String> {
     const MARK: &[u8] = b"uniform float vBlobsAlpha;";
     const START: &[u8] = b"precision highp float;";
-    let mark = find(dex, MARK)?;
-    let from = mark.saturating_sub(256);
-    let start = from + rfind(&dex[from..mark], START)?;
-    let end = mark + dex[mark..].iter().position(|&b| b == 0)?;
-    let src = std::str::from_utf8(&dex[start..end]).ok()?;
-    (src.contains("void main()") && src.contains("vColor[6]")).then(|| src.to_string())
+    let mut offset = 0;
+    while let Some(rel) = find(&dex[offset..], MARK) {
+        let mark = offset + rel;
+        offset = mark + MARK.len();
+        let from = mark.saturating_sub(256);
+        let Some(start_rel) = rfind(&dex[from..mark], START) else { continue };
+        let start = from + start_rel;
+        let Some(end_rel) = dex[mark..].iter().position(|&b| b == 0) else { continue };
+        let end = mark + end_rel;
+        if let Ok(src) = std::str::from_utf8(&dex[start..end]) {
+            if src.contains("void main()") && src.contains("vColor[6]") {
+                return Some(src.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
