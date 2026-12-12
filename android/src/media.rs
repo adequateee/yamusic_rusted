@@ -85,6 +85,7 @@ pub fn start(player: Player) {
             if same {
                 continue;
             }
+            let cover_changed = cover.0 != t.id || shown.is_none();
             if cover.0 != t.id {
                 let bytes = crate::covers::track_url(&t, 400).and_then(|u| {
                     if u.starts_with(crate::covers::LOOKUP_PREFIX) {
@@ -98,7 +99,8 @@ pub fn start(player: Player) {
             if shown.is_none() {
                 crate::sys::request_notification_permission_once();
             }
-            update(&t.title, &t.artists, cover.1.as_deref(), s.duration, s.position, s.playing, liked);
+            let cover_bytes = if cover_changed { cover.1.as_deref() } else { None };
+            update(&t.title, &t.artists, cover_bytes, cover_changed, s.duration, s.position, s.playing, liked);
             shown = Some(Shown {
                 id: t.id,
                 playing: s.playing,
@@ -139,7 +141,7 @@ fn register() -> bool {
     .is_some()
 }
 
-fn update(title: &str, artists: &str, cover: Option<&[u8]>, duration: f32, position: f32, playing: bool, liked: bool) {
+fn update(title: &str, artists: &str, cover: Option<&[u8]>, cover_changed: bool, duration: f32, position: f32, playing: bool, liked: bool) {
     let Some(class) = CLASS.get() else { return };
     let ok = crate::sys::with_env(|env, activity| {
         let title = env.new_string(title)?;
@@ -152,12 +154,13 @@ fn update(title: &str, artists: &str, cover: Option<&[u8]>, duration: f32, posit
         env.call_static_method(
             class,
             "update",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[BJJZZ)V",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[BZJJZZ)V",
             &[
                 JValue::Object(activity),
                 JValue::Object(&title),
                 JValue::Object(&artists),
                 JValue::Object(&cover),
+                JValue::Bool(cover_changed.into()),
                 JValue::Long((duration * 1000.0) as i64),
                 JValue::Long((position * 1000.0) as i64),
                 JValue::Bool(playing.into()),

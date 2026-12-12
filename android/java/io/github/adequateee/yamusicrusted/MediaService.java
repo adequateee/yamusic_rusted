@@ -42,6 +42,7 @@ public class MediaService extends Service {
     private static MediaSession session;
     private static Notification notification;
     private static MediaService running;
+    private static Bitmap cachedArt;
     private static boolean playing;
     private static AudioFocusRequest focus;
     private static boolean resumeOnGain;
@@ -101,12 +102,17 @@ public class MediaService extends Service {
         }
     }
 
-    /** Вызывается из Rust с любого потока. */
+    /** Вызывается из Rust с любого потока. Декодирует обложку вне главного потока. */
     public static void update(final Context ctx, final String title, final String artist, final byte[] cover,
-            final long duration, final long position, final boolean isPlaying, final boolean liked) {
+            final boolean coverChanged, final long duration, final long position, final boolean isPlaying,
+            final boolean liked) {
+        final Bitmap decodedArt = (coverChanged && cover != null)
+                ? BitmapFactory.decodeByteArray(cover, 0, cover.length)
+                : null;
         main.post(new Runnable() {
             public void run() {
-                show(ctx.getApplicationContext(), title, artist, cover, duration, position, isPlaying, liked);
+                show(ctx.getApplicationContext(), title, artist, decodedArt, coverChanged, duration, position,
+                        isPlaying, liked);
             }
         });
     }
@@ -129,14 +135,15 @@ public class MediaService extends Service {
                     session = null;
                 }
                 notification = null;
+                cachedArt = null;
                 playing = false;
                 releaseFocusAndNoisy();
             }
         });
     }
 
-    private static void show(Context ctx, String title, String artist, byte[] cover, long duration, long position,
-            boolean isPlaying, boolean liked) {
+    private static void show(Context ctx, String title, String artist, Bitmap decodedArt, boolean coverChanged,
+            long duration, long position, boolean isPlaying, boolean liked) {
         app = ctx;
         if (session == null) {
             session = new MediaSession(ctx, "yamusic_rusted");
@@ -155,7 +162,10 @@ public class MediaService extends Service {
             }
             session.setActive(true);
         }
-        Bitmap art = cover == null ? null : BitmapFactory.decodeByteArray(cover, 0, cover.length);
+        if (coverChanged) {
+            cachedArt = decodedArt;
+        }
+        Bitmap art = cachedArt;
         MediaMetadata.Builder meta = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
