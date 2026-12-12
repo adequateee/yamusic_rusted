@@ -345,6 +345,8 @@ pub fn start(ui: &App, api: Option<Arc<Api>>, player: Player) {
     p.on_action(|b, n| action(part(b).0, n));
     p.on_search_edited(|t| search_edited(t.to_string(), Duration::from_millis(450)));
     p.on_search_submit(|t| search_edited(t.to_string(), Duration::ZERO));
+    p.on_show_keyboard(sys::show_keyboard);
+    p.on_hide_keyboard(sys::hide_keyboard);
     p.on_menu(|b, i| {
         let (b, first) = part(b);
         menu(b, first + i as usize)
@@ -436,6 +438,9 @@ pub fn open_artists(artists: &[api::Named]) {
 
 fn tab(t: i32) {
     with(|s| {
+        if s.stack.last().is_some_and(|e| matches!(e.key, Key::Search | Key::VkSearch)) {
+            sys::hide_keyboard();
+        }
         let Some(ui) = s.ui.upgrade() else { return };
         if t == 0 {
             s.stack.clear();
@@ -471,6 +476,9 @@ fn push(key: Key) {
 
 fn back() {
     with(|s| {
+        if s.stack.last().is_some_and(|e| matches!(e.key, Key::Search | Key::VkSearch)) {
+            sys::hide_keyboard();
+        }
         if let Some(ui) = s.ui.upgrade() {
             ui.invoke_refocus();
         }
@@ -491,6 +499,9 @@ fn back() {
 impl St {
     fn open(&mut self, key: Key) {
         let Some(ui) = self.ui.upgrade() else { return };
+        if self.stack.last().is_some_and(|e| matches!(e.key, Key::Search | Key::VkSearch)) && !matches!(key, Key::Search | Key::VkSearch) {
+            sys::hide_keyboard();
+        }
         if let Some(top) = self.stack.last_mut() {
             top.scroll = ui.global::<Pages>().get_scroll();
         }

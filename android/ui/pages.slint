@@ -75,6 +75,8 @@ export global Pages {
     callback open-search();
     callback search-edited(string);
     callback search-submit(string);
+    callback show-keyboard();
+    callback hide-keyboard();
 
     in-out property <bool> viewer-open;
     in property <image> viewer;
@@ -1822,21 +1824,34 @@ export component PageView inherits Rectangle {
             x: 48px;
             width: parent.width - 64px;
             height: parent.height;
+            init => {
+                search-input.focus();
+                Pages.show-keyboard();
+            }
             capture-key-pressed(e) => {
                 if e.text == Key.Back {
+                    Pages.hide-keyboard();
                     Pages.back();
                     return accept;
                 }
                 reject
             }
-            TextInput {
+            search-input := TextInput {
                 text <=> Pages.query;
                 color: T.fg;
                 font-size: 17px;
                 vertical-alignment: center;
                 single-line: true;
+                changed has-focus => {
+                    if self.has-focus {
+                        Pages.show-keyboard();
+                    }
+                }
                 edited => { Pages.search-edited(self.text); }
-                accepted => { Pages.search-submit(self.text); }
+                accepted => {
+                    Pages.hide-keyboard();
+                    Pages.search-submit(self.text);
+                }
             }
         }
         if Pages.query == "": Text {
