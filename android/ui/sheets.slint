@@ -530,8 +530,11 @@ export component TimerSheet inherits Sheet {
     // Центр циферблата внутри панели шторки шириной min(width, 520px).
     property <length> cx: min(self.width, 520px) / 2;
     property <length> cy: 325.8px;
-    property <length> r: 132px;
+    property <length> r: max(72px, min(132px, (min(self.width, 520px) - 96px) / 2));
+    property <length> label-r: root.r + 24px;
     property <float> turn: min(root.minutes, 59.99) / 60;
+    property <bool> can-start: Now.timer-on || root.end-of-track || root.minutes > 0;
+    lock-swipe: dial-ta.pressed;
     panel-height: 602px;
 
     Text {
@@ -623,8 +626,8 @@ export component TimerSheet inherits Sheet {
         opacity: root.end-of-track ? 0.4 : 1;
     }
     for i in 12: Text {
-        x: root.cx + 160px * Math.sin(i * 30deg) - 20px;
-        y: root.cy - 160px * Math.cos(i * 30deg) - 12px;
+        x: root.cx + root.label-r * Math.sin(i * 30deg) - 20px;
+        y: root.cy - root.label-r * Math.cos(i * 30deg) - 12px;
         width: 40px;
         height: 24px;
         text: i * 5;
@@ -645,12 +648,18 @@ export component TimerSheet inherits Sheet {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    TouchArea {
+    dial-ta := TouchArea {
         x: root.cx - root.r - 40px;
         y: root.cy - root.r - 40px;
         width: 2 * root.r + 80px;
         height: 2 * root.r + 80px;
         enabled: !root.end-of-track && !Now.timer-on;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                let a = Math.atan2((self.mouse-x - self.width / 2) / 1px, (self.height / 2 - self.mouse-y) / 1px) / 1deg;
+                root.minutes = Math.round((a < 0 ? a + 360 : a) / 6);
+            }
+        }
         moved => {
             if self.pressed {
                 let a = Math.atan2((self.mouse-x - self.width / 2) / 1px, (self.height / 2 - self.mouse-y) / 1px) / 1deg;
@@ -665,14 +674,15 @@ export component TimerSheet inherits Sheet {
         width: 253px;
         height: 47px;
         border-radius: 23.5px;
-        background: go.pressed ? #f0d400 : #ffe100;
+        background: !root.can-start ? T.fg.with-alpha(0.12) : go.pressed ? #f0d400 : #ffe100;
         Text {
             text: Now.timer-on ? "Остановить" : "Запустить";
-            color: #000;
+            color: root.can-start ? #000 : T.fg.with-alpha(0.35);
             font-size: 17px;
             font-weight: 500;
         }
         go := TouchArea {
+            enabled: root.can-start;
             clicked => {
                 if Now.timer-on {
                     Now.stop-timer();

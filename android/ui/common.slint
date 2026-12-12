@@ -265,13 +265,14 @@ export component Sheet inherits Rectangle {
     in-out property <bool> open;
     in property <length> panel-height;
     in property <length> max-panel-height: root.height;
+    in property <bool> lock-swipe;
     in property <color> panel-color: T.sheet;
     visible: root.open || panel.y < root.height - 1px;
     // Насколько шторку утянули пальцем вниз.
     property <length> drag: swipe.swiping ? max(0px, swipe.current-position.y - swipe.pressed-position.y) : 0px;
 
     swipe := SwipeGestureHandler {
-        handle-swipe-down: root.open && list.content-y >= 0;
+        handle-swipe-down: root.open && !root.lock-swipe && list.content-y >= 0;
         swiped => {
             if self.current-position.y - self.pressed-position.y > min(120px, panel.height / 4) {
                 root.open = false;
@@ -302,7 +303,7 @@ export component Sheet inherits Rectangle {
             list := Flickable {
                 content-width: self.width;
                 content-height: max(self.height, root.panel-height);
-                interactive: root.panel-height > self.height;
+                interactive: root.panel-height > self.height && !root.lock-swipe;
                 Rectangle {
                     x: 0;
                     y: 0;
