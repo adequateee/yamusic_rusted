@@ -276,7 +276,12 @@ public class MediaService extends Service {
                 noisy = new BroadcastReceiver() {
                     public void onReceive(Context c, Intent i) { safeAction(PAUSE); }
                 };
-                app.registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+                IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    app.registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    app.registerReceiver(noisy, filter);
+                }
             }
         } else if (!resumeOnGain) {
             if (am != null && focus != null) {
