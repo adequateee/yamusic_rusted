@@ -565,6 +565,7 @@ impl St {
             }
             return;
         };
+        let had_data = e.data.is_some();
         match res {
             Ok(d) => {
                 self.cache.insert(key, d.clone());
@@ -579,6 +580,13 @@ impl St {
             }
         }
         if self.stack.last().is_some_and(|e| e.id == id) {
+            if had_data {
+                if let Some(ui) = self.ui.upgrade() {
+                    if let Some(top) = self.stack.last_mut() {
+                        top.scroll = ui.global::<Pages>().get_scroll();
+                    }
+                }
+            }
             self.show();
         }
     }
