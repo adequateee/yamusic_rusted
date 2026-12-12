@@ -138,6 +138,7 @@ export component Player inherits Rectangle {
     // Лента в самом верху: свайп вниз сворачивает плеер, а не листает.
     out property <bool> seeking: seek.pressed || seek.active;
     out property <bool> at-top: flick.content-y >= 0 && !root.lyrics-full && !root.queue-open && !root.seeking;
+    out property <bool> fully-open: root.open && self.y <= 1px && !root.dragging;
     callback open-menu();
     callback open-timer();
     callback open-quality();
