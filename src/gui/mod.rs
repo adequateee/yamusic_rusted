@@ -375,6 +375,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_download_flac(cfg.download_flac);
     crate::covers::set_enabled(cfg.vk_cover_lookup);
     app.set_vk_cover_lookup(cfg.vk_cover_lookup);
+    yamusic_core::data::images::set_disk_cache(cfg.cover_disk_cache);
+    app.set_cover_disk_cache(cfg.cover_disk_cache);
     keys::init(&app, &cfg.hotkeys);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);

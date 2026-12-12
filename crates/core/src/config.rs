@@ -105,6 +105,8 @@ pub struct Config {
     pub vk_pins: Vec<crate::api::Pin>,
     /// Добирать отсутствующие обложки треков VK через Яндекс Музыку / Deezer / iTunes.
     pub vk_cover_lookup: bool,
+    /// Сохранять скачанные обложки на диске, чтобы не загружать их повторно.
+    pub cover_disk_cache: bool,
 }
 
 /// Блок запоминается по id из скелета: он постоянный («recommended_playlists»), а заголовок
@@ -168,6 +170,7 @@ impl Default for Config {
             vk_name: None,
             vk_pins: Vec::new(),
             vk_cover_lookup: true,
+            cover_disk_cache: true,
         }
     }
 }

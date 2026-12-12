@@ -856,6 +856,17 @@ impl Ctx {
                 st.cfg.vk_cover_lookup = on;
                 st.cfg.save();
             }
+            "cover-disk-cache" => {
+                let on = !app.get_cover_disk_cache();
+                app.set_cover_disk_cache(on);
+                yamusic_core::data::images::set_disk_cache(on);
+                if !on {
+                    yamusic_core::data::images::clear_disk_cache();
+                }
+                let mut st = self.st.borrow_mut();
+                st.cfg.cover_disk_cache = on;
+                st.cfg.save();
+            }
             "hidden-blocks" => {
                 {
                     let mut st = self.st.borrow_mut();

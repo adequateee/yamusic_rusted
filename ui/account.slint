@@ -516,6 +516,13 @@ export component SettingsPage inherits Rectangle {
                 on: App.vk-cover-lookup;
                 clicked => { App.setting("vk-cover-lookup"); }
             }
+            SettingItem {
+                title: T.t("Кэшировать обложки на диске");
+                desc: T.t("Сохранять обложки треков и альбомов на диск, чтобы они не загружались заново");
+                toggle: true;
+                on: App.cover-disk-cache;
+                clicked => { App.setting("cover-disk-cache"); }
+            }
             if App.hidden-blocks != "": SettingItem {
                 title: T.t("Вернуть скрытые блоки");
                 desc: App.hidden-blocks;

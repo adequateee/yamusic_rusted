@@ -28,6 +28,7 @@ export global Prof {
     in property <string> version;
     in property <string> update;
     in-out property <bool> vk-cover-lookup: true;
+    in-out property <bool> cover-disk-cache: true;
     in property <bool> vk-logged-in;
     in property <string> vk-name;
     in property <image> vk-avatar;
@@ -677,6 +678,17 @@ component SettingsPage inherits Screen {
             on: Prof.vk-cover-lookup;
             clicked => {
                 Prof.vk-cover-lookup = !Prof.vk-cover-lookup;
+                Prof.changed();
+            }
+        }
+        SetRow {
+            icons: root.icons;
+            title: "Кэшировать обложки";
+            text: "Сохранять обложки на устройстве, чтобы не загружать их заново";
+            kind: 1;
+            on: Prof.cover-disk-cache;
+            clicked => {
+                Prof.cover-disk-cache = !Prof.cover-disk-cache;
                 Prof.changed();
             }
         }

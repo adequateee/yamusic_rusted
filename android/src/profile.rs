@@ -69,6 +69,8 @@ pub fn bind(ui: &App, player: &Player) {
     p.set_updates(c.check_updates);
     p.set_vk_cover_lookup(c.vk_cover_lookup);
     crate::covers::set_enabled(c.vk_cover_lookup);
+    p.set_cover_disk_cache(c.cover_disk_cache);
+    yamusic_core::data::images::set_disk_cache(c.cover_disk_cache);
     p.set_eq_on(c.eq_on);
     p.set_eq_preset(c.eq_preset.min(eq::PRESETS.len() - 1) as i32);
     p.set_eq_gains(gains_model(&c.eq_gains));
@@ -114,6 +116,13 @@ pub fn bind(ui: &App, player: &Player) {
             if p.get_vk_cover_lookup() != c.vk_cover_lookup {
                 c.vk_cover_lookup = p.get_vk_cover_lookup();
                 crate::covers::set_enabled(c.vk_cover_lookup);
+            }
+            if p.get_cover_disk_cache() != c.cover_disk_cache {
+                c.cover_disk_cache = p.get_cover_disk_cache();
+                yamusic_core::data::images::set_disk_cache(c.cover_disk_cache);
+                if !c.cover_disk_cache {
+                    yamusic_core::data::images::clear_disk_cache();
+                }
             }
         });
         apply_theme(&ui);

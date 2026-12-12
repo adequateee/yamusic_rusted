@@ -157,14 +157,22 @@ pub fn fetch_bytes(http: &Client, src: &str, px: u32) -> Option<Vec<u8>> {
     let high_priority = px >= 80;
     let template = resolve_cached_or_fetch(http, &key, &artist, &title, high_priority)?;
     let url = expand_template(&template, px);
-    http.get(&url)
+    if let Some(cached) = crate::data::images::disk_read(&url) {
+        return Some(cached);
+    }
+    let bytes = http
+        .get(&url)
         .timeout(Duration::from_secs(12))
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.bytes())
         .map_err(|e| log(format!("обложка fallback {url}: {}", crate::config::chain(&e))))
         .ok()
-        .map(|b| b.to_vec())
+        .map(|b| b.to_vec());
+    if let Some(b) = bytes.as_deref() {
+        crate::data::images::disk_write(&url, b);
+    }
+    bytes
 }
 
 pub fn flush() {
