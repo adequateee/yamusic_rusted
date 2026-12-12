@@ -279,23 +279,30 @@ impl Api {
         Ok(v.as_array().map(|a| a.iter().filter_map(parse_playlist).collect()).unwrap_or_default())
     }
 
-    /// Название плейлиста по `entity_id` из Ynison (`uid:kind` или `playlistUuid`) без загрузки треков.
-    pub fn playlist_title(&self, entity: &str) -> Option<String> {
+    /// Название и `uid:kind` плейлиста по `entity_id` из Ynison (`uid:kind` или `playlistUuid`) без загрузки треков.
+    pub fn playlist_meta(&self, entity: &str) -> Option<(String, Option<String>)> {
         let pick = |v: &Value| {
-            v.get("title")
+            let title = v
+                .get("title")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
-                .map(str::to_string)
+                .map(str::to_string)?;
+            let id = v
+                .pointer("/owner/uid")
+                .and_then(|u| u.as_u64().map(|n| n.to_string()).or_else(|| u.as_str().map(str::to_string)))
+                .zip(v.get("kind").and_then(|k| k.as_u64().map(|n| n.to_string()).or_else(|| k.as_str().map(str::to_string))))
+                .map(|(u, k)| format!("{u}:{k}"));
+            Some((title, id))
         };
         if let Some((uid, kind)) = entity.split_once(':') {
             if let Ok(v) = self.get(&format!("/users/{uid}/playlists"), &[("kinds", kind), ("rich-tracks", "false")]) {
-                if let Some(title) = v.as_array().and_then(|a| a.first()).and_then(pick) {
-                    return Some(title);
+                if let Some(meta) = v.as_array().and_then(|a| a.first()).and_then(pick) {
+                    return Some(meta);
                 }
             }
             if kind == "3" {
-                return Some("Мне нравится".to_string());
+                return Some(("Мне нравится".to_string(), Some(entity.to_string())));
             }
             return None;
         }

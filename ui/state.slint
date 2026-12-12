@@ -116,6 +116,7 @@ export global App {
     in property <string> source-title;
     // Волна по треку, исполнителю, вайбу: над пятном «челка» с крестиком.
     in property <bool> wave-context;
+    in property <bool> wave-context-clickable;
     // Формат играющего файла, как у мода PulseSync: «MP3 320».
     in property <string> track-format;
     in-out property <bool> audio-info-open;
@@ -491,6 +492,7 @@ export global App {
     callback open-current-artist(int);
     callback open-current-artists(length, length);
     callback reset-wave();
+    callback open-wave-source();
     callback open-wave-settings();
     callback tune-wave(int, int);
     callback go-forward();

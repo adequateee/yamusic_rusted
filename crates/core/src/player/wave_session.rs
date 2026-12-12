@@ -150,8 +150,12 @@ pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
             Source::Seed { station: entity.clone(), header, title }
         }
         "PLAYLIST" => {
-            let title = api.playlist_title(&entity).unwrap_or_default();
-            Source::List { kind: ListKind::Playlist, title, id: entity }
+            let (title, id) = match api.playlist_meta(&entity) {
+                Some((t, Some(canonical))) => (t, canonical),
+                Some((t, None)) => (t, entity),
+                None => (String::new(), entity),
+            };
+            Source::List { kind: ListKind::Playlist, title, id }
         }
         "ALBUM" => {
             let mut title = album(&entity);

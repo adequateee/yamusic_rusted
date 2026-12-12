@@ -1586,6 +1586,7 @@ fn register_extra(app: &App) {
             }
         })
     });
+    app.on_open_wave_source(|| with_ctx(|c| c.open_wave_source()));
     app.on_row_open_track(|block, i| {
         with_ctx(|c| {
             if let Some(t) = c.row_track(&block, i.max(0) as usize) {

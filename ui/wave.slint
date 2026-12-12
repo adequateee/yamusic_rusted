@@ -202,9 +202,11 @@ component FitTitle inherits Rectangle {
     line := Text { visible: false; text: root.text; font-family: "YS Music Headline"; font-weight: 700; font-size: root.size; }
 }
 
-// «Челка» над пятном: источник волны и отдельная круглая кнопка сброса.
+// «Челка» над пятном: источник (клик открывает плейлист/альбом/артиста) и отдельная круглая кнопка сброса.
 component ContextPill inherits Rectangle {
     in property <string> text;
+    in property <bool> clickable;
+    callback open;
     callback reset;
     height: 48px;
     property <length> btn: 48px;
@@ -213,7 +215,7 @@ component ContextPill inherits Rectangle {
         x: (root.width - pill-w - 4px - btn) / 2;
         width: pill-w;
         border-radius: 24px;
-        background: pill-ta.pressed ? #00000099 : pill-ta.has-hover ? #00000066 : #0000004d;
+        background: root.clickable && pill-ta.pressed ? #00000099 : root.clickable && pill-ta.has-hover ? #00000066 : #0000004d;
         animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
         label := Label {
             x: 24px;
@@ -228,8 +230,9 @@ component ContextPill inherits Rectangle {
             color: Theme.logo-color-primary-player;
         }
         pill-ta := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { root.reset(); }
+            enabled: root.clickable;
+            mouse-cursor: root.clickable ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { root.open(); }
         }
     }
     Rectangle {
@@ -468,6 +471,8 @@ export component WavePage inherits Rectangle {
         y: 24px;
         width: text-w;
         text: App.source-title;
+        clickable: App.wave-context-clickable;
+        open => { App.open-wave-source(); }
         reset => { App.reset-wave(); }
     }
 

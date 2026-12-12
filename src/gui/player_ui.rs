@@ -84,6 +84,7 @@ impl Ctx {
         };
         app.set_source_title(source_title.into());
         app.set_wave_context(context);
+        app.set_wave_context_clickable(context && Self::wave_source_clickable(&s));
 
         app.set_can_prev(s.track.is_some());
         let playing_now = started && s.playing;
@@ -408,6 +409,88 @@ impl Ctx {
         }
     }
 
+
+    pub(super) fn wave_source_target(source: &Source) -> Option<(Page, Option<String>)> {
+        match source {
+            Source::Wave | Source::VkMix => None,
+            Source::Seed { station, .. } => {
+                let (kind, arg) = station.split_once(':')?;
+                if arg.is_empty() {
+                    return None;
+                }
+                match kind {
+                    "artist" => Some((Page::Artist, Some(format!("artist:{arg}")))),
+                    "album" => Some((Page::List, Some(format!("album:{arg}")))),
+                    "playlist" => {
+                        let key = if arg.contains(':') { arg.to_string() } else { arg.replacen('_', ":", 1) };
+                        key.contains(':').then(|| (Page::List, Some(format!("playlist:{key}"))))
+                    }
+                    _ => None,
+                }
+            }
+            Source::List { kind, id, .. } => match kind {
+                ListKind::Likes => {
+                    let key = if id == "vk:likes" { "vk:likes" } else { "likes" };
+                    Some((Page::List, Some(key.into())))
+                }
+                ListKind::Playlist => {
+                    if id.is_empty() {
+                        return None;
+                    }
+                    if id.starts_with("vk:") || id.starts_with("playlist:") {
+                        Some((Page::List, Some(id.clone())))
+                    } else if id.starts_with("vk_") {
+                        Some((Page::List, Some(format!("vk:playlist:{id}"))))
+                    } else if id.contains(':') {
+                        Some((Page::List, Some(format!("playlist:{id}"))))
+                    } else {
+                        None
+                    }
+                }
+                ListKind::Album => {
+                    let id = id.strip_prefix("album:").unwrap_or(id);
+                    (!id.is_empty()).then(|| (Page::List, Some(format!("album:{id}"))))
+                }
+                ListKind::Artist => {
+                    let id = id.strip_prefix("artist:").unwrap_or(id);
+                    (!id.is_empty()).then(|| (Page::Artist, Some(format!("artist:{id}"))))
+                }
+                ListKind::Tracks => match id.as_str() {
+                    "dislikes" => Some((Page::List, Some("dislikes".into()))),
+                    "new-episodes" => Some((Page::List, Some("new-episodes".into()))),
+                    "search" => Some((Page::Search, None)),
+                    _ => None,
+                },
+            },
+        }
+    }
+
+    fn wave_source_clickable(s: &crate::player::Shared) -> bool {
+        if Self::wave_source_target(&s.source).is_some() {
+            return true;
+        }
+        if let Source::Seed { station, .. } = &s.source {
+            if let Some(tid) = station.strip_prefix("track:") {
+                return s.track.as_ref().is_some_and(|t| t.id == tid);
+            }
+        }
+        false
+    }
+
+    pub(super) fn open_wave_source(self: &Rc<Self>) {
+        let s = self.player.state();
+        if let Some((page, key)) = Self::wave_source_target(&s.source) {
+            self.navigate(page, key, true);
+            return;
+        }
+        if let Source::Seed { station, .. } = &s.source {
+            if let Some(tid) = station.strip_prefix("track:") {
+                if let Some(t) = s.track.filter(|t| t.id == tid) {
+                    self.open_track_card(t);
+                }
+            }
+        }
+    }
 
     pub(super) fn play_tracks(self: &Rc<Self>, tracks: Vec<Track>, start: usize, kind: ListKind, id: &str, title: &str) {
         if tracks.is_empty() {
