@@ -132,6 +132,16 @@ export component Player inherits Rectangle {
     in-out property <bool> open;
     in-out property <bool> lyrics-full;
     in-out property <bool> queue-open;
+    property <string> watched-track-id: Now.track-id;
+    changed open => {
+        if !self.open {
+            root.lyrics-full = false;
+            root.queue-open = false;
+        }
+    }
+    changed watched-track-id => {
+        root.lyrics-full = false;
+    }
     // Насколько плеер утянули вниз и тянут ли сейчас.
     in property <length> drag;
     in property <bool> dragging;
@@ -902,7 +912,9 @@ export component Player inherits Rectangle {
         icon: Now.icons.chevron-down;
         tint: #ffffffe6;
         clicked => {
-            if root.queue-open {
+            if root.lyrics-full {
+                root.lyrics-full = false;
+            } else if root.queue-open {
                 root.queue-open = false;
             } else {
                 root.open = false;
@@ -910,19 +922,24 @@ export component Player inherits Rectangle {
         }
     }
     Text {
+        x: 56px;
         y: root.header-y + 15px;
-        width: root.width;
+        width: max(0px, root.width - 112px);
         text: Now.source;
         color: #ffffffe6;
         font-size: 14px;
         font-weight: 500;
         horizontal-alignment: center;
+        overflow: elide;
     }
     IconButton {
         x: root.width - 47.8px;
         y: root.header-y;
         icon: Now.icons.queue;
         tint: #ffffffe6;
-        clicked => { root.queue-open = !root.queue-open; }
+        clicked => {
+            root.lyrics-full = false;
+            root.queue-open = !root.queue-open;
+        }
     }
 }
