@@ -691,7 +691,7 @@ export component App inherits Window {
                     property <bool> stops-scroll;
                     pointer-event(e) => {
                         if e.kind == PointerEventKind.down {
-                            self.stops-scroll = animation-tick() - wheel-flick.moved-at < 250ms;
+                            self.stops-scroll = animation-tick() - wheel-flick.moved-at < 100ms;
                         }
                     }
                     clicked => {
