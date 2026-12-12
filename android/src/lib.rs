@@ -130,19 +130,28 @@ fn android_main(app: slint::android::AndroidApp) {
     }
 }
 
-/// Приложение скрыто или системе не хватает памяти: обложки скачаются заново, когда понадобятся,
-/// а освобождённое аллокатор сразу отдаёт системе.
+/// При нехватке памяти сбрасываем кэш обложек, а на сворачивание только отдаём пустые страницы аллокатора.
 fn on_lifecycle(event: &slint::android::android_activity::PollEvent<'_>) {
     use slint::android::android_activity::{MainEvent, PollEvent};
-    if let PollEvent::Main(MainEvent::Stop | MainEvent::LowMemory) = event {
-        IMAGES.with(|i| i.clear());
-        // M_PURGE_ALL у scudo, Android 12+. На старых версиях вызов просто ничего не делает.
-        const M_PURGE_ALL: i32 = -104;
-        unsafe extern "C" {
-            fn mallopt(param: i32, value: i32) -> i32;
+    match event {
+        PollEvent::Main(MainEvent::LowMemory) => {
+            IMAGES.with(|i| i.clear());
+            purge_allocator();
         }
-        unsafe { mallopt(M_PURGE_ALL, 0) };
+        PollEvent::Main(MainEvent::Stop) => {
+            purge_allocator();
+        }
+        _ => {}
     }
+}
+
+fn purge_allocator() {
+    // M_PURGE_ALL у scudo, Android 12+. На старых версиях вызов просто ничего не делает.
+    const M_PURGE_ALL: i32 = -104;
+    unsafe extern "C" {
+        fn mallopt(param: i32, value: i32) -> i32;
+    }
+    unsafe { mallopt(M_PURGE_ALL, 0) };
 }
 
 fn run() -> Result<(), slint::PlatformError> {
