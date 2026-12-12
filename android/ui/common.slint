@@ -328,16 +328,20 @@ export component QualityOption inherits Rectangle {
     in property <string> text;
     in property <bool> checked;
     callback clicked();
+    height: max(64px, lay.preferred-height + 24px);
     background: ta.pressed ? T.fg.with-alpha(0.08) : transparent;
-    VerticalLayout {
+    lay := VerticalLayout {
         x: 16.7px;
-        width: parent.width - 60px;
+        y: 12px;
+        width: max(0px, parent.width - 64px);
+        height: self.preferred-height;
         alignment: start;
         spacing: 2px;
         Text {
             text: root.title;
             color: T.fg;
             font-size: 16px;
+            overflow: elide;
         }
         Text {
             text: root.text;
@@ -348,7 +352,7 @@ export component QualityOption inherits Rectangle {
     }
     if root.checked: Image {
         x: parent.width - 42px;
-        y: 6px;
+        y: 14px;
         width: 24px;
         height: 24px;
         source: Now.icons.check;

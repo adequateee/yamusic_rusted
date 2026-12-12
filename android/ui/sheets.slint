@@ -20,10 +20,12 @@ component MenuItem inherits Rectangle {
     }
     Text {
         x: 60px;
+        width: max(0px, parent.width - 76px);
         text: root.text;
         color: root.grey ? T.fg.with-alpha(0.55) : T.fg.with-alpha(0.90);
         font-size: 17px;
         vertical-alignment: center;
+        overflow: elide;
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -312,7 +314,7 @@ export component ArtistsSheet inherits Sheet {
 export component MenuSheet inherits Sheet {
     callback lyrics();
     callback playlists();
-    panel-height: 668px;
+    panel-height: 411.4px + menu-list.preferred-height + 24px;
 
     Cover {
         x: 16px;
@@ -428,56 +430,61 @@ export component MenuSheet inherits Sheet {
             Now.trailer();
         }
     }
-    MenuItem {
+    menu-list := VerticalLayout {
         y: 411.4px;
-        icon: Now.icons.share;
-        text: "Поделиться";
-        clicked => {
-            root.open = false;
-            Now.share();
+        width: parent.width;
+        height: self.preferred-height;
+        alignment: start;
+        MenuItem {
+            icon: Now.icons.share;
+            text: "Поделиться";
+            clicked => {
+                root.open = false;
+                Now.share();
+            }
         }
-    }
-    MenuItem {
-        y: 459.4px;
-        icon: Now.icons.add;
-        text: "Добавить в плейлист";
-        clicked => {
-            root.open = false;
-            root.playlists();
+        MenuItem {
+            icon: Now.icons.add;
+            text: "Добавить в плейлист";
+            clicked => {
+                root.open = false;
+                root.playlists();
+            }
         }
-    }
-    if Now.has-lyrics: MenuItem {
-        y: 507.4px;
-        icon: Now.icons.text;
-        text: "Показать текст песни";
-        clicked => {
-            root.open = false;
-            root.lyrics();
+        if Now.has-lyrics: MenuItem {
+            icon: Now.icons.text;
+            text: "Показать текст песни";
+            clicked => {
+                root.open = false;
+                root.lyrics();
+            }
         }
-    }
-    Rectangle {
-        x: 16px;
-        y: 572px;
-        width: parent.width - 32px;
-        height: 1px;
-        background: T.fg.with-alpha(0.10);
-    }
-    MenuItem {
-        y: 579.5px;
-        icon: Now.icons.dislike;
-        text: "Не нравится";
-        grey: true;
-        clicked => {
-            root.open = false;
-            Now.dislike();
+        Rectangle {
+            height: 17px;
+            Rectangle {
+                x: 16px;
+                y: 8px;
+                width: parent.width - 32px;
+                height: 1px;
+                background: T.fg.with-alpha(0.10);
+            }
+        }
+        MenuItem {
+            icon: Now.icons.dislike;
+            text: "Не нравится";
+            grey: true;
+            clicked => {
+                root.open = false;
+                Now.dislike();
+            }
         }
     }
 }
 
 export component QualitySheet inherits Sheet {
-    panel-height: 470px;
+    panel-height: 84px + q-list.preferred-height + 24px;
     Text {
-        y: 38px;
+        y: 34px;
         width: parent.width;
         text: "Настройки звука";
         color: T.fg;
@@ -486,41 +493,36 @@ export component QualitySheet inherits Sheet {
         font-size: 22px;
         horizontal-alignment: center;
     }
-    QualityOption {
-        y: 94px;
-        height: 88px;
+    q-list := VerticalLayout {
+        y: 84px;
         width: parent.width;
-        title: "Автоматическое";
-        text: "Звук автоматически подстраивается под текущее качество вашей сети";
-        checked: Now.quality == 0;
-        clicked => { Now.set-quality(0); }
-    }
-    QualityOption {
-        y: 182.2px;
-        height: 103px;
-        width: parent.width;
-        title: "Превосходное";
-        text: "Музыка в lossless и других высококачественных форматах — для безлимитного интернета и хорошей акустики";
-        checked: Now.quality == 1;
-        clicked => { Now.set-quality(1); }
-    }
-    QualityOption {
-        y: 285.4px;
-        height: 88px;
-        width: parent.width;
-        title: "Оптимальное";
-        text: "Сбалансированный звук для большинства устройств, со средним расходом трафика";
-        checked: Now.quality == 2;
-        clicked => { Now.set-quality(2); }
-    }
-    QualityOption {
-        y: 373.4px;
-        height: 70px;
-        width: parent.width;
-        title: "Экономичное";
-        text: "Для медленного интернета, с минимальным расходом трафика";
-        checked: Now.quality == 3;
-        clicked => { Now.set-quality(3); }
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 4px;
+        QualityOption {
+            title: "Автоматическое";
+            text: "Звук автоматически подстраивается под текущее качество вашей сети";
+            checked: Now.quality == 0;
+            clicked => { Now.set-quality(0); }
+        }
+        QualityOption {
+            title: "Превосходное";
+            text: "Музыка в lossless и других высококачественных форматах — для безлимитного интернета и хорошей акустики";
+            checked: Now.quality == 1;
+            clicked => { Now.set-quality(1); }
+        }
+        QualityOption {
+            title: "Оптимальное";
+            text: "Сбалансированный звук для большинства устройств, со средним расходом трафика";
+            checked: Now.quality == 2;
+            clicked => { Now.set-quality(2); }
+        }
+        QualityOption {
+            title: "Экономичное";
+            text: "Для медленного интернета, с минимальным расходом трафика";
+            checked: Now.quality == 3;
+            clicked => { Now.set-quality(3); }
+        }
     }
 }
 
@@ -698,168 +700,167 @@ export component TimerSheet inherits Sheet {
 /// Вход в VK Музыку: QR-код, кнопка открытия ссылки на этом телефоне и 6-значный код 2FA.
 export component VkLoginSheet inherits Sheet {
     open <=> Prof.vk-login-open;
-    panel-height: Prof.vk-qr-need-otp ? 560px : 490px;
+    panel-height: 26px + vk-col.preferred-height + 28px;
     changed open => {
         if !self.open {
             Pages.hide-keyboard();
             Prof.vk-qr-cancel();
         }
     }
-    HorizontalLayout {
+    vk-col := VerticalLayout {
+        x: 24px;
         y: 26px;
-        height: 36px;
-        alignment: center;
-        spacing: 10px;
-        Image {
-            y: 4px;
-            width: 28px;
-            height: 28px;
-            source: Now.icons.vk-logo;
+        width: max(0px, parent.width - 48px);
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 14px;
+        HorizontalLayout {
+            height: 36px;
+            alignment: center;
+            spacing: 10px;
+            Image {
+                y: 4px;
+                width: 28px;
+                height: 28px;
+                source: Now.icons.vk-logo;
+            }
+            Text {
+                text: "Вход в VK Музыку";
+                color: T.fg;
+                font-family: "YS Music Headline";
+                font-weight: 700;
+                font-size: 21px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            height: 176px;
+            Rectangle {
+                x: (parent.width - 176px) / 2;
+                width: 176px;
+                height: 176px;
+                border-radius: 16px;
+                background: #fff;
+                border-width: 1px;
+                border-color: T.line;
+                if Prof.vk-qr-image.width > 0: Image {
+                    x: 10px;
+                    y: 10px;
+                    width: 156px;
+                    height: 156px;
+                    source: Prof.vk-qr-image;
+                    image-fit: contain;
+                }
+                if Prof.vk-qr-image.width == 0: Text {
+                    width: parent.width - 24px;
+                    text: Prof.vk-qr-loading ? "Создаём QR…" : "Нет QR";
+                    color: #555;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
         }
         Text {
-            text: "Вход в VK Музыку";
-            color: T.fg;
-            font-family: "YS Music Headline";
-            font-weight: 700;
-            font-size: 21px;
-            vertical-alignment: center;
-        }
-    }
-    Rectangle {
-        x: (parent.width - 176px) / 2;
-        y: 78px;
-        width: 176px;
-        height: 176px;
-        border-radius: 16px;
-        background: #fff;
-        border-width: 1px;
-        border-color: T.line;
-        if Prof.vk-qr-image.width > 0: Image {
-            x: 10px;
-            y: 10px;
-            width: 156px;
-            height: 156px;
-            source: Prof.vk-qr-image;
-            image-fit: contain;
-        }
-        if Prof.vk-qr-image.width == 0: Text {
-            width: parent.width - 24px;
-            text: Prof.vk-qr-loading ? "Создаём QR…" : "Нет QR";
-            color: #555;
+            text: Prof.vk-qr-error != "" ? Prof.vk-qr-error : Prof.vk-qr-status;
+            color: Prof.vk-qr-error != "" ? #e53935 : T.fg.with-alpha(0.65);
             font-size: 14px;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
-    }
-    Text {
-        x: 20px;
-        y: 268px;
-        width: parent.width - 40px;
-        text: Prof.vk-qr-error != "" ? Prof.vk-qr-error : Prof.vk-qr-status;
-        color: Prof.vk-qr-error != "" ? #e53935 : T.fg.with-alpha(0.65);
-        font-size: 14px;
-        horizontal-alignment: center;
-        wrap: word-wrap;
-    }
-    if Prof.vk-qr-need-otp: HorizontalLayout {
-        x: 24px;
-        y: 318px;
-        width: parent.width - 48px;
-        height: 44px;
-        spacing: 8px;
-        init => {
-            otp-input.focus();
-            Pages.show-keyboard();
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-            border-radius: 12px;
-            background: T.card;
-            border-width: 1px;
-            border-color: T.line;
-            otp-input := TextInput {
-                x: 12px;
-                width: parent.width - 24px;
-                height: parent.height;
-                color: T.fg;
-                font-size: 17px;
-                input-type: InputType.number;
-                vertical-alignment: center;
-                changed has-focus => {
-                    if self.has-focus {
+        if Prof.vk-qr-need-otp: HorizontalLayout {
+            height: 44px;
+            spacing: 8px;
+            init => {
+                otp-input.focus();
+                Pages.show-keyboard();
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 12px;
+                background: T.card;
+                border-width: 1px;
+                border-color: T.line;
+                otp-input := TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    color: T.fg;
+                    font-size: 17px;
+                    input-type: InputType.number;
+                    vertical-alignment: center;
+                    changed has-focus => {
+                        if self.has-focus {
+                            Pages.show-keyboard();
+                        }
+                    }
+                    accepted => {
+                        if !Prof.vk-qr-otp-busy {
+                            Pages.hide-keyboard();
+                            Prof.vk-qr-submit-otp(self.text);
+                        }
+                    }
+                }
+                if T.ime-height == 0px && otp-input.has-focus: TouchArea {
+                    clicked => {
+                        otp-input.focus();
                         Pages.show-keyboard();
                     }
                 }
-                accepted => {
-                    if !Prof.vk-qr-otp-busy {
-                        Pages.hide-keyboard();
-                        Prof.vk-qr-submit-otp(self.text);
-                    }
+                if otp-input.text == "": Text {
+                    x: 12px;
+                    text: "6-значный код";
+                    color: T.fg.with-alpha(0.4);
+                    font-size: 15px;
+                    vertical-alignment: center;
                 }
             }
-            if T.ime-height == 0px && otp-input.has-focus: TouchArea {
-                clicked => {
-                    otp-input.focus();
-                    Pages.show-keyboard();
+            Rectangle {
+                width: 112px;
+                border-radius: 12px;
+                background: Prof.vk-qr-otp-busy ? #2756ff80 : #2756ff;
+                Text {
+                    text: Prof.vk-qr-otp-busy ? "…" : "Подтвердить";
+                    color: #fff;
+                    font-size: 14px;
+                    font-weight: 600;
                 }
-            }
-            if otp-input.text == "": Text {
-                x: 12px;
-                text: "6-значный код";
-                color: T.fg.with-alpha(0.4);
-                font-size: 15px;
-                vertical-alignment: center;
+                TouchArea {
+                    enabled: !Prof.vk-qr-otp-busy;
+                    clicked => { Prof.vk-qr-submit-otp(otp-input.text); }
+                }
             }
         }
         Rectangle {
-            width: 112px;
-            border-radius: 12px;
-            background: Prof.vk-qr-otp-busy ? #2756ff80 : #2756ff;
+            height: 48px;
+            border-radius: 24px;
+            background: Prof.vk-qr-url != "" ? #2756ff : T.card;
             Text {
-                text: Prof.vk-qr-otp-busy ? "…" : "Подтвердить";
-                color: #fff;
-                font-size: 14px;
+                text: "Открыть в приложении VK";
+                color: Prof.vk-qr-url != "" ? #fff : T.fg.with-alpha(0.4);
+                font-size: 16px;
                 font-weight: 600;
+                overflow: elide;
             }
             TouchArea {
-                enabled: !Prof.vk-qr-otp-busy;
-                clicked => { Prof.vk-qr-submit-otp(otp-input.text); }
+                enabled: Prof.vk-qr-url != "";
+                clicked => { Prof.vk-qr-open-url(); }
             }
         }
-    }
-    Rectangle {
-        x: 24px;
-        y: Prof.vk-qr-need-otp ? 380px : 332px;
-        width: parent.width - 48px;
-        height: 48px;
-        border-radius: 24px;
-        background: Prof.vk-qr-url != "" ? #2756ff : T.card;
-        Text {
-            text: "Открыть в приложении VK";
-            color: Prof.vk-qr-url != "" ? #fff : T.fg.with-alpha(0.4);
-            font-size: 16px;
-            font-weight: 600;
-        }
-        TouchArea {
-            enabled: Prof.vk-qr-url != "";
-            clicked => { Prof.vk-qr-open-url(); }
-        }
-    }
-    Rectangle {
-        x: 24px;
-        y: Prof.vk-qr-need-otp ? 440px : 392px;
-        width: parent.width - 48px;
-        height: 44px;
-        border-radius: 22px;
-        background: T.card;
-        Text {
-            text: "Обновить QR";
-            color: T.fg;
-            font-size: 15px;
-            font-weight: 500;
-        }
-        TouchArea {
-            clicked => { Prof.vk-qr-start(); }
+        Rectangle {
+            height: 44px;
+            border-radius: 22px;
+            background: T.card;
+            Text {
+                text: "Обновить QR";
+                color: T.fg;
+                font-size: 15px;
+                font-weight: 500;
+            }
+            TouchArea {
+                clicked => { Prof.vk-qr-start(); }
+            }
         }
     }
 }
@@ -867,126 +868,138 @@ export component VkLoginSheet inherits Sheet {
 /// Детальный анализ звукового потока: формат, BPM, тональность (Krumhansl-Schmuckler) и хромаграмма.
 export component AudioInfoSheet inherits Sheet {
     open <=> Now.audio-info-open;
-    panel-height: 364px;
-    Text {
+    panel-height: 26px + audio-col.preferred-height + 28px;
+    audio-col := VerticalLayout {
+        x: 20px;
         y: 26px;
-        width: parent.width;
-        text: "Анализ аудио";
-        color: T.fg;
-        font-family: "YS Music Headline";
-        font-weight: 700;
-        font-size: 21px;
-        horizontal-alignment: center;
-    }
-    Rectangle {
-        x: 20px;
-        y: 68px;
-        width: parent.width - 40px;
-        height: 28px;
+        width: max(0px, parent.width - 40px);
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 10px;
         Text {
-            x: 0;
-            text: "Формат";
-            color: T.fg.with-alpha(0.55);
-            font-size: 15px;
-        }
-        Text {
-            x: parent.width - self.preferred-width;
-            text: Now.audio-format-detail != "" ? Now.audio-format-detail : (Now.format-label != "" ? Now.format-label : "—");
+            text: "Анализ аудио";
             color: T.fg;
-            font-size: 15px;
-            font-weight: 600;
+            font-family: "YS Music Headline";
+            font-weight: 700;
+            font-size: 21px;
+            horizontal-alignment: center;
         }
-    }
-    Rectangle {
-        x: 20px;
-        y: 102px;
-        width: parent.width - 40px;
-        height: 28px;
-        Text {
-            x: 0;
-            text: "Темп (BPM)";
-            color: T.fg.with-alpha(0.55);
-            font-size: 15px;
-        }
-        Text {
-            x: parent.width - self.preferred-width;
-            text: Now.audio-analyzing ? "Анализ…" : (Now.audio-bpm > 0 ? Now.audio-bpm + " BPM" : "—");
-            color: T.fg;
-            font-size: 15px;
-            font-weight: 600;
-        }
-    }
-    Rectangle {
-        x: 20px;
-        y: 136px;
-        width: parent.width - 40px;
-        height: 28px;
-        Text {
-            x: 0;
-            text: "Тональность";
-            color: T.fg.with-alpha(0.55);
-            font-size: 15px;
-        }
-        Text {
-            x: parent.width - self.preferred-width;
-            text: Now.audio-analyzing ? "Анализ…" : (Now.audio-key != "" ? Now.audio-key : "—");
-            color: T.fg;
-            font-size: 15px;
-            font-weight: 600;
-        }
-    }
-    Rectangle {
-        x: 20px;
-        y: 178px;
-        width: parent.width - 40px;
-        height: 112px;
-        border-radius: 14px;
-        background: T.card;
-        Text {
-            x: 14px;
-            y: 10px;
-            text: "Хромаграмма";
-            color: T.fg.with-alpha(0.60);
-            font-size: 12px;
-            font-weight: 500;
-        }
-        Text {
-            x: parent.width - self.preferred-width - 14px;
-            y: 10px;
-            text: "Krumhansl-Schmuckler";
-            color: T.fg.with-alpha(0.45);
-            font-size: 11px;
-        }
-        property <[string]> notes: ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
         HorizontalLayout {
-            x: 12px;
-            y: 34px;
-            width: parent.width - 24px;
-            height: 68px;
-            alignment: space-between;
-            for v[i] in Now.audio-chroma: Rectangle {
-                width: 22px;
-                height: 68px;
-                property <float> val: max(0, min(1, v));
-                property <length> bar-h: max(4px, 42px * val);
-                Rectangle {
-                    x: (parent.width - 12px) / 2;
-                    y: 44px - parent.bar-h;
-                    width: 12px;
-                    height: parent.bar-h;
-                    border-radius: 4px;
-                    background: i == Now.audio-tonic
-                        ? #ffdb4d
-                        : (parent.val > 0.65 ? T.fg.with-alpha(0.70) : T.fg.with-alpha(0.22));
+            height: 28px;
+            spacing: 12px;
+            Text {
+                text: "Формат";
+                color: T.fg.with-alpha(0.55);
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: Now.audio-format-detail != "" ? Now.audio-format-detail : (Now.format-label != "" ? Now.format-label : "—");
+                color: T.fg;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            height: 28px;
+            spacing: 12px;
+            Text {
+                text: "Темп (BPM)";
+                color: T.fg.with-alpha(0.55);
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: Now.audio-analyzing ? "Анализ…" : (Now.audio-bpm > 0 ? Now.audio-bpm + " BPM" : "—");
+                color: T.fg;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            height: 28px;
+            spacing: 12px;
+            Text {
+                text: "Тональность";
+                color: T.fg.with-alpha(0.55);
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: Now.audio-analyzing ? "Анализ…" : (Now.audio-key != "" ? Now.audio-key : "—");
+                color: T.fg;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            height: 112px;
+            border-radius: 14px;
+            background: T.card;
+            HorizontalLayout {
+                x: 14px;
+                y: 10px;
+                width: max(0px, parent.width - 28px);
+                height: 16px;
+                spacing: 8px;
+                Text {
+                    text: "Хромаграмма";
+                    color: T.fg.with-alpha(0.60);
+                    font-size: 12px;
+                    font-weight: 500;
                 }
                 Text {
-                    y: 49px;
-                    width: parent.width;
-                    horizontal-alignment: center;
-                    text: notes[i];
+                    horizontal-stretch: 1;
+                    text: "Krumhansl-Schmuckler";
+                    color: T.fg.with-alpha(0.45);
                     font-size: 11px;
-                    font-weight: i == Now.audio-tonic ? 700 : 500;
-                    color: i == Now.audio-tonic ? T.fg : T.fg.with-alpha(0.55);
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+            property <[string]> notes: ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+            HorizontalLayout {
+                x: 12px;
+                y: 34px;
+                width: parent.width - 24px;
+                height: 68px;
+                alignment: space-between;
+                for v[i] in Now.audio-chroma: Rectangle {
+                    width: 22px;
+                    height: 68px;
+                    property <float> val: max(0, min(1, v));
+                    property <length> bar-h: max(4px, 42px * val);
+                    Rectangle {
+                        x: (parent.width - 12px) / 2;
+                        y: 44px - parent.bar-h;
+                        width: 12px;
+                        height: parent.bar-h;
+                        border-radius: 4px;
+                        background: i == Now.audio-tonic
+                            ? #ffdb4d
+                            : (parent.val > 0.65 ? T.fg.with-alpha(0.70) : T.fg.with-alpha(0.22));
+                    }
+                    Text {
+                        y: 49px;
+                        width: parent.width;
+                        horizontal-alignment: center;
+                        text: notes[i];
+                        font-size: 11px;
+                        font-weight: i == Now.audio-tonic ? 700 : 500;
+                        color: i == Now.audio-tonic ? T.fg : T.fg.with-alpha(0.55);
+                    }
                 }
             }
         }

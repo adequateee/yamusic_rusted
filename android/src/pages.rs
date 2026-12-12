@@ -620,6 +620,8 @@ impl St {
             overlay: d.is_some_and(|d| d.overlay),
             search: matches!(e.key, Key::Search | Key::VkSearch),
             has_search: d.is_some_and(|d| d.has_search),
+            has_vk_toggle: is_root && matches!(e.key, Key::Home | Key::VkHome | Key::Collection | Key::VkCollection),
+            has_profile: is_root && matches!(e.key, Key::Collection | Key::VkCollection),
             root: is_root,
             loading: e.data.is_none() && e.error.is_empty(),
             error: e.error.clone().into(),

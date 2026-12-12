@@ -51,6 +51,8 @@ export struct PPage {
     // Вместо названия поле поиска.
     search: bool,
     has-search: bool,
+    has-vk-toggle: bool,
+    has-profile: bool,
     // Корень вкладки: без стрелки назад.
     root: bool,
     loading: bool,
@@ -463,7 +465,9 @@ component AlbumHead inherits Rectangle {
         overflow: elide;
     }
     HorizontalLayout {
+        x: 16px;
         y: 388px;
+        width: max(0px, root.width - 32px);
         height: 24px;
         alignment: center;
         spacing: 8px;
@@ -479,6 +483,7 @@ component AlbumHead inherits Rectangle {
             font-size: 16px;
             font-weight: 500;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
     TouchArea {
@@ -538,7 +543,7 @@ component ListHead inherits Rectangle {
     in property <PBlock> block;
     in property <Icons> icons;
     callback action(int);
-    height: 436px;
+    height: 468px;
     Cover {
         x: (root.width - 240px) / 2;
         y: 8px;
@@ -549,21 +554,22 @@ component ListHead inherits Rectangle {
     }
     Text {
         x: 16px;
-        y: 264px;
+        y: 260px;
         width: root.width - 32px;
+        height: 64px;
         text: root.block.title;
         color: T.fg;
         font-family: T.display-font;
         font-weight: 800;
         font-size: 26px;
         horizontal-alignment: center;
+        vertical-alignment: center;
         wrap: word-wrap;
         overflow: elide;
-        height: 32px;
     }
     Text {
         x: 16px;
-        y: 298px;
+        y: 328px;
         width: root.width - 32px;
         text: root.block.subtitle;
         color: T.fg.with-alpha(0.50);
@@ -572,7 +578,7 @@ component ListHead inherits Rectangle {
         overflow: elide;
     }
     HorizontalLayout {
-        y: 326px;
+        y: 358px;
         height: 100px;
         alignment: center;
         spacing: 24px;
@@ -761,29 +767,31 @@ component BlockView inherits Rectangle {
     property <length> cell: (root.width - 32px - (root.columns - 1) * 12px) / root.columns;
     property <int> card-rows: ceil(root.block.cards.length / root.columns);
     property <int> pairs: ceil(max(root.block.cards.length, root.block.rows.length) / 2);
+    property <length> card-w: min(max(0px, root.width - 32px), 460px);
+    property <length> rel-w: min(max(0px, root.width - 24px), 460px);
     property <length> body:
         root.kind == K.cards ? 198px
         : root.kind == K.artists ? 194px
         : root.kind == K.mixes ? 150px
         : root.kind == K.tracks || root.kind == K.numbered ? root.block.rows.length * 76px
         : root.kind == K.album-head ? 532px
-        : root.kind == K.releases ? root.width - 40px + 52px
+        : root.kind == K.releases ? max(0px, root.rel-w - 16px) + 52px
         : root.kind == K.rows ? root.block.cards.length * 76px
         : root.kind == K.pair ? 84px
-        : root.kind == K.promo ? (root.width - 32px) * 0.56 + 64px
+        : root.kind == K.promo ? root.card-w * 0.56 + 64px
         : root.kind == K.vibes ? 88px
         : root.kind == K.chips ? 52px
         : root.kind == K.wave ? 104px
         : root.kind == K.concerts ? root.card-rows * (root.cell * 1.4 + 88px)
         : root.kind == K.shortcuts ? 112px
         : root.kind == K.link ? 96px
-        : root.kind == K.about ? (root.width - 32px) * 0.9 + 32px
+        : root.kind == K.about ? root.card-w * 0.9 + 32px
         : root.kind == K.tiles ? root.pairs * 92px
         : root.kind == K.suggest ? 72px
         : root.kind == K.artist-head ? min(root.width * 1.39, 580px)
-        : root.kind == K.list-head ? 436px
+        : root.kind == K.list-head ? 468px
         : root.kind == K.play ? 88px
-        : root.kind == K.banners ? (root.width - 32px) * 0.613 + 64px
+        : root.kind == K.banners ? root.card-w * 0.613 + 64px
         : root.kind == K.grid ? root.card-rows * (root.cell + 64px)
         : root.kind == K.text ? txt.preferred-height + 16px
         : root.kind == K.empty ? 120px
@@ -922,7 +930,7 @@ component BlockView inherits Rectangle {
     }
     if root.kind == K.promo: promo := Flickable {
         y: root.top;
-        property <length> w: self.width - 32px;
+        property <length> w: min(max(0px, self.width - 32px), 460px);
         height: self.w * 0.56 + 64px;
         content-width: 16px + root.block.cards.length * (self.w + 12px) + 4px;
         for c[i] in root.block.cards: Rectangle {
@@ -1115,6 +1123,8 @@ component BlockView inherits Rectangle {
                 source: root.block.cards[0].cover;
             }
             VerticalLayout {
+                padding-left: root.block.cards.length > 0 ? 76px : 16px;
+                padding-right: 16px;
                 alignment: center;
                 spacing: 2px;
                 Text {
@@ -1122,6 +1132,7 @@ component BlockView inherits Rectangle {
                     color: #ffffffcc;
                     font-size: 15px;
                     horizontal-alignment: center;
+                    overflow: elide;
                 }
                 HorizontalLayout {
                     alignment: center;
@@ -1175,13 +1186,15 @@ component BlockView inherits Rectangle {
                 }
             }
             Text {
+                x: 4px;
                 y: 80px;
-                width: parent.width;
+                width: max(0px, parent.width - 8px);
                 text: c.title;
                 color: T.fg;
-                font-size: 15px;
+                font-size: 14px;
                 font-weight: 500;
                 horizontal-alignment: center;
+                overflow: elide;
             }
             TouchArea {
                 clicked => { Pages.card(root.index, i); }
@@ -1238,11 +1251,11 @@ component BlockView inherits Rectangle {
     }
     if root.kind == K.about: Rectangle {
         y: root.top;
-        height: (self.width - 32px) * 0.9 + 32px;
+        height: root.card-w * 0.9 + 32px;
         Rectangle {
-            x: 16px;
+            x: (parent.width - self.width) / 2;
             y: 16px;
-            width: parent.width - 32px;
+            width: root.card-w;
             height: parent.height - 32px;
             border-radius: 16px;
             clip: true;
@@ -1261,17 +1274,21 @@ component BlockView inherits Rectangle {
             Text {
                 x: 20px;
                 y: parent.height - 72px;
+                width: max(0px, parent.width - 40px);
                 text: root.block.title;
                 color: #fff;
                 font-size: 22px;
                 font-weight: 700;
+                overflow: elide;
             }
             Text {
                 x: 20px;
                 y: parent.height - 40px;
+                width: max(0px, parent.width - 40px);
                 text: "Ещё";
                 color: #ffffff99;
                 font-size: 15px;
+                overflow: elide;
             }
             TouchArea {
                 clicked => { Pages.more(root.index); }
@@ -1293,6 +1310,7 @@ component BlockView inherits Rectangle {
                 height: 72px;
                 y: 4px;
                 border-radius: 12px;
+                clip: true;
                 background: T.card;
                 Image {
                     width: c.sub2 == "icon" ? 32px : parent.width;
@@ -1374,8 +1392,8 @@ component BlockView inherits Rectangle {
     // Новый релиз: фото исполнителя в круге, снизу на него заходит карточка альбома.
     if root.kind == K.releases: rel := Flickable {
         y: root.top;
-        property <length> w: self.width - 24px;
-        property <length> d: self.w - 16px;
+        property <length> w: min(max(0px, self.width - 24px), 460px);
+        property <length> d: max(0px, self.w - 16px);
         height: root.body;
         content-width: 12px + root.block.cards.length * (self.w + 8px) + 4px;
         for c[i] in root.block.cards: Rectangle {
@@ -1487,7 +1505,7 @@ component BlockView inherits Rectangle {
     // Промо во всю ширину: картинка целиком, под ней две строки шириной карточки.
     if root.kind == K.banners: banners := Flickable {
         y: root.top;
-        property <length> w: self.width - 32px;
+        property <length> w: min(max(0px, self.width - 32px), 460px);
         property <length> h: self.w * 0.613;
         height: self.h + 64px;
         content-width: 16px + root.block.cards.length * (self.w + 8px) + 8px;
@@ -1540,7 +1558,9 @@ component BlockView inherits Rectangle {
         wrap: word-wrap;
     }
     if root.kind == K.empty: Text {
+        x: 16px;
         y: root.top;
+        width: max(0px, root.width - 32px);
         height: 120px;
         text: root.block.text;
         color: T.fg.with-alpha(0.50);
@@ -1548,6 +1568,7 @@ component BlockView inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         wrap: word-wrap;
+        overflow: elide;
     }
     if root.kind == K.likes-head: Rectangle {
         y: root.top;
@@ -1563,6 +1584,7 @@ component BlockView inherits Rectangle {
         HorizontalLayout {
             x: 108px;
             y: 26px;
+            width: max(0px, parent.width - 124px);
             height: 32px;
             spacing: 4px;
             alignment: start;
@@ -1573,6 +1595,7 @@ component BlockView inherits Rectangle {
                 font-weight: 800;
                 font-size: 26px;
                 vertical-alignment: center;
+                overflow: elide;
             }
             Image {
                 y: 6px;
@@ -1585,9 +1608,11 @@ component BlockView inherits Rectangle {
         Text {
             x: 108px;
             y: 62px;
+            width: max(0px, parent.width - 124px);
             text: root.block.subtitle;
             color: T.fg.with-alpha(0.50);
             font-size: 15px;
+            overflow: elide;
         }
         TouchArea {
             clicked => { Pages.more(root.index); }
@@ -1721,10 +1746,11 @@ export component PageView inherits Rectangle {
         height: root.bar-y + root.bar-h;
         background: root.solid ? T.bg : transparent;
     }
+    property <length> right-actions-w: (root.page.has-search ? 56px : 8px) + (root.page.has-profile ? 48px : 0px) + (root.page.has-vk-toggle ? 70px : 0px);
     if !root.page.search: Text {
         x: root.page.root ? 16px : 64px;
         y: root.bar-y;
-        width: root.width - self.x - 64px;
+        width: max(0px, root.width - self.x - (root.page.root ? root.right-actions-w + 8px : max(64px, root.right-actions-w + 8px)));
         height: root.bar-h;
         text: root.page.title;
         visible: root.solid;
@@ -1754,8 +1780,8 @@ export component PageView inherits Rectangle {
             clicked => { Pages.back(); }
         }
     }
-    if root.page.root && (root.page.title == "Коллекция" || root.page.title == "Коллекция VK" || root.page.title == "Что послушать" || root.page.title == "VK Музыка"): Rectangle {
-        x: root.width - (root.page.title == "Коллекция" || root.page.title == "Коллекция VK" ? 168px : 122px);
+    if root.page.has-vk-toggle && !root.page.search: Rectangle {
+        x: root.width - (root.page.has-search ? 56px : 8px) - (root.page.has-profile ? 48px : 0px) - 70px;
         y: root.bar-y + 4px;
         width: 62px;
         height: 48px;
@@ -1789,8 +1815,8 @@ export component PageView inherits Rectangle {
             clicked => { Now.toggle-vk-mode(); }
         }
     }
-    if root.page.root && (root.page.title == "Коллекция" || root.page.title == "Коллекция VK"): Rectangle {
-        x: root.width - 100px;
+    if root.page.has-profile && !root.page.search: Rectangle {
+        x: root.width - (root.page.has-search ? 104px : 56px);
         y: root.bar-y + 4px;
         width: 48px;
         height: 48px;

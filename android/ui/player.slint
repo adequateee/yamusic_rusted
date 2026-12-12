@@ -173,6 +173,7 @@ export component Player inherits Rectangle {
     property <length> lyrics-y: root.split ? 76px : 112px;
     property <length> card-y: root.base + 423px;
     property <length> card-h: 422px;
+    property <length> artist-card-w: min(root.w, 420px);
     property <length> similar-y: root.card-y + (Now.artist-cards.length > 0 ? root.card-h + 32px : 0);
     property <length> playlists-y: root.similar-y + (Now.similar.length > 0 ? 64.4px + Now.similar.length * 76.6px + 21px : 0);
     property <length> buttons-y: root.playlists-y + (Now.playlists.length > 0 ? 74.3px + min(3, Now.playlists.length) * 96px + 3px : 0);
@@ -579,11 +580,11 @@ export component Player inherits Rectangle {
                 y: root.card-y;
                 width: body.width;
                 height: Now.artist-cards.length > 0 ? root.card-h : 0;
-                content-width: max(self.width, Now.artist-cards.length * (root.w + 8px) + 2 * root.side - 8px);
+                content-width: max(self.width, Now.artist-cards.length * (root.artist-card-w + 8px) + 2 * root.side - 8px);
                 content-height: self.height;
                 for card[i] in Now.artist-cards: Rectangle {
-                    x: root.side + i * (root.w + 8px);
-                    width: root.w;
+                    x: root.side + i * (root.artist-card-w + 8px);
+                    width: root.artist-card-w;
                     height: root.card-h;
                     border-radius: 16px;
                     clip: true;
@@ -722,7 +723,7 @@ export component Player inherits Rectangle {
                 Text {
                     x: 120.4px;
                     y: 21px;
-                    width: 227px;
+                    width: max(0px, body.width - 120.4px - 72px);
                     text: Now.playlists[i].title;
                     color: #fff;
                     font-size: 17px;
@@ -732,10 +733,11 @@ export component Player inherits Rectangle {
                 Text {
                     x: 120.4px;
                     y: 43.1px;
-                    width: 227px;
+                    width: max(0px, body.width - 120.4px - 72px);
                     text: Now.playlists[i].subtitle;
                     color: #ffffff80;
                     font-size: 14px;
+                    overflow: elide;
                 }
                 IconButton {
                     x: body.width - 63.6px;

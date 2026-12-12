@@ -236,10 +236,14 @@ component ThemeCard inherits Rectangle {
         }
     }
     Text {
+        x: 6px;
         y: 83px;
+        width: max(0px, parent.width - 12px);
         text: root.title;
         color: T.fg;
-        font-size: 17px;
+        font-size: 16px;
+        horizontal-alignment: center;
+        overflow: elide;
     }
     TouchArea {
         clicked => { root.clicked(); }
@@ -718,38 +722,37 @@ component SettingsPage inherits Screen {
 component QualityPage inherits Screen {
     title: "Качество звука";
     back => { Prof.back(); }
-    content-height: 420px;
-    QualityOption {
-        y: 16px;
-        height: 88px;
-        title: "Автоматическое";
-        text: "Звук автоматически подстраивается под текущее качество вашей сети";
-        checked: Now.quality == 0;
-        clicked => { Now.set-quality(0); }
-    }
-    QualityOption {
-        y: 120px;
-        height: 105px;
-        title: "Превосходное";
-        text: "Музыка в lossless и других высококачественных форматах — для безлимитного интернета и хорошей акустики";
-        checked: Now.quality == 1;
-        clicked => { Now.set-quality(1); }
-    }
-    QualityOption {
-        y: 225px;
-        height: 88px;
-        title: "Оптимальное";
-        text: "Сбалансированный звук для большинства устройств, со средним расходом трафика";
-        checked: Now.quality == 2;
-        clicked => { Now.set-quality(2); }
-    }
-    QualityOption {
-        y: 313px;
-        height: 88px;
-        title: "Экономичное";
-        text: "Для медленного интернета, с минимальным расходом трафика";
-        checked: Now.quality == 3;
-        clicked => { Now.set-quality(3); }
+    content-height: q-page-list.preferred-height + 24px;
+    q-page-list := VerticalLayout {
+        y: 8px;
+        width: parent.width;
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 4px;
+        QualityOption {
+            title: "Автоматическое";
+            text: "Звук автоматически подстраивается под текущее качество вашей сети";
+            checked: Now.quality == 0;
+            clicked => { Now.set-quality(0); }
+        }
+        QualityOption {
+            title: "Превосходное";
+            text: "Музыка в lossless и других высококачественных форматах — для безлимитного интернета и хорошей акустики";
+            checked: Now.quality == 1;
+            clicked => { Now.set-quality(1); }
+        }
+        QualityOption {
+            title: "Оптимальное";
+            text: "Сбалансированный звук для большинства устройств, со средним расходом трафика";
+            checked: Now.quality == 2;
+            clicked => { Now.set-quality(2); }
+        }
+        QualityOption {
+            title: "Экономичное";
+            text: "Для медленного интернета, с минимальным расходом трафика";
+            checked: Now.quality == 3;
+            clicked => { Now.set-quality(3); }
+        }
     }
 }
 
