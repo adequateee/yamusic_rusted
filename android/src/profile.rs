@@ -24,6 +24,7 @@ thread_local! {
     static RELEASE_PAGE: RefCell<String> = const { RefCell::new(String::new()) };
     static VK_QR_SESSION: RefCell<Option<QrSession>> = const { RefCell::new(None) };
     static EQ_SAVE_TIMER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
+    static EQ_PREAMP: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
 fn read_ui_gains(ui: &App) -> [f32; 10] {
@@ -78,6 +79,7 @@ pub fn bind(ui: &App, player: &Player) {
     api::ADD_TO_END.store(c.add_to_end, Relaxed);
     player.send(Cmd::AllowExplicit(c.allow_explicit));
     player.send(Cmd::Crossfade(c.crossfade()));
+    EQ_PREAMP.with(|p| p.set(c.eq_preamp));
     player.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
     if c.check_updates {
         check_updates(ui);
@@ -137,6 +139,7 @@ pub fn bind(ui: &App, player: &Player) {
         c.eq_on = ui.global::<Prof>().get_eq_on();
         c.eq_gains = read_ui_gains(&ui);
         c.eq_preset = ui.global::<Prof>().get_eq_preset().max(0) as usize;
+        EQ_PREAMP.with(|p| p.set(c.eq_preamp));
         pl.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
         c.save();
     });
@@ -156,7 +159,8 @@ pub fn bind(ui: &App, player: &Player) {
         p.get_eq_gains().set_row_data(idx, gain);
         p.set_eq_preset(0);
         let gains = read_ui_gains(&ui);
-        pl.eq.set(p.get_eq_on(), 1.0, &gains);
+        let preamp = EQ_PREAMP.with(|p| p.get());
+        pl.eq.set(p.get_eq_on(), preamp, &gains);
         // Отложенная запись в config.json, чтобы не переписывать файл на каждом пикселе свайпа.
         let w = weak.clone();
         let timer = slint::Timer::default();
@@ -187,6 +191,7 @@ pub fn bind(ui: &App, player: &Player) {
         let p = ui.global::<Prof>();
         p.set_eq_preset(i as i32);
         p.set_eq_gains(gains_model(&c.eq_gains));
+        EQ_PREAMP.with(|p| p.set(c.eq_preamp));
         pl.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
         c.save();
     });
