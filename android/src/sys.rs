@@ -227,6 +227,28 @@ pub fn set_light_bars(light: bool) {
     });
 }
 
+/// Надёжно показать системную клавиатуру поверх NativeActivity.
+pub fn show_keyboard() {
+    with_env(|env, activity| {
+        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.adequateee.yamusicrusted.Keyboard")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        env.call_static_method(JClass::from(class), "show", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
+        Ok(())
+    });
+}
+
+/// Скрыть системную клавиатуру.
+pub fn hide_keyboard() {
+    with_env(|env, activity| {
+        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.adequateee.yamusicrusted.Keyboard")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        env.call_static_method(JClass::from(class), "hide", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
+        Ok(())
+    });
+}
+
 /// Высота статус-бара в dp.
 pub fn status_bar_height() -> Option<f32> {
     with_env(|env, activity| {

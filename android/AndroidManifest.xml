@@ -32,6 +32,7 @@
             android:name="android.app.NativeActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize|stateHidden"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density">
             <meta-data android:name="android.app.lib_name" android:value="yamusic" />
             <intent-filter>
