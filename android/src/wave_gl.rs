@@ -92,11 +92,13 @@ struct Uniforms {
 
 type GlGetVertexAttribiv = unsafe extern "system" fn(u32, u32, *mut i32);
 type GlGetVertexAttribPointerv = unsafe extern "system" fn(u32, u32, *mut *mut std::ffi::c_void);
+type GlVertexAttribPointer = unsafe extern "system" fn(u32, i32, u32, u8, i32, *const std::ffi::c_void);
 
 #[derive(Clone, Copy, Default)]
 pub struct Attrib0Fns {
     get_iv: Option<GlGetVertexAttribiv>,
     get_ptr: Option<GlGetVertexAttribPointerv>,
+    set_ptr: Option<GlVertexAttribPointer>,
 }
 
 impl Attrib0Fns {
@@ -105,9 +107,11 @@ impl Attrib0Fns {
     pub unsafe fn load(mut loader: impl FnMut(&std::ffi::CStr) -> *const std::ffi::c_void) -> Self {
         let p_iv = loader(c"glGetVertexAttribiv");
         let p_ptr = loader(c"glGetVertexAttribPointerv");
+        let p_set = loader(c"glVertexAttribPointer");
         Self {
             get_iv: (!p_iv.is_null()).then(|| std::mem::transmute::<*const std::ffi::c_void, GlGetVertexAttribiv>(p_iv)),
             get_ptr: (!p_ptr.is_null()).then(|| std::mem::transmute::<*const std::ffi::c_void, GlGetVertexAttribPointerv>(p_ptr)),
+            set_ptr: (!p_set.is_null()).then(|| std::mem::transmute::<*const std::ffi::c_void, GlVertexAttribPointer>(p_set)),
         }
     }
 }
@@ -157,7 +161,8 @@ pub enum Motion {
 struct Saved {
     program: u32,
     array_buffer: u32,
-    framebuffer: u32,
+    draw_framebuffer: u32,
+    read_framebuffer: Option<u32>,
     texture: u32,
     active_texture: i32,
     vao: Option<u32>,
@@ -324,7 +329,7 @@ impl Wave {
                 gl.delete_framebuffer(old.fbo);
                 gl.delete_texture(old.tex);
             }
-            self.target = make_target(gl, tw, th).ok();
+            self.target = make_target(gl, self.vao.is_some(), tw, th).ok();
         }
         let Some(target) = &self.target else {
             self.restore(&saved);
@@ -369,7 +374,8 @@ impl Wave {
         gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
 
         // Растянуть на экран с билинейной фильтрацией.
-        gl.bind_framebuffer(glow::FRAMEBUFFER, native(saved.framebuffer as i32).map(glow::NativeFramebuffer));
+        let draw_target = if self.vao.is_some() { glow::DRAW_FRAMEBUFFER } else { glow::FRAMEBUFFER };
+        gl.bind_framebuffer(draw_target, native(saved.draw_framebuffer as i32).map(glow::NativeFramebuffer));
         gl.viewport(left, 0, w, h);
         gl.use_program(Some(self.blit));
         gl.active_texture(glow::TEXTURE0);
@@ -422,7 +428,8 @@ impl Wave {
         let saved = Saved {
             program: int(glow::CURRENT_PROGRAM) as u32,
             array_buffer: int(glow::ARRAY_BUFFER_BINDING) as u32,
-            framebuffer: int(glow::FRAMEBUFFER_BINDING) as u32,
+            draw_framebuffer: int(if es3 { glow::DRAW_FRAMEBUFFER_BINDING } else { glow::FRAMEBUFFER_BINDING }) as u32,
+            read_framebuffer: es3.then(|| int(glow::READ_FRAMEBUFFER_BINDING) as u32),
             texture: int(glow::TEXTURE_BINDING_2D) as u32,
             active_texture,
             vao: es3.then(|| int(glow::VERTEX_ARRAY_BINDING) as u32),
@@ -458,7 +465,11 @@ impl Wave {
         } else if let Some(a0) = &s.attrib0 {
             if a0.has_pointer && a0.size > 0 && a0.kind != 0 {
                 gl.bind_buffer(glow::ARRAY_BUFFER, native(a0.buffer as i32).map(glow::NativeBuffer));
-                gl.vertex_attrib_pointer_f32(0, a0.size, a0.kind, a0.normalized, a0.stride, a0.pointer as i32);
+                if let Some(set_ptr) = self.attrib0_fns.set_ptr {
+                    set_ptr(0, a0.size, a0.kind, u8::from(a0.normalized), a0.stride, a0.pointer as *const std::ffi::c_void);
+                } else if a0.buffer != 0 {
+                    gl.vertex_attrib_pointer_f32(0, a0.size, a0.kind, a0.normalized, a0.stride, a0.pointer as i32);
+                }
             }
             if a0.enabled {
                 gl.enable_vertex_attrib_array(0);
@@ -468,7 +479,12 @@ impl Wave {
         }
         gl.bind_buffer(glow::ARRAY_BUFFER, native(s.array_buffer as i32).map(glow::NativeBuffer));
         gl.use_program(native(s.program as i32).map(glow::NativeProgram));
-        gl.bind_framebuffer(glow::FRAMEBUFFER, native(s.framebuffer as i32).map(glow::NativeFramebuffer));
+        if let Some(read_fb) = s.read_framebuffer {
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, native(s.draw_framebuffer as i32).map(glow::NativeFramebuffer));
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, native(read_fb as i32).map(glow::NativeFramebuffer));
+        } else {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, native(s.draw_framebuffer as i32).map(glow::NativeFramebuffer));
+        }
         let [x, y, w, h] = s.viewport;
         gl.viewport(x, y, w, h);
     }
@@ -545,11 +561,20 @@ unsafe fn program(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<gl
     Ok(p)
 }
 
-unsafe fn make_target(gl: &glow::Context, width: i32, height: i32) -> Result<Target, String> {
+unsafe fn make_target(gl: &glow::Context, es3: bool, width: i32, height: i32) -> Result<Target, String> {
     let tex = gl.create_texture()?;
     gl.active_texture(glow::TEXTURE0);
     let prev_tex = gl.get_parameter_i32(glow::TEXTURE_BINDING_2D);
     gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+    let prev_pbo = if es3 {
+        let p = gl.get_parameter_i32(glow::PIXEL_UNPACK_BUFFER_BINDING);
+        if p != 0 {
+            gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
+        }
+        p
+    } else {
+        0
+    };
     gl.tex_image_2d(
         glow::TEXTURE_2D,
         0,
@@ -561,12 +586,16 @@ unsafe fn make_target(gl: &glow::Context, width: i32, height: i32) -> Result<Tar
         glow::UNSIGNED_BYTE,
         glow::PixelUnpackData::Slice(None),
     );
+    if prev_pbo != 0 {
+        gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, native(prev_pbo).map(glow::NativeBuffer));
+    }
     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
     gl.bind_texture(glow::TEXTURE_2D, native(prev_tex).map(glow::NativeTexture));
-    let prev_fbo = gl.get_parameter_i32(glow::FRAMEBUFFER_BINDING);
+    let fbo_target = if es3 { glow::DRAW_FRAMEBUFFER } else { glow::FRAMEBUFFER };
+    let prev_fbo = gl.get_parameter_i32(if es3 { glow::DRAW_FRAMEBUFFER_BINDING } else { glow::FRAMEBUFFER_BINDING });
     let fbo = match gl.create_framebuffer() {
         Ok(f) => f,
         Err(e) => {
@@ -574,10 +603,10 @@ unsafe fn make_target(gl: &glow::Context, width: i32, height: i32) -> Result<Tar
             return Err(e);
         }
     };
-    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-    gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
-    let ok = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
-    gl.bind_framebuffer(glow::FRAMEBUFFER, native(prev_fbo).map(glow::NativeFramebuffer));
+    gl.bind_framebuffer(fbo_target, Some(fbo));
+    gl.framebuffer_texture_2d(fbo_target, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+    let ok = gl.check_framebuffer_status(fbo_target) == glow::FRAMEBUFFER_COMPLETE;
+    gl.bind_framebuffer(fbo_target, native(prev_fbo).map(glow::NativeFramebuffer));
     if !ok {
         gl.delete_framebuffer(fbo);
         gl.delete_texture(tex);
