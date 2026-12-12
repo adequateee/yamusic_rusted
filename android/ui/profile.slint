@@ -275,33 +275,37 @@ component EqSlider inherits Rectangle {
     in property <float> value;
     in property <bool> enabled;
     callback changed(float);
+    callback drag-state(bool);
     property <float> k: (root.value + 12) / 24;
-    property <length> span: max(1px, root.height - 16px);
+    property <length> span: max(1px, root.height - 22px);
     width: 28px;
     Rectangle {
-        y: 8px;
+        y: 11px;
         width: 4px;
         height: root.span;
         border-radius: 2px;
         background: T.fg.with-alpha(0.10);
     }
     Rectangle {
-        y: 8px + (1 - root.k) * root.span - 8px;
+        y: (1 - root.k) * root.span;
         width: 22px;
         height: 22px;
         border-radius: 11px;
         background: root.enabled ? T.strong : T.fg.with-alpha(0.30);
     }
-    TouchArea {
+    ta := TouchArea {
         enabled: root.enabled;
+        changed pressed => {
+            root.drag-state(self.pressed);
+        }
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
-                root.changed(-12 + (1 - max(0, min(1, (self.mouse-y - 8px) / root.span))) * 24);
+                root.changed(-12 + (1 - max(0, min(1, (self.mouse-y - 11px) / root.span))) * 24);
             }
         }
         moved => {
             if self.pressed {
-                root.changed(-12 + (1 - max(0, min(1, (self.mouse-y - 8px) / root.span))) * 24);
+                root.changed(-12 + (1 - max(0, min(1, (self.mouse-y - 11px) / root.span))) * 24);
             }
         }
     }
@@ -312,6 +316,7 @@ component Screen inherits Rectangle {
     in property <string> title;
     in property <length> bottom;
     in property <length> content-height;
+    in property <bool> lock-scroll;
     callback back();
     background: T.bg;
     TouchArea { }
@@ -320,6 +325,7 @@ component Screen inherits Rectangle {
         height: root.height - self.y;
         content-width: self.width;
         content-height: root.content-height + 46px + root.bottom;
+        interactive: !root.lock-scroll;
         Text {
             x: 16px;
             y: 6px;
@@ -744,8 +750,10 @@ component QualityPage inherits Screen {
 
 component EqPage inherits Screen {
     in property <Icons> icons;
+    property <int> dragging-count: 0;
     title: "Эквалайзер";
     back => { Prof.back(); }
+    lock-scroll: root.dragging-count > 0;
     content-height: 56px + 60px + 300px;
     SetRow {
         y: 0;
@@ -793,6 +801,7 @@ component EqPage inherits Screen {
                 value: g;
                 enabled: Prof.eq-on;
                 changed(v) => { Prof.eq-band(i, v); }
+                drag-state(on) => { root.dragging-count = max(0, root.dragging-count + (on ? 1 : -1)); }
             }
             Text {
                 text: ["60", "170", "310", "600", "1K", "3K", "6K", "12K", "14K", "16K"][i];
