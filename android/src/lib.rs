@@ -155,6 +155,7 @@ fn purge_allocator() {
 }
 
 fn run() -> Result<(), slint::PlatformError> {
+    original::register_system_fallbacks();
     let ui = App::new()?;
     let _ = UI.set(ui.as_weak());
     sys::prepare_keyboard();

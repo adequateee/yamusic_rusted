@@ -168,6 +168,124 @@ pub fn register_fonts(apk: &mut Apk) -> bool {
     ok
 }
 
+/// Дополняет системные fallback-цепочки `fontique` на Android.
+///
+/// `fontique` разбирает `/system/etc/fonts.xml` неполностью: пропускает безымянные `<family>` без
+/// `lang` (где лежат `NotoSansSymbols-Regular-Subsetted.ttf` с музыкальными знаками ♭/♯ и др.),
+/// а для CJK и части других скриптов требует атрибут `postScriptName`, которого нет во многих
+/// прошивках (например, HarmonyOS/EMUI). Сами файлы из `/system/fonts/` при этом уже просканированы
+/// и доступны в коллекции по имени семейства — достаточно привязать их к generic- и script-фоллбекам.
+pub fn register_system_fallbacks() {
+    use slint::fontique_012::fontique::{self, FallbackKey, FamilyId, GenericFamily, Script};
+
+    let mut collection = slint::fontique_012::shared_collection();
+
+    let find = |col: &mut fontique::Collection, names: &[&str]| -> Vec<FamilyId> {
+        let mut out = Vec::new();
+        for name in names {
+            if let Some(id) = col.family_id(name) {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        out
+    };
+
+    // Общие символы (♭, ♯, ♪, стрелки, математика) имеют Script::Common и при шейпинге склеиваются
+    // с латиницей/кириллицей («E♭m»), поэтому их нужно поставить в SansSerif сразу после базовых
+    // системных шрифтов (Roboto), не меняя приоритет для латиницы и кириллицы.
+    let mut sans: Vec<FamilyId> = collection.generic_families(GenericFamily::SansSerif).collect();
+    for id in find(
+        &mut collection,
+        &[
+            "Noto Sans Symbols",
+            "Noto Sans Symbols 2",
+            "Noto Sans Symbols2",
+            "Noto Sans Math",
+            "Noto Color Emoji",
+            "Noto Color Emoji Flags",
+        ],
+    ) {
+        if !sans.contains(&id) {
+            sans.push(id);
+        }
+    }
+    if !sans.is_empty() {
+        collection.set_generic_families(GenericFamily::SansSerif, sans.into_iter());
+    }
+
+    // Флаги эмодзи на части прошивок вынесены в отдельное семейство.
+    let mut emoji: Vec<FamilyId> = collection.generic_families(GenericFamily::Emoji).collect();
+    for id in find(&mut collection, &["Noto Color Emoji", "Noto Color Emoji Flags"]) {
+        if !emoji.contains(&id) {
+            emoji.push(id);
+        }
+    }
+    if !emoji.is_empty() {
+        collection.set_generic_families(GenericFamily::Emoji, emoji.into_iter());
+    }
+
+    // Скрипты, которые `fontique` теряет на Android из-за отсутствия `postScriptName` или `lang`
+    // в fonts.xml. `Hani` дополнительно используется в `fontique` как глобальный fallback для
+    // пунктуации общего скрипта.
+    let script_families: &[(&[u8; 4], &[&str])] = &[
+        (
+            b"Hani",
+            &[
+                "Noto Sans CJK SC",
+                "HarmonyOS Sans SC",
+                "Noto Sans CJK JP",
+                "Noto Sans CJK TC",
+                "HarmonyOS Sans TC",
+                "Noto Sans CJK KR",
+                "Noto Sans CJK HK",
+                "Droid Sans Fallback",
+            ],
+        ),
+        (
+            b"Hans",
+            &["Noto Sans CJK SC", "HarmonyOS Sans SC", "Noto Sans CJK JP", "Droid Sans Fallback"],
+        ),
+        (
+            b"Hant",
+            &["Noto Sans CJK TC", "HarmonyOS Sans TC", "Noto Sans CJK HK", "Noto Sans CJK SC"],
+        ),
+        (b"Bopo", &["Noto Sans CJK TC", "HarmonyOS Sans TC", "Noto Sans CJK SC"]),
+        (b"Hira", &["Noto Sans CJK JP", "Noto Sans CJK SC", "HarmonyOS Sans SC"]),
+        (b"Kana", &["Noto Sans CJK JP", "Noto Sans CJK SC", "HarmonyOS Sans SC"]),
+        (b"Hang", &["Noto Sans CJK KR", "Noto Sans CJK JP", "Noto Sans CJK SC"]),
+        (b"Zsym", &["Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Sans Symbols2"]),
+        (b"Zyyy", &["Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Sans Symbols2"]),
+        (b"Zsye", &["Noto Color Emoji", "Noto Color Emoji Flags"]),
+        (
+            b"Arab",
+            &["Noto Naskh Arabic", "Noto Naskh Arabic UI", "HarmonyOS Sans Naskh Arabic", "Noto Sans Arabic"],
+        ),
+        (b"Hebr", &["Noto Sans Hebrew"]),
+        (b"Thai", &["Noto Sans Thai", "Noto Sans Thai UI"]),
+        (b"Armn", &["Noto Sans Armenian"]),
+        (b"Geor", &["Noto Sans Georgian"]),
+        (b"Geok", &["Noto Sans Georgian"]),
+        (b"Deva", &["Noto Sans Devanagari", "Noto Sans Devanagari UI"]),
+        (b"Beng", &["Noto Sans Bengali", "Noto Sans Bengali UI"]),
+        (b"Taml", &["Noto Sans Tamil", "Noto Sans Tamil UI"]),
+        (b"Telu", &["Noto Sans Telugu", "Noto Sans Telugu UI"]),
+        (b"Khmr", &["Noto Sans Khmer", "Noto Sans Khmer UI"]),
+        (b"Laoo", &["Noto Sans Lao", "Noto Sans Lao UI"]),
+        (b"Mymr", &["Noto Sans Myanmar", "Noto Sans Myanmar UI"]),
+        (b"Ethi", &["Noto Sans Ethiopic"]),
+        (b"Tibt", &["Noto Sans Tibetan"]),
+    ];
+
+    for (tag, names) in script_families {
+        let ids = find(&mut collection, names);
+        if !ids.is_empty() {
+            collection.set_fallbacks(FallbackKey::new(Script::from_bytes(**tag), None), ids.into_iter());
+        }
+    }
+}
+
 /// Фрагментный шейдер «Моей волны» из байткода приложения. Строки dex хранятся как есть,
 /// поэтому шейдер ищется по своему тексту. Найденный кладётся в кэш, чтобы не разжимать
 /// мегабайты dex при каждом запуске.
