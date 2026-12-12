@@ -1742,31 +1742,36 @@ export component PageView inherits Rectangle {
     }
     if root.page.root && (root.page.title == "Коллекция" || root.page.title == "Коллекция VK" || root.page.title == "Что послушать" || root.page.title == "VK Музыка"): Rectangle {
         x: root.width - (root.page.title == "Коллекция" || root.page.title == "Коллекция VK" ? 168px : 122px);
-        y: root.bar-y + 12px;
+        y: root.bar-y + 4px;
         width: 62px;
-        height: 32px;
-        border-radius: 16px;
-        background: Now.vk-mode ? #2756ff : T.card;
-        border-width: 1px;
-        border-color: T.line;
-        HorizontalLayout {
-            alignment: center;
-            spacing: 4px;
-            if Now.vk-mode: Image {
-                y: 7px;
-                width: 18px;
-                height: 18px;
-                source: root.icons.vk-logo;
-            }
-            Text {
-                text: Now.vk-mode ? "VK" : "Я";
-                color: Now.vk-mode ? #fff : T.fg;
-                font-size: 13px;
-                font-weight: 700;
-                vertical-alignment: center;
+        height: 48px;
+        Rectangle {
+            y: 8px;
+            width: parent.width;
+            height: 32px;
+            border-radius: 16px;
+            background: vk-toggle-ta.pressed ? (Now.vk-mode ? #1d44cc : T.fg.with-alpha(0.12)) : (Now.vk-mode ? #2756ff : T.card);
+            border-width: 1px;
+            border-color: T.line;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 4px;
+                if Now.vk-mode: Image {
+                    y: 7px;
+                    width: 18px;
+                    height: 18px;
+                    source: root.icons.vk-logo;
+                }
+                Text {
+                    text: Now.vk-mode ? "VK" : "Я";
+                    color: Now.vk-mode ? #fff : T.fg;
+                    font-size: 13px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
             }
         }
-        TouchArea {
+        vk-toggle-ta := TouchArea {
             clicked => { Now.toggle-vk-mode(); }
         }
     }

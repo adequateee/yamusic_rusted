@@ -272,29 +272,34 @@ export component App inherits Window {
             // Шапка: переключатель Яндекс / VK слева, логотип по центру и поиск справа.
             Rectangle {
                 x: 12px;
-                y: wave.header-y + 6px;
+                y: wave.header-y - 2px;
                 width: 66px;
-                height: 32px;
-                border-radius: 16px;
-                background: Now.vk-mode ? #2756ff : #ffffff1f;
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 4px;
-                    if Now.vk-mode: Image {
-                        y: 7px;
-                        width: 18px;
-                        height: 18px;
-                        source: root.icons.vk-logo;
-                    }
-                    Text {
-                        text: Now.vk-mode ? "VK" : "Яндекс";
-                        color: #fff;
-                        font-size: 12px;
-                        font-weight: 700;
-                        vertical-alignment: center;
+                height: 48px;
+                Rectangle {
+                    y: 8px;
+                    width: parent.width;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: vk-ta.pressed ? (Now.vk-mode ? #1d44cc : #ffffff33) : (Now.vk-mode ? #2756ff : #ffffff1f);
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        if Now.vk-mode: Image {
+                            y: 7px;
+                            width: 18px;
+                            height: 18px;
+                            source: root.icons.vk-logo;
+                        }
+                        Text {
+                            text: Now.vk-mode ? "VK" : "Яндекс";
+                            color: #fff;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
                     }
                 }
-                TouchArea {
+                vk-ta := TouchArea {
                     clicked => { Now.toggle-vk-mode(); }
                 }
             }

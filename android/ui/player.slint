@@ -267,9 +267,9 @@ export component Player inherits Rectangle {
                 }
                 TouchArea {
                     x: 92.2px;
-                    y: 25px;
+                    y: 3px;
                     width: controls.width - 92.2px - 111.8px;
-                    height: 26px;
+                    height: 48px;
                     clicked => {
                         root.open = false;
                         Now.open-album();
@@ -279,7 +279,7 @@ export component Player inherits Rectangle {
                     x: 92.2px;
                     y: 51px;
                     width: controls.width - 92.2px - 111.8px;
-                    height: 24px;
+                    height: 48px;
                     clicked => {
                         root.open = false;
                         Now.open-artist(-1);
@@ -395,20 +395,25 @@ export component Player inherits Rectangle {
                 }
                 if Now.format-label != "": Rectangle {
                     x: (controls.width - self.width) / 2;
-                    y: 107px;
-                    width: min(controls.width - 2 * root.side - 96px, fmt-txt.preferred-width + 18px);
-                    height: 22px;
-                    border-radius: 11px;
-                    background: fmt-ta.pressed ? #ffffff33 : #ffffff1a;
-                    fmt-txt := Text {
-                        width: parent.width - 14px;
-                        text: Now.format-label;
-                        color: #ffffffcc;
-                        font-size: 11px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        overflow: elide;
+                    y: 104px;
+                    width: max(48px, min(controls.width - 2 * root.side - 96px, fmt-txt.preferred-width + 18px));
+                    height: 48px;
+                    Rectangle {
+                        y: 3px;
+                        width: parent.width;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: fmt-ta.pressed ? #ffffff33 : #ffffff1a;
+                        fmt-txt := Text {
+                            width: parent.width - 14px;
+                            text: Now.format-label;
+                            color: #ffffffcc;
+                            font-size: 11px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     }
                     fmt-ta := TouchArea {
                         clicked => { Now.audio-info-open = true; }

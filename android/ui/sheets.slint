@@ -544,36 +544,46 @@ export component TimerSheet inherits Sheet {
         font-size: 22px;
         horizontal-alignment: center;
     }
-    Text {
-        x: 20.4px;
-        y: 116.9px;
-        text: "Конец трека или выпуска";
-        color: T.fg.with-alpha(0.90);
-        font-size: 16px;
-    }
     Rectangle {
-        x: parent.width - 54px;
-        y: 117px;
-        width: 34px;
-        height: 24px;
-        Rectangle {
-            y: 5px;
-            height: 14px;
-            border-radius: 7px;
-            background: root.end-of-track ? T.fg.with-alpha(0.70) : T.fg.with-alpha(0.30);
+        x: 0;
+        y: 104px;
+        width: parent.width;
+        height: 48px;
+        background: eot-ta.pressed ? T.fg.with-alpha(0.06) : transparent;
+        Text {
+            x: 20.4px;
+            width: parent.width - 88px;
+            height: parent.height;
+            text: "Конец трека или выпуска";
+            color: T.fg.with-alpha(0.90);
+            font-size: 16px;
+            vertical-alignment: center;
+            overflow: elide;
         }
         Rectangle {
-            x: root.end-of-track ? parent.width - self.width : 0;
-            animate x { duration: 150ms; }
-            width: 22px;
-            height: 22px;
-            y: 1px;
-            border-radius: 11px;
-            background: #fff;
-            drop-shadow-blur: 3px;
-            drop-shadow-color: #0000004d;
+            x: parent.width - 54px;
+            y: 12px;
+            width: 34px;
+            height: 24px;
+            Rectangle {
+                y: 5px;
+                height: 14px;
+                border-radius: 7px;
+                background: root.end-of-track ? T.fg.with-alpha(0.70) : T.fg.with-alpha(0.30);
+            }
+            Rectangle {
+                x: root.end-of-track ? parent.width - self.width : 0;
+                animate x { duration: 150ms; }
+                width: 22px;
+                height: 22px;
+                y: 1px;
+                border-radius: 11px;
+                background: #fff;
+                drop-shadow-blur: 3px;
+                drop-shadow-color: #0000004d;
+            }
         }
-        TouchArea {
+        eot-ta := TouchArea {
             clicked => { root.end-of-track = !root.end-of-track; }
         }
     }
