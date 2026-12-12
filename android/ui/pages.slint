@@ -332,9 +332,10 @@ component RoundButton inherits Rectangle {
         width: root.width;
         text: root.label;
         color: root.label-color;
-        font-size: 15px;
+        font-size: 14px;
         font-weight: 500;
         horizontal-alignment: center;
+        overflow: elide;
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -391,23 +392,27 @@ component ArtistHead inherits Rectangle {
             font-weight: 500;
         }
     }
+    property <length> btn-w: min(92px, max(64px, (root.width - 28px) / 4));
     HorizontalLayout {
         y: root.height - 108px;
         height: 100px;
         alignment: center;
         spacing: 4px;
         RoundButton {
+            width: root.btn-w;
             icon: root.block.liked ? root.icons.liked : root.icons.like;
             tint: root.block.liked ? #ff0 : #fff;
             label: root.block.text;
             clicked => { root.action(0); }
         }
         RoundButton {
+            width: root.btn-w;
             icon: root.icons.trailer;
             label: "Трейлер";
             clicked => { root.action(1); }
         }
         RoundButton {
+            width: root.btn-w;
             icon: root.icons.play;
             fill: #ff0;
             tint: #000;
@@ -415,6 +420,7 @@ component ArtistHead inherits Rectangle {
             clicked => { root.action(2); }
         }
         RoundButton {
+            width: root.btn-w;
             icon: root.icons.share;
             fill: #ffffff33;
             tint: #fffbe6;
@@ -431,6 +437,7 @@ component AlbumHead inherits Rectangle {
     in property <Icons> icons;
     callback action(int);
     height: 532px;
+    clip: true;
     background: root.block.bg;
     TouchArea {
         x: (root.width - 238px) / 2;
@@ -481,12 +488,14 @@ component AlbumHead inherits Rectangle {
         height: 32px;
         clicked => { root.action(5); }
     }
+    property <length> btn-w: min(92px, max(64px, (root.width - 28px) / 4));
     HorizontalLayout {
         y: 428px;
         height: 100px;
         alignment: center;
-        spacing: 16px;
+        spacing: 4px;
         RoundButton {
+            width: root.btn-w;
             icon: root.icons.download;
             fill: #ffffff33;
             tint: #fffbe6;
@@ -495,6 +504,7 @@ component AlbumHead inherits Rectangle {
             clicked => { root.action(6); }
         }
         RoundButton {
+            width: root.btn-w;
             icon: root.block.liked ? root.icons.liked : root.icons.like;
             fill: #ffffff33;
             tint: #fffbe6;
@@ -503,6 +513,7 @@ component AlbumHead inherits Rectangle {
             clicked => { root.action(0); }
         }
         RoundButton {
+            width: root.btn-w;
             icon: root.icons.play;
             fill: #ff0;
             tint: #000;
@@ -511,6 +522,7 @@ component AlbumHead inherits Rectangle {
             clicked => { root.action(2); }
         }
         RoundButton {
+            width: root.btn-w;
             icon: root.icons.share;
             fill: #ffffff33;
             tint: #fffbe6;
