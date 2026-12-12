@@ -967,11 +967,18 @@ fn action(b: usize, n: i32) {
                     now::toggle_artist_dislike(id);
                 }
                 let (liked, disliked) = (now::artist_liked(id), now::artist_disliked(id));
+                let mut cached_update = None;
                 if let Some(e) = s.stack.last_mut() {
-                    if let Some(bl) = e.data.as_mut().and_then(|d| d.visible_mut(b)) {
-                        bl.liked = liked;
-                        bl.disliked = disliked;
+                    if let Some(d) = e.data.as_mut() {
+                        if let Some(bl) = d.visible_mut(b) {
+                            bl.liked = liked;
+                            bl.disliked = disliked;
+                        }
+                        cached_update = Some((e.key.clone(), d.clone()));
                     }
+                }
+                if let Some((k, d)) = cached_update {
+                    s.cache.insert(k, d);
                 }
                 s.rebuild_block(b);
             }
@@ -1013,10 +1020,17 @@ fn action(b: usize, n: i32) {
                         log(format!("лайк: {e}"));
                     }
                 });
+                let mut cached_update = None;
                 if let Some(e) = s.stack.last_mut() {
-                    if let Some(bl) = e.data.as_mut().and_then(|d| d.visible_mut(b)) {
-                        bl.liked = !remove;
+                    if let Some(d) = e.data.as_mut() {
+                        if let Some(bl) = d.visible_mut(b) {
+                            bl.liked = !remove;
+                        }
+                        cached_update = Some((e.key.clone(), d.clone()));
                     }
+                }
+                if let Some((k, d)) = cached_update {
+                    s.cache.insert(k, d);
                 }
                 s.rebuild_block(b);
             }
