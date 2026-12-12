@@ -10,11 +10,13 @@ public final class SystemBars {
 
     /** Тёмные значки над светлым экраном, светлые над тёмным. */
     public static void setLight(Activity activity, boolean light) {
-        // До Android 15 у панелей свой тёмный фон, светлые значки на нём видны всегда.
-        if (Build.VERSION.SDK_INT < 35) {
+        if (Build.VERSION.SDK_INT < 30 || activity == null) {
             return;
         }
         activity.runOnUiThread(() -> {
+            if (activity.getWindow() == null) {
+                return;
+            }
             WindowInsetsController c = activity.getWindow().getInsetsController();
             if (c == null) {
                 return;

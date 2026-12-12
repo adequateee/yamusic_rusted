@@ -200,6 +200,16 @@ export component App inherits Window {
     in property <Icons> icons;
     in property <bool> logged-in;
     in property <bool> yandex-logged-in;
+    in property <length> fallback-top: 32px;
+
+    init => {
+        if root.safe-area-insets.top > 0px {
+            T.top = root.safe-area-insets.top;
+        }
+    }
+    changed safe-area-insets => {
+        T.top = root.safe-area-insets.top > 0px ? root.safe-area-insets.top : root.fallback-top;
+    }
 
     property <bool> rail: root.width >= 600px && root.height >= 300px;
     property <bool> wide-wave: root.width >= 540px && root.width > root.height;

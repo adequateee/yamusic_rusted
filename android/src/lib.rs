@@ -158,6 +158,7 @@ fn run() -> Result<(), slint::PlatformError> {
     let ui = App::new()?;
     let _ = UI.set(ui.as_weak());
     if let Some(top) = sys::status_bar_height() {
+        ui.set_fallback_top(top);
         ui.global::<T>().set_top(top);
     }
     let shader = match original::Apk::open_installed() {

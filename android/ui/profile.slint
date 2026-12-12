@@ -318,11 +318,13 @@ component Screen inherits Rectangle {
     in property <length> bottom;
     in property <length> content-height;
     in property <bool> lock-scroll;
+    property <length> bar-y: T.top;
+    property <length> bar-h: 56px;
     callback back();
     background: T.bg;
     TouchArea { }
     flick := Flickable {
-        y: 100px;
+        y: root.bar-y + root.bar-h;
         height: root.height - self.y;
         content-width: self.width;
         content-height: root.content-height + 46px + root.bottom;
@@ -344,18 +346,18 @@ component Screen inherits Rectangle {
     }
     Rectangle {
         y: 0;
-        height: 100px;
+        height: root.bar-y + root.bar-h;
         background: T.bg;
     }
     BackArrow {
         x: 4px;
-        y: 48px;
+        y: root.bar-y + 4px;
         clicked => { root.back(); }
     }
     if -flick.content-y > 40px: Text {
         x: 56px;
-        y: 44px;
-        height: 56px;
+        y: root.bar-y;
+        height: root.bar-h;
         text: root.title;
         color: T.fg;
         font-family: T.display-font;
@@ -368,17 +370,19 @@ component Screen inherits Rectangle {
 component ProfilePage inherits Rectangle {
     in property <Icons> icons;
     in property <length> bottom;
+    property <length> bar-y: T.top;
+    property <length> bar-h: 56px;
     background: T.bg;
     TouchArea { }
     BackArrow {
         x: 4px;
-        y: 48px;
+        y: root.bar-y + 4px;
         clicked => { Prof.back(); }
     }
     Text {
         x: 72px;
-        y: 44px;
-        height: 56px;
+        y: root.bar-y;
+        height: root.bar-h;
         text: "Профиль";
         color: T.fg;
         font-weight: 700;
@@ -387,19 +391,19 @@ component ProfilePage inherits Rectangle {
     }
     ToolIcon {
         x: root.width - 96px;
-        y: 48px;
+        y: root.bar-y + 4px;
         icon: root.icons.sound;
         clicked => { Prof.screen = 2; }
     }
     ToolIcon {
         x: root.width - 48px;
-        y: 48px;
+        y: root.bar-y + 4px;
         icon: root.icons.logout;
         clicked => { Prof.logout-open = true; }
     }
     profile-scroll := Flickable {
         x: (root.width - self.width) / 2;
-        y: 100px;
+        y: root.bar-y + root.bar-h;
         width: min(root.width, 680px);
         height: max(0px, root.height - self.y - root.bottom);
         content-width: self.width;
@@ -858,12 +862,12 @@ export component AboutPage inherits Rectangle {
     TouchArea { }
     BackArrow {
         x: 4px;
-        y: 48px;
+        y: T.top + 4px;
         clicked => { Prof.about-open = false; }
     }
     Text {
         x: 16px;
-        y: 106px;
+        y: T.top + 62px;
         text: "О приложении";
         color: T.fg;
         font-family: T.display-font;
