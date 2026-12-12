@@ -784,7 +784,7 @@ export component App inherits Window {
     // Плеер, листнутый до верха, тянут пальцем вниз, чтобы свернуть.
     player-swipe := SwipeGestureHandler {
         enabled: player.open;
-        handle-swipe-down: player.at-top;
+        handle-swipe-down: player.at-top && !player.seeking;
         swiped => {
             if self.current-position.y - self.pressed-position.y > 120px {
                 player.open = false;

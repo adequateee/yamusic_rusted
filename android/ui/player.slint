@@ -136,7 +136,8 @@ export component Player inherits Rectangle {
     in property <length> drag;
     in property <bool> dragging;
     // Лента в самом верху: свайп вниз сворачивает плеер, а не листает.
-    out property <bool> at-top: flick.content-y >= 0 && !root.lyrics-full && !root.queue-open;
+    out property <bool> seeking: seek.pressed || seek.active;
+    out property <bool> at-top: flick.content-y >= 0 && !root.lyrics-full && !root.queue-open && !root.seeking;
     callback open-menu();
     callback open-timer();
     callback open-quality();
@@ -181,6 +182,7 @@ export component Player inherits Rectangle {
         height: root.height;
         content-width: self.width;
         content-height: root.buttons-y + 48px + 140px;
+        interactive: !root.seeking;
 
         body := Rectangle {
             x: (flick.width - self.width) / 2;
@@ -332,36 +334,55 @@ export component Player inherits Rectangle {
 
                 // Перемотка: тонкая полоса, кружок на позиции, время по краям.
                 seek := TouchArea {
-                    property <float> drag: clamp(self.mouse-x / self.width, 0, 1);
-                    property <float> shown: self.pressed ? self.drag : Now.progress;
+                    property <float> drag: clamp(self.mouse-x / max(1px, self.width), 0, 1);
+                    property <float> last-drag;
+                    property <bool> active;
+                    property <float> shown: self.active ? self.last-drag : Now.progress;
                     x: root.side;
-                    y: 88px;
+                    y: 78px;
                     width: controls.width - 2 * root.side;
-                    height: 40px;
+                    height: 48px;
                     Rectangle {
-                        y: 15.4px;
+                        y: 25.4px;
                         height: 1.6px;
                         border-radius: 0.8px;
                         background: #ffffff33;
                     }
                     Rectangle {
                         x: 0;
-                        y: 15.4px;
+                        y: 25.4px;
                         width: parent.width * seek.shown;
                         height: 1.6px;
                         background: #fff;
                     }
                     Rectangle {
                         x: parent.width * seek.shown - self.width / 2;
-                        y: 16.2px - self.height / 2;
-                        width: seek.pressed ? 14px : 10px;
+                        y: 26.2px - self.height / 2;
+                        width: seek.active ? 14px : 10px;
                         height: self.width;
                         border-radius: self.width / 2;
                         background: #fff;
                     }
                     pointer-event(e) => {
-                        if e.kind == PointerEventKind.up {
-                            Now.seek(self.drag);
+                        if e.kind == PointerEventKind.down {
+                            self.last-drag = self.drag;
+                            self.active = true;
+                        } else if e.kind == PointerEventKind.up {
+                            if self.active {
+                                self.last-drag = self.drag;
+                                Now.seek(self.last-drag);
+                                self.active = false;
+                            }
+                        } else if e.kind == PointerEventKind.cancel {
+                            if self.active {
+                                Now.seek(self.last-drag);
+                                self.active = false;
+                            }
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            self.last-drag = self.drag;
                         }
                     }
                 }
