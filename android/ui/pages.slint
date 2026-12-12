@@ -596,10 +596,12 @@ component Chips inherits Flickable {
     in property <int> chip;
     callback clicked(int);
     height: 52px;
-    HorizontalLayout {
-        x: 16px;
+    content-width: chips-row.preferred-width;
+    chips-row := HorizontalLayout {
         y: 6px;
         height: 40px;
+        padding-left: 16px;
+        padding-right: 16px;
         spacing: 8px;
         alignment: start;
         for c[i] in root.chips: Rectangle {
