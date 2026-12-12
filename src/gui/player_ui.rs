@@ -63,10 +63,24 @@ impl Ctx {
         let (source_title, context) = match &s.source {
             Source::Wave => ("Моя волна".to_string(), false),
             Source::VkMix => ("VK Микс".to_string(), false),
-            Source::Seed { header, title, .. } if title.is_empty() => (header.clone(), true),
+            Source::Seed { header, title, .. } if title.is_empty() => (header.clone(), !header.is_empty()),
             Source::Seed { header, title, .. } if header == "Моя волна" => (title.clone(), true),
             Source::Seed { header, title, .. } => (format!("{header} «{title}»"), true),
-            Source::List { title, .. } => (title.clone(), true),
+            Source::List { kind, title, .. } => {
+                let name = if !title.is_empty() {
+                    title.clone()
+                } else {
+                    match kind {
+                        ListKind::Likes => "Мне нравится",
+                        ListKind::Playlist => "Плейлист",
+                        ListKind::Album => "Альбом",
+                        ListKind::Artist => "Исполнитель",
+                        ListKind::Tracks => "Очередь",
+                    }
+                    .to_string()
+                };
+                (name, true)
+            }
         };
         app.set_source_title(source_title.into());
         app.set_wave_context(context);

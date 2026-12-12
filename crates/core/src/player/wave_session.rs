@@ -149,9 +149,28 @@ pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
             };
             Source::Seed { station: entity.clone(), header, title }
         }
-        "PLAYLIST" => Source::List { kind: ListKind::Playlist, title: String::new(), id: entity },
-        "ALBUM" => Source::List { kind: ListKind::Album, title: album(&entity), id: entity },
-        "ARTIST" => Source::List { kind: ListKind::Artist, title: artist(&entity), id: entity },
+        "PLAYLIST" => {
+            let title = api.playlist_title(&entity).unwrap_or_default();
+            Source::List { kind: ListKind::Playlist, title, id: entity }
+        }
+        "ALBUM" => {
+            let mut title = album(&entity);
+            if title.is_empty() && !entity.is_empty() {
+                if let Ok((a, _)) = api.album(&entity) {
+                    title = a.title;
+                }
+            }
+            Source::List { kind: ListKind::Album, title, id: entity }
+        }
+        "ARTIST" => {
+            let mut title = artist(&entity);
+            if title.is_empty() && !entity.is_empty() {
+                if let Ok((a, _)) = api.artist_brief(&entity) {
+                    title = a.name;
+                }
+            }
+            Source::List { kind: ListKind::Artist, title, id: entity }
+        }
         _ => Source::List { kind: ListKind::Tracks, id: String::new(), title: String::new() },
     };
     Ok(Some(Resume { source, tracks, index, position: p.progress_ms as f32 / 1000.0 }))

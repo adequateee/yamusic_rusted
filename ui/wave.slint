@@ -463,7 +463,7 @@ export component WavePage inherits Rectangle {
         font-weight: 700;
         color: #ffff00;
     }
-    if App.has-track && App.wave-context: ContextPill {
+    if App.has-track && App.wave-context && App.source-title != "": ContextPill {
         x: text-x;
         y: 24px;
         width: text-w;

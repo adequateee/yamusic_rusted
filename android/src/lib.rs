@@ -681,10 +681,18 @@ fn sync(
         now.set_repeat(repeat);
         c.repeat = Some(repeat);
     }
+    let list_fallback = |kind: ListKind| match kind {
+        ListKind::Likes => "Мне нравится",
+        ListKind::Playlist => "Плейлист",
+        ListKind::Album => "Альбом",
+        ListKind::Artist => "Исполнитель",
+        ListKind::Tracks => "Очередь",
+    };
     let source = match &s.source {
         Source::Wave => "Моя волна",
         Source::VkMix => "VK Микс",
         Source::Seed { header, .. } => header.as_str(),
+        Source::List { kind, title, .. } if title.is_empty() => list_fallback(*kind),
         Source::List { title, .. } => title.as_str(),
     };
     if c.source.as_deref() != Some(source) {
@@ -695,6 +703,7 @@ fn sync(
         Source::Wave | Source::VkMix => "",
         Source::Seed { title, .. } if !title.is_empty() => title.as_str(),
         Source::Seed { header, .. } => header.as_str(),
+        Source::List { kind, title, .. } if title.is_empty() => list_fallback(*kind),
         Source::List { title, .. } => title.as_str(),
     };
     if c.pill.as_deref() != Some(pill) {

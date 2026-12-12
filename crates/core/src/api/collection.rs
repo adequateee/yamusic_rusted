@@ -279,6 +279,34 @@ impl Api {
         Ok(v.as_array().map(|a| a.iter().filter_map(parse_playlist).collect()).unwrap_or_default())
     }
 
+    /// Название плейлиста по `entity_id` из Ynison (`uid:kind` или `playlistUuid`) без загрузки треков.
+    pub fn playlist_title(&self, entity: &str) -> Option<String> {
+        let pick = |v: &Value| {
+            v.get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+        };
+        if let Some((uid, kind)) = entity.split_once(':') {
+            if let Ok(v) = self.get(&format!("/users/{uid}/playlists"), &[("kinds", kind), ("rich-tracks", "false")]) {
+                if let Some(title) = v.as_array().and_then(|a| a.first()).and_then(pick) {
+                    return Some(title);
+                }
+            }
+            if kind == "3" {
+                return Some("Мне нравится".to_string());
+            }
+            return None;
+        }
+        if entity.is_empty() {
+            return None;
+        }
+        self.get(&format!("/playlist/{entity}"), &[("rich-tracks", "false")])
+            .ok()
+            .and_then(|v| pick(&v))
+    }
+
     /// Какие из плейлистов `kinds` уже содержат трек: так оригинал ставит галочки в меню.
     pub fn playlists_with_track(&self, uid: &str, kinds: &[String], track_id: &str) -> Res<Vec<String>> {
         let v = self.get(&format!("/users/{uid}/playlists"), &[("kinds", kinds.join(",").as_str()), ("rich-tracks", "false")])?;
