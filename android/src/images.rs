@@ -38,7 +38,12 @@ thread_local! {
 
 impl Images {
     pub fn new() -> Images {
-        let loader = Loader::new(|key, img| {
+        let loader = Loader::new(|key, mut img| {
+            if key.ends_with("_fade") {
+                if let Some(rgba) = img.as_mut() {
+                    fade_bottom_rgba(rgba);
+                }
+            }
             let _ = slint::invoke_from_event_loop(move || {
                 CURRENT.with(|c| {
                     if let Some(images) = c.borrow().as_ref() {
@@ -54,14 +59,19 @@ impl Images {
 
     /// `px` — сторона в физических пикселях. Колбэк вызывается сразу, если картинка уже в кэше.
     pub fn get(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
-        self.request(url, px, Ask::Never, f)
+        self.request(url, px, false, Ask::Never, f)
     }
 
-    fn request(&self, url: &str, px: u32, ask: Ask, f: impl FnOnce(&Image) + 'static) {
+    /// То же, что `get`, но с плавным затуханием альфа-канала книзу (выполняется в фоновом потоке).
+    pub fn get_faded(&self, url: &str, px: u32, f: impl FnOnce(&Image) + 'static) {
+        self.request(url, px, true, Ask::Never, f)
+    }
+
+    fn request(&self, url: &str, px: u32, fade: bool, ask: Ask, f: impl FnOnce(&Image) + 'static) {
         if url.trim_start_matches("https://").is_empty() {
             return;
         }
-        let key = format!("{url}#{px}");
+        let key = if fade { format!("{url}#{px}_fade") } else { format!("{url}#{px}") };
         let mut inner = self.inner.borrow_mut();
         inner.tick += 1;
         let tick = inner.tick;
@@ -118,6 +128,22 @@ impl Images {
         drop(inner);
         for w in waiters {
             w(&image);
+        }
+    }
+}
+
+/// Фото исполнителя тает книзу, к плашке трека, как у оригинала (выполняется в фоновом потоке).
+fn fade_bottom_rgba(img: &mut RgbaImage) {
+    let (w, h) = (img.width as usize, img.height as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    for y in h * 6 / 10..h {
+        let k = ((0.92 - y as f32 / h as f32) / 0.32).clamp(0.0, 1.0);
+        let k = k * k * (3.0 - 2.0 * k);
+        let row = &mut img.pixels[y * w * 4..(y + 1) * w * 4];
+        for px in row.chunks_exact_mut(4) {
+            px[3] = (px[3] as f32 * k) as u8;
         }
     }
 }

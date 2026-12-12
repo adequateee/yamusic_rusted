@@ -6,7 +6,7 @@ use crate::config::log;
 use crate::images::Images;
 use crate::vk_api::VkApi;
 use crate::{App, ArtistCard, Now, Row};
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -50,7 +50,7 @@ fn set_pic(now: &Now, pic: Pic, img: Image) {
         Pic::Cover => now.set_cover(img),
         Pic::CoverBig => now.set_cover_big(img),
         Pic::Avatar => now.set_avatar(img),
-        Pic::Cutout => now.set_cutout(fade_bottom(&img)),
+        Pic::Cutout => now.set_cutout(img),
     }
 }
 
@@ -207,12 +207,17 @@ pub fn track_changed(track: Option<&Track>) {
         let image_url = |s: &State, url: Option<String>, size: u32, pic: Pic| {
             let Some(url) = url else { return };
             let (weak, id) = (s.ui.clone(), t.id.clone());
-            s.images.get(&url, size, move |img| {
+            let apply = move |img: &Image| {
                 let Some(ui) = weak.upgrade() else { return };
                 if PLAYING.with(|p| *p.borrow() == id) {
                     set_pic(&ui.global::<Now>(), pic, img.clone());
                 }
-            });
+            };
+            if matches!(pic, Pic::Cutout) {
+                s.images.get_faded(&url, size, apply);
+            } else {
+                s.images.get(&url, size, apply);
+            }
         };
         let first = t.artist_list.first();
         image_url(s, crate::covers::track_url(t, px(96.0)), px(96.0), Pic::Cover);
@@ -460,21 +465,6 @@ impl State {
 /// Строка трека для списков; обложку дозагружает тот, кто строит модель.
 pub fn track_row(t: &Track) -> Row {
     Row { title: t.title.clone().into(), subtitle: t.artists.clone().into(), cover: Image::default(), explicit: t.explicit }
-}
-
-/// Фото исполнителя тает книзу, к плашке трека, как у оригинала.
-fn fade_bottom(img: &Image) -> Image {
-    let Some(mut buf): Option<SharedPixelBuffer<Rgba8Pixel>> = img.to_rgba8() else { return img.clone() };
-    let (w, h) = (buf.width() as usize, buf.height() as usize);
-    let pixels = buf.make_mut_slice();
-    for y in h * 6 / 10..h {
-        let k = ((0.92 - y as f32 / h as f32) / 0.32).clamp(0.0, 1.0);
-        let k = k * k * (3.0 - 2.0 * k);
-        for p in &mut pixels[y * w..(y + 1) * w] {
-            p.a = (p.a as f32 * k) as u8;
-        }
-    }
-    Image::from_rgba8(buf)
 }
 
 pub fn time(sec: f32) -> String {
