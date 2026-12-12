@@ -267,6 +267,7 @@ pub fn set_vk(vk: Option<VkApi>) {
 
 pub fn set_vk_mode(on: bool) {
     with(|s| {
+        s.cancel_search();
         s.vk_mode = on;
         if let Some(top) = s.stack.last().map(|e| e.key.clone()) {
             let swapped = match (on, &top) {
@@ -438,6 +439,7 @@ pub fn open_artists(artists: &[api::Named]) {
 
 fn tab(t: i32) {
     with(|s| {
+        s.cancel_search();
         if s.stack.last().is_some_and(|e| matches!(e.key, Key::Search | Key::VkSearch)) {
             sys::hide_keyboard();
         }
@@ -476,6 +478,7 @@ fn push(key: Key) {
 
 fn back() {
     with(|s| {
+        s.cancel_search();
         if s.stack.last().is_some_and(|e| matches!(e.key, Key::Search | Key::VkSearch)) {
             sys::hide_keyboard();
         }
@@ -497,7 +500,13 @@ fn back() {
 }
 
 impl St {
+    fn cancel_search(&mut self) {
+        self.search_timer.stop();
+        self.search_seq += 1;
+    }
+
     fn open(&mut self, key: Key) {
+        self.cancel_search();
         let Some(ui) = self.ui.upgrade() else { return };
         if self.stack.last().is_some_and(|e| matches!(e.key, Key::Search | Key::VkSearch)) && !matches!(key, Key::Search | Key::VkSearch) {
             sys::hide_keyboard();
@@ -540,6 +549,16 @@ impl St {
     }
 
     fn loaded(&mut self, id: u64, key: Key, res: Result<PageData, String>) {
+        if matches!(key, Key::Search | Key::VkSearch) {
+            if let Some(ui) = self.ui.upgrade() {
+                if !ui.global::<Pages>().get_query().trim().is_empty() {
+                    if let Ok(d) = res {
+                        self.cache.insert(key, d);
+                    }
+                    return;
+                }
+            }
+        }
         let Some(e) = self.stack.iter_mut().find(|e| e.id == id) else {
             if let Ok(d) = res {
                 self.cache.insert(key, d);
@@ -737,7 +756,8 @@ fn open_target(target: &str, title: &str) {
         "tag" | "query" => {
             let q = if kind == "query" { arg } else { title };
             with(|s| {
-                s.open(Key::Search);
+                let search_key = if s.vk_mode || s.api.is_none() { Key::VkSearch } else { Key::Search };
+                s.open(search_key);
                 if let Some(ui) = s.ui.upgrade() {
                     ui.global::<Pages>().set_query(q.into());
                 }
@@ -1030,6 +1050,7 @@ fn search_edited(text: String, delay: Duration) {
             s.search_timer.stop();
             if let Some(e) = s.stack.last_mut().filter(|e| matches!(e.key, Key::Search | Key::VkSearch)) {
                 e.data = s.cache.get(&e.key).cloned();
+                e.error.clear();
                 s.show();
             }
             return None;
@@ -1048,8 +1069,14 @@ fn search_edited(text: String, delay: Duration) {
                         }
                         let Some(e) = s.stack.last_mut().filter(|e| matches!(e.key, Key::Search | Key::VkSearch)) else { return };
                         match res {
-                            Ok(d) => e.data = Some(d),
-                            Err(err) => e.error = format!("Поиск не удался: {err}"),
+                            Ok(d) => {
+                                e.data = Some(d);
+                                e.error.clear();
+                            }
+                            Err(err) => {
+                                e.data = None;
+                                e.error = format!("Поиск не удался: {err}");
+                            }
                         }
                         e.scroll = 0.0;
                         s.show();
