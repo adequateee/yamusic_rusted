@@ -608,8 +608,11 @@ pub fn work_area(w: &slint::Window) -> (i32, i32, i32, i32) {
 }
 
 pub fn open_url(url: &str) {
+    let Some(url) = yamusic_core::api::client::browser_url(url) else {
+        return;
+    };
     let op = wide("open");
-    let u = wide(url);
+    let u = wide(&url);
     unsafe {
         ShellExecuteW(null_mut(), op.as_ptr(), u.as_ptr(), null(), null(), SW_SHOWNORMAL);
     }
@@ -618,10 +621,11 @@ pub fn open_url(url: &str) {
 /// Открыть папку в проводнике (если передана директория) или выделить файл в его папке.
 pub fn reveal_file(path: &str) {
     use std::os::windows::process::CommandExt;
-    if std::path::Path::new(path).is_dir() {
-        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("\"{path}\"")).spawn();
+    let clean = path.replace('"', "");
+    if std::path::Path::new(&clean).is_dir() {
+        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("\"{clean}\"")).spawn();
     } else {
-        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{clean}\"")).spawn();
     }
 }
 

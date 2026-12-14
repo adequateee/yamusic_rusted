@@ -119,19 +119,26 @@ pub fn pick_folder(_: &slint::Window, title: &str, start: &str) -> Option<String
         .flatten()
 }
 
-pub fn open_url(url: &str) {
-    if let Ok(mut child) = Command::new("xdg-open").arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+fn xdg_open(target: &str) {
+    if let Ok(mut child) = Command::new("xdg-open").arg(target).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         std::thread::spawn(move || child.wait());
     }
+}
+
+pub fn open_url(url: &str) {
+    let Some(url) = yamusic_core::api::client::browser_url(url) else {
+        return;
+    };
+    xdg_open(&url);
 }
 
 /// Открыть папку в файловом менеджере (если передана директория) или папку файла.
 pub fn reveal_file(path: &str) {
     let p = std::path::Path::new(path);
     if p.is_dir() {
-        open_url(&p.to_string_lossy());
+        xdg_open(&p.to_string_lossy());
     } else if let Some(dir) = p.parent() {
-        open_url(&dir.to_string_lossy());
+        xdg_open(&dir.to_string_lossy());
     }
 }
 
