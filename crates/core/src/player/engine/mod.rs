@@ -753,7 +753,10 @@ impl Engine {
                     self.advance(End::Skip);
                 }
             }
-            Cmd::Prev => self.prev(),
+            Cmd::Prev => {
+                self.errors_in_row = 0;
+                self.prev();
+            }
             Cmd::Seek(sec) => {
                 if let Some(l) = &mut self.wave.listen {
                     l.seek = true;
@@ -805,9 +808,16 @@ impl Engine {
                     self.write_reaction(&track, Reaction::Dislike, remove, done);
                 }
             }
-            Cmd::Wave(src) => self.start_wave(src, true),
-            Cmd::VkMix => self.start_vk_mix(),
+            Cmd::Wave(src) => {
+                self.errors_in_row = 0;
+                self.start_wave(src, true);
+            }
+            Cmd::VkMix => {
+                self.errors_in_row = 0;
+                self.start_vk_mix();
+            }
             Cmd::TuneWave(settings) => {
+                self.errors_in_row = 0;
                 self.start_wave(Source::Wave, false);
                 self.wave.session.clear();
                 self.wave.clone_pending = false;
@@ -824,6 +834,7 @@ impl Engine {
                     self.error("Здесь только треки 18+. Их можно включить в меню профиля");
                     return;
                 }
+                self.errors_in_row = 0;
                 self.end_current(Some("skip"), true, "other_track");
                 self.clear_queue();
                 self.q.prepare_play_list(tracks, start, after);
@@ -834,6 +845,7 @@ impl Engine {
                 if i >= self.q.queue.len() {
                     return;
                 }
+                self.errors_in_row = 0;
                 self.end_current(Some("skip"), true, "other_track");
                 if self.q.jump(i) {
                     self.stop_audio();
