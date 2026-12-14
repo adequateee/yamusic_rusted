@@ -145,7 +145,7 @@ mod tests {
         out.start(Duration::from_millis(7));
         let samples: Vec<f32> = Fade::new(StereoOnes(10_000), Duration::ZERO, out).collect();
         assert_eq!(samples.len() % 2, 0);
-        for pair in samples.chunks_exact(2) {
+        for pair in samples.as_chunks::<2>().0 {
             assert_eq!(pair[0], pair[1]);
         }
     }

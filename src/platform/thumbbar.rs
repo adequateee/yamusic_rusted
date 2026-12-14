@@ -155,7 +155,7 @@ pub fn update(window: &slint::Window, has_track: bool, playing: bool) {
     let state = State { has_track, playing };
     enum Action {
         None,
-        Update(ITaskbarList3, [THUMBBUTTON; 3]),
+        Update(ITaskbarList3, Box<[THUMBBUTTON; 3]>),
         Install,
     }
     let action = BAR.with(|b| {
@@ -163,7 +163,7 @@ pub fn update(window: &slint::Window, has_track: bool, playing: bool) {
         match b.as_mut().filter(|b| b.hwnd == hwnd) {
             Some(bar) if bar.state != state => {
                 bar.state = state;
-                Action::Update(bar.list.clone(), bar.buttons())
+                Action::Update(bar.list.clone(), Box::new(bar.buttons()))
             }
             Some(_) => Action::None,
             None => Action::Install,
@@ -172,7 +172,7 @@ pub fn update(window: &slint::Window, has_track: bool, playing: bool) {
     match action {
         Action::None => {}
         Action::Update(list, buttons) => {
-            let _ = unsafe { list.ThumbBarUpdateButtons(HWND(hwnd), &buttons) };
+            let _ = unsafe { list.ThumbBarUpdateButtons(HWND(hwnd), &*buttons) };
         }
         Action::Install => {
             let throttled = LAST_INSTALL_FAIL

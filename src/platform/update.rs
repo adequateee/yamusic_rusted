@@ -98,7 +98,7 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
     }
     if let Err(e) = std::fs::rename(&new, &exe) {
         if let Err(rb) = std::fs::rename(&old, &exe) {
-            log(format!("критическая ошибка отката обновления: {rb}"));
+            yamusic_core::config::log(format!("критическая ошибка отката обновления: {rb}"));
         }
         let _ = std::fs::remove_file(&new);
         return Err(format!("не удалось заменить exe: {e}"));
