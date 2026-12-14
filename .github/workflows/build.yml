@@ -171,9 +171,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE" ]; then
-            echo "::warning::Нет секрета ANDROID_KEYSTORE — APK будет подписан временным отладочным ключом"
+          if [ -z "$ANDROID_KEYSTORE" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "::error::Для релиза обязательны секреты ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD и ANDROID_KEY_ALIAS"
+            exit 1
           fi
 
       - uses: actions/setup-java@v5
