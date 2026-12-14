@@ -50,19 +50,46 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
     if resp.url().scheme() != "https" {
         return Err("редирект обновления на небезопасный адрес".into());
     }
-    let mut bytes = Vec::with_capacity((*size as usize).min(16 * 1024 * 1024));
-    resp.take(*size + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("загрузка: {e}"))?;
-    if bytes.len() as u64 != *size {
-        return Err("файл скачался не целиком".into());
-    }
-    let got: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let new = exe.with_extension("new.exe");
+    let stream_res = (|| -> Result<String, String> {
+        use std::io::Write as _;
+        let mut f = std::io::BufWriter::new(
+            std::fs::File::create(&new)
+                .map_err(|e| format!("нет доступа к папке {}: {e}", exe.parent().unwrap_or(&exe).display()))?,
+        );
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        let mut reader = resp.take(*size + 1);
+        let mut got_bytes = 0u64;
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| format!("загрузка: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            got_bytes += n as u64;
+            if got_bytes > *size {
+                return Err("файл обновления больше заявленного размера".into());
+            }
+            hasher.update(&buf[..n]);
+            f.write_all(&buf[..n]).map_err(|e| format!("запись обновления: {e}"))?;
+        }
+        f.flush().map_err(|e| format!("запись обновления: {e}"))?;
+        if got_bytes != *size {
+            return Err("файл скачался не целиком".into());
+        }
+        Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    })();
+    let got = match stream_res {
+        Ok(hash) => hash,
+        Err(e) => {
+            let _ = std::fs::remove_file(&new);
+            return Err(e);
+        }
+    };
     if &got != sha {
+        let _ = std::fs::remove_file(&new);
         return Err("контрольная сумма не совпала".into());
     }
-    let new = exe.with_extension("new.exe");
-    std::fs::write(&new, &bytes).map_err(|e| format!("нет доступа к папке {}: {e}", exe.parent().unwrap_or(&exe).display()))?;
     let old = old_path(&exe);
     let _ = std::fs::remove_file(&old);
     if let Err(e) = std::fs::rename(&exe, &old) {
@@ -70,7 +97,9 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
         return Err(format!("не удалось заменить exe: {e}"));
     }
     if let Err(e) = std::fs::rename(&new, &exe) {
-        let _ = std::fs::rename(&old, &exe);
+        if let Err(rb) = std::fs::rename(&old, &exe) {
+            log(format!("критическая ошибка отката обновления: {rb}"));
+        }
         let _ = std::fs::remove_file(&new);
         return Err(format!("не удалось заменить exe: {e}"));
     }
