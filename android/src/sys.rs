@@ -105,6 +105,8 @@ pub fn share(text: &str) {
                 &[JValue::Object(&intent), JValue::Object(&JObject::null())],
             )?
             .l()?;
+        const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
+        env.call_method(&chooser, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)])?;
         env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&chooser)])?;
         Ok(())
     });
@@ -320,6 +322,9 @@ pub fn status_bar_height() -> Option<f32> {
         let id = env
             .call_method(&res, "getIdentifier", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", &[(&name).into(), (&kind).into(), (&package).into()])?
             .i()?;
+        if id <= 0 {
+            return Err(jni::errors::Error::JavaException);
+        }
         let px = env.call_method(&res, "getDimensionPixelSize", "(I)I", &[id.into()])?.i()?;
         let metrics = env.call_method(&res, "getDisplayMetrics", "()Landroid/util/DisplayMetrics;", &[])?.l()?;
         let density = env.get_field(&metrics, "density", "F")?.f()?;
@@ -336,7 +341,7 @@ pub(crate) fn with_env<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::
     let app = APP.get()?;
     // SAFETY: указатели на JavaVM и активити живут, пока жив процесс приложения.
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
-    let mut env = vm.attach_current_thread_permanently().ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
     let res = env.with_local_frame(32, |env| f(env, &activity));
     if env.exception_check().unwrap_or(false) {
