@@ -793,7 +793,14 @@ impl Ctx {
             } else {
                 format!("Скачано {ok} из {total}, не удалось {failed}: {}", dir.display())
             });
-            let _ = slint::invoke_from_event_loop(|| with_ctx(|c| c.st.borrow_mut().download = None));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    let mut st = c.st.borrow_mut();
+                    if st.download.as_ref().is_some_and(|d| Arc::ptr_eq(&d.stop, &stop)) {
+                        st.download = None;
+                    }
+                })
+            });
         });
     }
 }
