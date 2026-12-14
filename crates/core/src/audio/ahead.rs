@@ -66,11 +66,15 @@ impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
         ahead: Duration,
     ) -> Self {
         let (channels, total) = (inner.channels(), inner.total_duration());
-        let per_sec = output_rate as usize * channels.max(1) as usize;
-        let (tx, rx) = sync_channel((per_sec * ahead.as_millis() as usize / 1000 / CHUNK).max(2));
+        let ch = usize::from(channels.max(1));
+        let chunk_len = (CHUNK / ch).max(1) * ch;
+        let resampler = Resampler::new(inner, output_rate);
+        let actual_rate = resampler.actual_output_rate();
+        let per_sec = actual_rate as usize * ch;
+        let (tx, rx) = sync_channel((per_sec * ahead.as_millis() as usize / 1000 / chunk_len).max(2));
         // Очередь rodio делит бесконечный источник на короткие кадры. Пересчитываем
         // частоту до очереди, чтобы микшер не сбрасывал фазу на каждой границе.
-        let resampler = Arc::new(Mutex::new(Resampler::new(inner, output_rate)));
+        let resampler = Arc::new(Mutex::new(resampler));
         let shared = Arc::new(Shared { gen: AtomicU64::new(0), closed: AtomicBool::new(false), control });
         let (src, sh) = (resampler.clone(), shared.clone());
         let worker = thread::Builder::new()
@@ -90,7 +94,7 @@ impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
                     if sh.is_seek_interrupted() {
                         (sh.gen.load(Ordering::SeqCst), Vec::new(), true)
                     } else {
-                        let samples = resampler.by_ref().take(CHUNK).collect::<Vec<f32>>();
+                        let samples = resampler.by_ref().take(chunk_len).collect::<Vec<f32>>();
                         (sh.gen.load(Ordering::SeqCst), samples, sh.is_seek_interrupted())
                     }
                 };
@@ -117,7 +121,7 @@ impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
             .expect("decode thread")
             .thread()
             .clone();
-        Ahead { resampler, shared, rx, worker, chunk: Vec::new(), at: 0, ended: false, channels, rate: output_rate, total }
+        Ahead { resampler, shared, rx, worker, chunk: Vec::new(), at: 0, ended: false, channels, rate: actual_rate, total }
     }
 }
 
@@ -189,6 +193,10 @@ impl<S: Source<Item = f32>> Source for Ahead<S> {
             let res = resampler.seek(pos);
             if res.is_ok() {
                 self.shared.gen.fetch_add(1, Ordering::SeqCst);
+            } else {
+                // Прерывание ожидания ради try_seek могло выставить input_done в декодере;
+                // при отказе перемотки сбрасываем ложный EOF.
+                resampler.clear_interrupted_eof();
             }
             res
         };
@@ -242,24 +250,28 @@ impl<S: Source<Item = f32>> Resampler<S> {
             // 128 отсчётов и таблица на 128 долей: для обычного 44.1 → 48 кГц этого
             // достаточно. Таблица — десятки килобайт и живёт, только пока играет трек.
             let params = SincInterpolationParameters::new(128, WindowFunction::BlackmanHarris2);
-            Some(
-                Async::<f32>::new_sinc(
-                    f64::from(output_rate) / f64::from(input_rate),
-                    1.0,
-                    &params,
-                    INPUT_CHUNK,
-                    channels,
-                    FixedAsync::Input,
-                )
-                .expect("параметры ресемплера корректны"),
-            )
+            match Async::<f32>::new_sinc(
+                f64::from(output_rate) / f64::from(input_rate),
+                1.0,
+                &params,
+                INPUT_CHUNK,
+                channels,
+                FixedAsync::Input,
+            ) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    crate::config::log(format!("resampler {input_rate}->{output_rate}: {e}"));
+                    None
+                }
+            }
         };
+        let effective_output_rate = if sinc.is_some() { output_rate } else { input_rate };
         let delay = sinc.as_ref().map(|sinc| sinc.output_delay()).unwrap_or(0);
         Self {
             source,
             sinc,
             input_rate,
-            output_rate,
+            output_rate: effective_output_rate,
             channels,
             delay,
             input: Vec::new(),
@@ -291,6 +303,16 @@ impl<S: Source<Item = f32>> Resampler<S> {
         self.finished = false;
         self.silence_pumps = 0;
         Ok(())
+    }
+
+    fn actual_output_rate(&self) -> u32 {
+        self.output_rate
+    }
+
+    fn clear_interrupted_eof(&mut self) {
+        self.input_done = false;
+        self.finished = false;
+        self.silence_pumps = 0;
     }
 
     fn expected_frames(&self) -> usize {
