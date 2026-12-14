@@ -473,12 +473,17 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
                 let al = lp.get("album");
                 let t = lp.get("track").and_then(parse_track);
                 let left = lp.get("durationLeft").and_then(|x| x.as_u64()).unwrap_or(0);
+                let mins = left.div_ceil(60);
                 b.cards.push(LCard {
                     title: t.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
-                    subtitle: format!("{} минут", left.div_ceil(60)),
+                    subtitle: format!("{mins} {}", crate::fmt::plural_word(mins, "минута", "минуты", "минут")),
                     covers: al.and_then(|a| uri(a, "/cover/uri")).into_iter().collect(),
                     bg: al.and_then(|a| hex_color(a.pointer("/cover/derivedColors/average"))),
-                    target: al.and_then(|a| a.get("id")).map(|id| target::album(id.to_string().trim_matches('"'))).unwrap_or_default(),
+                    target: al
+                        .and_then(|a| a.get("id"))
+                        .and_then(|id| id.as_u64().map(|n| n.to_string()).or_else(|| id.as_str().filter(|s| !s.is_empty()).map(str::to_string)))
+                        .map(|id| target::album(&id))
+                        .unwrap_or_default(),
                     extra: "last".into(),
                     ..Default::default()
                 });
@@ -552,7 +557,11 @@ pub fn web_target(link: &str) -> String {
 
 /// `/webview?url=https%3A%2F%2F…` → адрес страницы.
 fn webview_url(link: &str) -> String {
-    let Some(enc) = link.split(['?', '&']).find_map(|p| p.strip_prefix("url=")) else {
+    let Some(enc) = link
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("url="))
+        .map(|p| p.split('#').next().unwrap_or(p))
+    else {
         // Как в web_target: к хосту приклеиваем только путь от «/».
         return if link.starts_with('/') { format!("https://music.yandex.ru{link}") } else { link.to_string() };
     };
