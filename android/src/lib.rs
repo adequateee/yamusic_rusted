@@ -35,6 +35,7 @@ slint::include_modules!();
 
 static UI: std::sync::OnceLock<slint::Weak<App>> = std::sync::OnceLock::new();
 static LOGIN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static IN_BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Короткое сообщение над мини-плеером, с любого потока.
 pub fn toast(text: impl Into<String>) {
@@ -140,7 +141,19 @@ fn on_lifecycle(event: &slint::android::android_activity::PollEvent<'_>) {
             purge_allocator();
         }
         PollEvent::Main(MainEvent::Stop) => {
+            IN_BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
             purge_allocator();
+        }
+        PollEvent::Main(MainEvent::Start | MainEvent::Resume) => {
+            if IN_BACKGROUND.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                if let Some(weak) = UI.get().cloned() {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.invoke_refresh();
+                        }
+                    });
+                }
+            }
         }
         _ => {}
     }
@@ -320,7 +333,9 @@ fn run() -> Result<(), slint::PlatformError> {
         let sync_cache = sync_cache.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                sync(&ui, &player, &wave, &queue, &analysis, &sync_cache);
+                if !IN_BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) {
+                    sync(&ui, &player, &wave, &queue, &analysis, &sync_cache);
+                }
                 tick_sleep(&ui, &player, &sleep);
             }
         }
