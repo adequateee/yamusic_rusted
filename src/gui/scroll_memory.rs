@@ -22,6 +22,10 @@ thread_local! {
     static CAROUSELS: RefCell<HashMap<String, i32>> = RefCell::default();
 }
 
+pub(super) fn clear() {
+    CAROUSELS.with(|c| c.borrow_mut().clear());
+}
+
 /// Уходим со страницы: забрать, где она была.
 pub(super) fn take(app: &App) -> Spot {
     Spot { y: app.get_scroll_y(), carousels: CAROUSELS.take() }

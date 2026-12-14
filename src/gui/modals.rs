@@ -212,6 +212,11 @@ impl Ctx {
             st.lyrics_wheel_timer = None;
             st.lyrics_mouse_timer = None;
             st.analysis_shown = None;
+            st.stems_shown = None;
+            st.vibe_key = None;
+            st.pl_tab = 0;
+            st.album_tab = 0;
+            st.toast_timer = None;
             st.plays_sent = 0;
             st.wave_tune.clear();
             st.track_id = None;
@@ -222,6 +227,7 @@ impl Ctx {
         }
         track_card::reset();
         track_about::reset();
+        scroll_memory::clear();
         self.reset_landing();
         self.release_history();
         self.tracks.set_vec(Vec::new());
@@ -664,6 +670,10 @@ impl Ctx {
             st.cfg.save();
             st.coll_shown = None;
             st.search_shown = None;
+            st.list_shown = None;
+            st.vk_qr_session = None;
+            st.vk_section_tracks.clear();
+            st.results.clear();
             if let Some(net) = &st.net {
                 net.set_vk(None);
             }
@@ -673,6 +683,7 @@ impl Ctx {
         let app = ui.global::<App>();
         app.set_vk_login(SharedString::new());
         app.set_vk_avatar(Image::default());
+        app.set_vk_search_sections(ModelRc::default());
         app.set_vk_logged_out(true);
         if app.get_vk_mode() {
             self.vk_qr_start();
