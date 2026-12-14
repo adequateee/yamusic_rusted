@@ -587,11 +587,13 @@ impl VkApi {
             .http
             .get(&url)
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .timeout(Duration::from_secs(600))
             .send()
             .map_err(|e| format!("VK аудио: {e}"))?;
         if !resp.status().is_success() {
             return Err(format!("VK аудио: HTTP {}", resp.status()));
         }
+        let expected = resp.content_length();
         let mut buf = [0u8; 64 * 1024];
         let mut total = 0u64;
         loop {
@@ -606,6 +608,9 @@ impl VkApi {
             total += n as u64;
         }
         file.sync_all().map_err(|e| e.to_string())?;
+        if expected.is_some_and(|e| e != total) {
+            return Err(format!("VK аудио оборвалось: {total} из {} байт", expected.unwrap_or(0)));
+        }
         Ok(total)
     }
 
@@ -639,26 +644,45 @@ impl VkApi {
             .http
             .get(&url)
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .timeout(Duration::from_secs(300))
             .send()
             .map_err(|e| format!("VK аудио: {e}"))?;
         if !resp.status().is_success() {
             return Err(format!("VK аудио: HTTP {}", resp.status()));
         }
-        let http = self.http.clone();
-        let u = url.clone();
+        let vk = self.clone();
+        let tid = track_id.to_string();
+        let mut cur_url = url;
         let buf = Buf::download(resp, move |from| {
-            let mut req = http.get(&u).header(reqwest::header::ACCEPT_ENCODING, "identity");
-            if from > 0 {
-                req = req.header("Range", format!("bytes={from}-"));
+            let send = |u: &str| -> Res<reqwest::blocking::Response> {
+                let mut req = vk
+                    .http
+                    .get(u)
+                    .header(reqwest::header::ACCEPT_ENCODING, "identity")
+                    .timeout(Duration::from_secs(300));
+                if from > 0 {
+                    req = req.header("Range", format!("bytes={from}-"));
+                }
+                let r = req.send().map_err(|e| format!("VK аудио: {e}"))?;
+                if !r.status().is_success() {
+                    return Err(format!("HTTP {}", r.status()));
+                }
+                if from > 0 && r.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                    return Err("сервер не отдаёт файл с середины".into());
+                }
+                Ok(r)
+            };
+            match send(&cur_url) {
+                Ok(r) => Ok(r),
+                Err(_) => {
+                    if let Ok(fresh) = vk.track_url(&tid) {
+                        if !fresh.contains(".m3u8") {
+                            cur_url = fresh;
+                        }
+                    }
+                    send(&cur_url)
+                }
             }
-            let r = req.send().map_err(|e| format!("VK аудио: {e}"))?;
-            if !r.status().is_success() {
-                return Err(format!("HTTP {}", r.status()));
-            }
-            if from > 0 && r.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-                return Err("сервер не отдаёт файл с середины".into());
-            }
-            Ok(r)
         })?;
         Ok((buf, "MP3".into()))
     }
