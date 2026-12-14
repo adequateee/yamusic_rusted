@@ -32,7 +32,8 @@ const DESKTOP_VERSION_FALLBACK: &str = "5.126.1";
 
 /// Ошибка `download_to`, когда загрузку остановили.
 pub const STOPPED: &str = "остановлено";
-const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
+const STREAM_TIMEOUT: Duration = Duration::from_secs(300);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Качество звука из настроек: 0 превосходное, 1 оптимальное, 2 экономичное.
 pub static QUALITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -150,12 +151,19 @@ fn xml_tag<'a>(xml: &'a str, name: &str) -> Res<&'a str> {
 /// Прямая ссылка `get-mp3` из XML download-info.
 fn direct_mp3(xml: &str) -> Res<String> {
     let host = xml_tag(xml, "host")?;
+    if host.is_empty()
+        || !host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+    {
+        return Err("некорректный host в download-info".into());
+    }
     let path = xml_tag(xml, "path")?;
     let ts = xml_tag(xml, "ts")?;
     let sg = xml_tag(xml, "s")?;
-    let digest = Md5::digest(format!("{MP3_SALT}{}{sg}", path.get(1..).unwrap_or("")).as_bytes());
+    let trimmed = path.strip_prefix('/').unwrap_or(path);
+    let digest = Md5::digest(format!("{MP3_SALT}{trimmed}{sg}").as_bytes());
     let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    Ok(format!("https://{host}/get-mp3/{hash}/{ts}{path}"))
+    let slash_path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+    Ok(format!("https://{host}/get-mp3/{hash}/{ts}{slash_path}"))
 }
 
 /// Какой вариант download-info уже играет: докачка ищет его, а не выбирает качество заново.
@@ -514,6 +522,7 @@ impl Api {
             .http
             .get(url)
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .timeout(DOWNLOAD_TIMEOUT)
             .send()
             .map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
         if !resp.status().is_success() {
