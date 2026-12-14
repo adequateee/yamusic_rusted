@@ -62,9 +62,14 @@ impl Ctx {
                         let mut st = self.st.borrow_mut();
                         st.list_key = Some(k);
                         st.list_shown = None;
+                        st.list_covers_recent.clear();
                         st.view.clear();
                         drop(st);
                         self.tracks.set_vec(Vec::new());
+                        self.images.trim();
+                        if self.lite.get() {
+                            sys::release_memory();
+                        }
                         app.set_list_disks(ModelRc::default());
                         app.set_list_filter(SharedString::new());
                         app.set_list_edit(0);
@@ -363,6 +368,7 @@ impl Ctx {
         match page {
             Page::List => {
                 st.list_shown = None;
+                st.list_covers_recent.clear();
                 st.view.clear();
                 drop(st);
                 self.tracks.set_vec(Vec::new());
@@ -406,9 +412,12 @@ impl Ctx {
                 self.release_landing();
             }
             Page::Grid => {
+                st.grid.clear();
                 st.cards.remove("label-releases");
                 st.cards.remove("label-artists");
                 drop(st);
+                app.set_grid_cards(ModelRc::default());
+                app.set_grid_tabs(ModelRc::default());
                 app.set_grid_label_releases(ModelRc::default());
                 app.set_grid_label_artists(ModelRc::default());
             }

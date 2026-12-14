@@ -182,12 +182,16 @@ impl Ctx {
             let q = self.ui().global::<App>().get_list_filter().to_lowercase();
             if matches_track_filter(&long[i], &q) {
                 st.view.insert(pos, i);
+                st.list_covers_recent.on_insert(pos);
                 drop(st);
                 self.tracks.insert(pos, self.track_item(&long[i]));
             }
         } else {
             let visible = st.view.get(pos) == Some(&i);
-            if visible { st.view.remove(pos); }
+            if visible {
+                st.view.remove(pos);
+                st.list_covers_recent.on_remove(pos);
+            }
             for index in &mut st.view[pos..] { *index -= 1; }
             drop(st);
             if visible { self.tracks.remove(pos); }
@@ -248,7 +252,16 @@ impl Ctx {
         }
         album_about::set_episode_dates(l, &view, &mut items);
         self.ui().global::<App>().set_list_disks(ModelRc::from(Rc::new(VecModel::from(heads))));
-        self.st.borrow_mut().view = view;
+        {
+            let mut st = self.st.borrow_mut();
+            st.view = view;
+            st.list_covers_recent.clear();
+            for (idx, item) in items.iter().enumerate() {
+                if item.cover.size().width > 0 {
+                    st.list_covers_recent.touch(idx);
+                }
+            }
+        }
         self.tracks.set_vec(items);
         self.update_list_current();
     }
@@ -329,18 +342,38 @@ impl Ctx {
     pub(in crate::gui) fn request_cover(self: &Rc<Self>, i: usize) {
         let Some(row) = self.tracks.row_data(i) else { return };
         if row.cover.size().width > 0 {
+            if let Some(evict) = self.st.borrow_mut().list_covers_recent.touch(i) {
+                if evict != i {
+                    if let Some(mut old) = self.tracks.row_data(evict) {
+                        if old.cover.size().width > 0 {
+                            old.cover = Image::default();
+                            self.tracks.set_row_data(evict, old);
+                        }
+                    }
+                }
+            }
             return;
         }
         let Some(t) = self.view_track(i) else { return };
         let size = self.size_for(40.0);
         let Some(url) = crate::covers::track_url(&t, size) else { return };
         let model = self.tracks.clone();
-        self.images.get_cancellable(&url, size, move |img| {
+        self.images.get_shown(&url, size, move |img| {
             with_ctx(|c| {
                 if c.view_track(i).is_some_and(|x| x.id == t.id) {
                     if let Some(mut row) = model.row_data(i) {
                         row.cover = img.clone();
                         model.set_row_data(i, row);
+                        if let Some(evict) = c.st.borrow_mut().list_covers_recent.touch(i) {
+                            if evict != i {
+                                if let Some(mut old) = model.row_data(evict) {
+                                    if old.cover.size().width > 0 {
+                                        old.cover = Image::default();
+                                        model.set_row_data(evict, old);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             })

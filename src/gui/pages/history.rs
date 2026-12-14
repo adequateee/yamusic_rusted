@@ -19,6 +19,7 @@ struct HistState {
     ys: Vec<f32>,
     ends: Vec<f32>,
     tabs: Vec<f32>,
+    recent: covers::Recent,
     /// Прокрутка и высота окна прокрутки.
     view: (f32, f32),
 }
@@ -137,6 +138,7 @@ impl Ctx {
             let mut h = h.borrow_mut();
             h.shown = Some(data);
             h.model = Some(model);
+            h.recent.clear();
             (h.rows, h.ys, h.ends, h.tabs) = (rows, ys, ends, tabs);
         });
         self.hist_window();
@@ -188,8 +190,24 @@ impl Ctx {
     pub(in crate::gui) fn hist_cover(self: &Rc<Self>, i: usize) {
         let Some((data, row)) = self.hist_row(i) else { return };
         let Some(model) = HS.with(|h| h.borrow().model.clone()) else { return };
-        let has = |r: &HistRow| if r.kind == 1 { r.cover.size().width > 0 } else { r.item.cover.size().width > 0 };
-        if model.row_data(i).is_none_or(|r| has(&r)) {
+        fn has_cover(r: &HistRow) -> bool {
+            if r.kind == 1 { r.cover.size().width > 0 } else { r.item.cover.size().width > 0 }
+        }
+        fn clear_evicted(m: &Rc<VecModel<HistRow>>, evict: usize, keep: usize) {
+            if evict != keep {
+                if let Some(mut old) = m.row_data(evict) {
+                    if has_cover(&old) {
+                        old.cover = Image::default();
+                        old.item.cover = Image::default();
+                        m.set_row_data(evict, old);
+                    }
+                }
+            }
+        }
+        if model.row_data(i).is_none_or(|r| has_cover(&r)) {
+            if let Some(evict) = HS.with(|h| h.borrow_mut().recent.touch(i)) {
+                clear_evicted(&model, evict, i);
+            }
             return;
         }
         let days = days(&data);
@@ -199,13 +217,24 @@ impl Ctx {
             _ => return,
         };
         let Some(uri) = uri else { return };
-        self.images.get_cancellable(&crate::api::pic(&uri, size), size, move |img| {
+        self.images.get_shown(&crate::api::pic(&uri, size), size, move |img| {
             if let Some(mut r) = model.row_data(i) {
                 match r.kind {
                     1 => r.cover = img.clone(),
                     _ => r.item.cover = img.clone(),
                 }
                 model.set_row_data(i, r);
+                let evict = HS.with(|h| {
+                    let mut h = h.borrow_mut();
+                    if h.model.as_ref().is_some_and(|m| Rc::ptr_eq(m, &model)) {
+                        h.recent.touch(i)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(evict) = evict {
+                    clear_evicted(&model, evict, i);
+                }
             }
         });
     }

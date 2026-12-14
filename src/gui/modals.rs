@@ -180,6 +180,7 @@ impl Ctx {
             st.my_artists_top_shown = None;
             st.list_key = None;
             st.list_shown = None;
+            st.list_covers_recent.clear();
             st.view.clear();
             st.cards.clear();
             st.search_shown = None;
@@ -386,6 +387,7 @@ impl Ctx {
             st.vk_section_tracks.clear();
             st.list_key = None;
             st.list_shown = None;
+            st.list_covers_recent.clear();
             st.grid_key = None;
             st.grid.clear();
             st.grid_tab = 0;

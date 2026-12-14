@@ -212,6 +212,27 @@ impl Recent {
         self.0.push_back(row);
         if self.0.len() > RECENT { self.0.pop_front() } else { None }
     }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn on_insert(&mut self, pos: usize) {
+        for r in &mut self.0 {
+            if *r >= pos {
+                *r += 1;
+            }
+        }
+    }
+
+    pub fn on_remove(&mut self, pos: usize) {
+        self.0.retain(|&r| r != pos);
+        for r in &mut self.0 {
+            if *r > pos {
+                *r -= 1;
+            }
+        }
+    }
 }
 
 /// Запрос обложки. Снятый с очереди забывается, и строка спросит её снова.
@@ -274,5 +295,28 @@ impl<T: Clone + 'static> Model for CoverModel<T> {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_evicts_oldest_and_tracks_insert_remove() {
+        let mut r = Recent::default();
+        for i in 0..RECENT {
+            assert_eq!(r.touch(i), None);
+        }
+        assert_eq!(r.touch(RECENT), Some(0));
+        // Вставка перед строкой 5 сдвигает индексы >= 5 на +1: индекс 5 освобождается.
+        r.on_insert(5);
+        assert!(!r.0.contains(&5));
+        assert!(r.0.contains(&(RECENT + 1)));
+        // Удаление строки 6 убирает её (бывшую 5) и сдвигает индексы > 6 на -1.
+        let before = r.0.len();
+        r.on_remove(6);
+        assert_eq!(r.0.len(), before - 1);
+        assert!(r.0.contains(&RECENT));
     }
 }

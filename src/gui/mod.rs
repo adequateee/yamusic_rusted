@@ -229,7 +229,7 @@ impl Ctx {
             crate::covers::expand_template(uri, size)
         };
         let m = model.clone();
-        self.images.get(&url, size, move |img| {
+        self.images.get_cancellable(&url, size, move |img| {
             if let Some(mut row) = m.row_data(i) {
                 set(&mut row, img.clone());
                 m.set_row_data(i, row);
@@ -436,6 +436,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             album_tab: 0,
             list_key: None,
             list_shown: None,
+            list_covers_recent: covers::Recent::default(),
             view: Vec::new(),
             history: Vec::new(),
             forward: Vec::new(),

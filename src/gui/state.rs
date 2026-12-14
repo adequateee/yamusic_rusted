@@ -51,6 +51,7 @@ pub(super) struct State {
     pub(super) album_tab: usize,
     pub(super) list_key: Option<String>,
     pub(super) list_shown: Option<Arc<Data>>,
+    pub(super) list_covers_recent: covers::Recent,
     pub(super) view: Vec<usize>,
     pub(super) history: Vec<scroll_memory::Visit>,
     pub(super) forward: Vec<scroll_memory::Visit>,
