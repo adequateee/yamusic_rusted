@@ -1079,8 +1079,19 @@ impl U64ToIv for u64 {
     }
 }
 
+fn ensure_https(url: &str) -> Res<()> {
+    if !url.starts_with("https://") {
+        return Err("HLS: разрешены только адреса https://".into());
+    }
+    Ok(())
+}
+
 fn fetch_text(http: &Client, url: &str) -> Res<String> {
+    ensure_https(url)?;
     let r = http.get(url).send().map_err(|e| format!("HLS: {e}"))?;
+    if r.url().scheme() != "https" {
+        return Err("HLS: небезопасный редирект".into());
+    }
     if !r.status().is_success() {
         return Err(format!("HLS HTTP {}", r.status()));
     }
@@ -1088,7 +1099,11 @@ fn fetch_text(http: &Client, url: &str) -> Res<String> {
 }
 
 fn fetch_bytes(http: &Client, url: &str) -> Res<Vec<u8>> {
+    ensure_https(url)?;
     let r = http.get(url).send().map_err(|e| format!("HLS сегмент: {e}"))?;
+    if r.url().scheme() != "https" {
+        return Err("HLS сегмент: небезопасный редирект".into());
+    }
     if !r.status().is_success() {
         return Err(format!("HLS сегмент HTTP {}", r.status()));
     }
@@ -1200,6 +1215,9 @@ pub fn demux_mpegts_audio(ts: &[u8]) -> Vec<u8> {
         }
         let pkt = &ts[i..i + 188];
         i += 188;
+        if (pkt[1] & 0x80) != 0 || (pkt[3] & 0xC0) != 0 {
+            continue;
+        }
         let pusi = (pkt[1] & 0x40) != 0;
         let pid = u16::from_be_bytes([pkt[1] & 0x1F, pkt[2]]);
         if pid == 0 || pid == 0x1FFF {
@@ -1215,7 +1233,10 @@ pub fn demux_mpegts_audio(ts: &[u8]) -> Vec<u8> {
             continue;
         }
         let mut payload = &pkt[off..];
-        if pusi && payload.len() >= 9 && payload[0] == 0 && payload[1] == 0 && payload[2] == 1 {
+        if pusi {
+            if payload.len() < 9 || payload[0] != 0 || payload[1] != 0 || payload[2] != 1 {
+                continue;
+            }
             let stream_id = payload[3];
             // Аудиопоток MPEG-TS (0xC0..=0xDF).
             if (0xC0..=0xDF).contains(&stream_id) {
