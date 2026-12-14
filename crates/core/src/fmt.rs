@@ -53,7 +53,7 @@ pub fn mmss(secs: f32) -> String {
 
 /// Форматировать миллисекунды как `MM:SS` с округлением.
 pub fn mm_ss(ms: u64) -> String {
-    let s = (ms + 500) / 1000;
+    let s = ms.saturating_add(500) / 1000;
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
@@ -128,11 +128,11 @@ pub fn hours_minutes(sec: u64) -> String {
 
 /// «4,5 часа», «4 часа», «45 минут» — как в «Любимых исполнителях».
 pub fn listen_time(secs: u64) -> String {
-    if secs < 3600 {
-        let m = (secs + 30) / 60;
+    if secs < 3570 {
+        let m = secs.saturating_add(30) / 60;
         return format!("{m} {}", plural_word(m, "минута", "минуты", "минут"));
     }
-    let halves = (secs + 900) / 1800;
+    let halves = secs.saturating_add(900) / 1800;
     let (h, half) = (halves / 2, halves % 2 == 1);
     if half {
         format!("{h},5 часа")
@@ -156,6 +156,8 @@ mod tests {
     #[test]
     fn listen_times() {
         assert_eq!(listen_time(2700), "45 минут");
+        assert_eq!(listen_time(3570), "1 час");
+        assert_eq!(listen_time(3599), "1 час");
         assert_eq!(listen_time(4 * 3600), "4 часа");
         assert_eq!(listen_time(4 * 3600 + 1800), "4,5 часа");
         assert_eq!(listen_time(5 * 3600 + 100), "5 часов");
