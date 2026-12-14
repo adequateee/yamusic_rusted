@@ -27,6 +27,8 @@ impl FadeOut {
 pub struct Fade<S> {
     inner: S,
     out: Arc<FadeOut>,
+    channels: u16,
+    ch: u16,
     gain: f32,
     step: f32,
     fading_out: bool,
@@ -36,52 +38,60 @@ pub struct Fade<S> {
 impl<S: Source<Item = f32>> Fade<S> {
     /// `fade_in` — за сколько громкость дойдёт до полной; ноль — сразу полная.
     pub fn new(inner: S, fade_in: Duration, out: Arc<FadeOut>) -> Self {
+        let channels = inner.channels().max(1);
         let step = step_for(&inner, fade_in);
         let gain = if step > 0.0 { 0.0 } else { 1.0 };
-        Fade { inner, out, gain, step, fading_out: false, count: 0 }
+        Fade { inner, out, channels, ch: 0, gain, step, fading_out: false, count: 0 }
     }
 }
 
-/// Шаг громкости на сэмпл, чтобы пройти от 0 до 1 за `over`.
+/// Шаг громкости на кадр (все каналы кадра получают одинаковое усиление).
 fn step_for<S: Source<Item = f32>>(s: &S, over: Duration) -> f32 {
-    let samples = over.as_secs_f32() * s.sample_rate() as f32 * s.channels().max(1) as f32;
-    if samples >= 1.0 { 1.0 / samples } else { 0.0 }
+    let frames = over.as_secs_f32() * s.sample_rate() as f32;
+    if frames >= 1.0 { 1.0 / frames } else { 0.0 }
 }
 
 impl<S: Source<Item = f32>> Iterator for Fade<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        if !self.fading_out {
-            self.count += 1;
-            if self.count >= CHECK_EVERY {
-                self.count = 0;
-                let ms = self.out.ms.load(Ordering::Relaxed);
-                if ms > 0 {
-                    self.fading_out = true;
-                    let s = step_for(&self.inner, Duration::from_millis(ms as u64));
-                    if s == 0.0 {
-                        self.gain = 0.0;
-                        self.step = 0.0;
-                        return None;
+        if self.ch == 0 {
+            if !self.fading_out {
+                self.count += 1;
+                if self.count >= CHECK_EVERY {
+                    self.count = 0;
+                    let ms = self.out.ms.load(Ordering::Relaxed);
+                    if ms > 0 {
+                        self.fading_out = true;
+                        let s = step_for(&self.inner, Duration::from_millis(ms as u64));
+                        if s == 0.0 {
+                            self.gain = 0.0;
+                            self.step = 0.0;
+                            return None;
+                        }
+                        self.step = -s;
                     }
-                    self.step = -s;
                 }
             }
-        }
-        if self.fading_out && self.gain <= 0.0 {
-            return None;
-        }
-        if self.step != 0.0 {
-            self.gain = (self.gain + self.step).clamp(0.0, 1.0);
             if self.fading_out && self.gain <= 0.0 {
                 return None;
             }
-            if !self.fading_out && self.gain >= 1.0 {
-                self.step = 0.0;
+            if self.step != 0.0 {
+                self.gain = (self.gain + self.step).clamp(0.0, 1.0);
+                if self.fading_out && self.gain <= 0.0 {
+                    return None;
+                }
+                if !self.fading_out && self.gain >= 1.0 {
+                    self.step = 0.0;
+                }
             }
         }
-        Some(self.inner.next()? * self.gain)
+        let sample = self.inner.next()? * self.gain;
+        self.ch += 1;
+        if self.ch >= self.channels {
+            self.ch = 0;
+        }
+        Some(sample)
     }
 }
 
@@ -103,6 +113,40 @@ impl<S: Source<Item = f32>> Source for Fade<S> {
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        self.inner.try_seek(pos)
+        let res = self.inner.try_seek(pos);
+        if res.is_ok() {
+            self.ch = 0;
+        }
+        res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct StereoOnes(usize);
+    impl Iterator for StereoOnes {
+        type Item = f32;
+        fn next(&mut self) -> Option<f32> {
+            if self.0 == 0 { None } else { self.0 -= 1; Some(1.0) }
+        }
+    }
+    impl Source for StereoOnes {
+        fn current_frame_len(&self) -> Option<usize> { None }
+        fn channels(&self) -> u16 { 2 }
+        fn sample_rate(&self) -> u32 { 1000 }
+        fn total_duration(&self) -> Option<Duration> { None }
+    }
+
+    #[test]
+    fn fade_out_always_ends_on_stereo_frame_boundary() {
+        let out = Arc::new(FadeOut::default());
+        out.start(Duration::from_millis(7));
+        let samples: Vec<f32> = Fade::new(StereoOnes(10_000), Duration::ZERO, out).collect();
+        assert_eq!(samples.len() % 2, 0);
+        for pair in samples.chunks_exact(2) {
+            assert_eq!(pair[0], pair[1]);
+        }
     }
 }
