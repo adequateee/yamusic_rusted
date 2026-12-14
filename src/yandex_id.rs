@@ -37,9 +37,28 @@ fn names() -> impl Iterator<Item = String> {
     ICONS.iter().filter(|(n, _)| *n != "logo").map(|(n, _)| n.to_string()).chain(["logo".into(), "logo-dark".into()])
 }
 
-/// Иконки из кэша. `None`, если хотя бы одной нет — тогда нужен `download`.
+const MAX_CHUNKS: usize = 30;
+const PARTIAL_CACHE_TTL_SECS: u64 = 24 * 3600;
+
+/// Иконки из кэша. `None`, если кэш неполный и давно не обновлялся — тогда нужен `download`.
 pub fn cached() -> Option<Svgs> {
-    names().map(|n| std::fs::read_to_string(dir().join(format!("{n}.svg"))).ok().map(|s| (n, s))).collect()
+    let mut out = Svgs::new();
+    let mut complete = true;
+    for n in names() {
+        match std::fs::read_to_string(dir().join(format!("{n}.svg"))) {
+            Ok(s) => {
+                out.insert(n, s);
+            }
+            Err(_) => complete = false,
+        }
+    }
+    if complete {
+        return Some(out);
+    }
+    let checked = std::fs::read_to_string(dir().join(".checked"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())?;
+    (crate::config::now_secs().saturating_sub(checked) < PARTIAL_CACHE_TTL_SECS).then_some(out)
 }
 
 /// Скачать код Яндекс ID и собрать иконки. Долго: звать из фонового потока.
@@ -88,7 +107,7 @@ pub fn download() -> Result<Svgs, String> {
             chunks.push(name);
         }
     }
-    for chunk in chunks {
+    for chunk in chunks.into_iter().take(MAX_CHUNKS) {
         if found.len() == ICONS.len() {
             break;
         }
@@ -124,6 +143,7 @@ pub fn save(svgs: &Svgs) {
     for (name, svg) in svgs {
         let _ = std::fs::write(dir.join(format!("{name}.svg")), svg);
     }
+    let _ = std::fs::write(dir.join(".checked"), crate::config::now_secs().to_string());
 }
 
 fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
