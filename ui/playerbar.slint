@@ -292,7 +292,9 @@ export component MiniPlayer inherits Rectangle {
     property <float> seek-fraction: max(0, min(1, seek.mouse-x / seek.width));
     property <bool> seeking;
     property <float> shown: seeking ? seek-fraction : App.duration > 0 ? App.position / App.duration : 0;
-    background: on ? App.tint : Theme.background-color-primary-enabled-player;
+    background: App.glass
+        ? (App.glass-gradient && on ? App.tint.with-alpha(0.58) : Theme.background-color-primary-enabled-player.with-alpha(0.55))
+        : (on ? App.tint : Theme.background-color-primary-enabled-player);
     animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
 
     ta := TouchArea {

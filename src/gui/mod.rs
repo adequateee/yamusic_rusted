@@ -790,7 +790,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             // KWin в ответ на set_maximized(false) присылает текущий размер и перебивает размер плашки.
             w.set_maximized(false);
             #[cfg(windows)]
-            sys::set_mini_mode(w, true);
+            {
+                sys::set_mini_mode(w, true);
+                sys::set_glass(w, app.get_glass(), ui.global::<Theme>().get_dark());
+            }
             // Slint обновит ограничения размера только на следующем кадре, а Windows без этого не даст ужать окно.
             w.with_winit_window(|ww| {
                 if was_max {
@@ -825,7 +828,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 w.set_maximized(false);
             }
             #[cfg(windows)]
-            sys::set_mini_mode(w, false);
+            {
+                sys::set_mini_mode(w, false);
+                sys::set_glass(w, app.get_glass(), ui.global::<Theme>().get_dark());
+            }
             w.with_winit_window(|ww| ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0))));
             match pl.normal.take() {
                 Some((pos, size, max)) => {

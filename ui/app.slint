@@ -101,7 +101,7 @@ export component AppWindow inherits Window {
     // На паузе все ступени чёрные: сплошная заливка вместо градиента на всё окно.
     // Прозрачность задаём прямо на цветах, а не через `opacity` на весь прямоугольник,
     // чтобы Skia не выделял отдельный полноэкранный слой (saveLayer) каждый кадр.
-    if new-vibe && !App.fullscreen && (!App.glass || App.glass-gradient): Rectangle {
+    if new-vibe && !App.mini && !App.fullscreen && (!App.glass || App.glass-gradient): Rectangle {
         property <bool> flat: App.vibe-stops[0] == App.vibe-stops[15] && App.vibe-stops[0] == App.vibe-stops[7];
         property <float> a: App.glass ? 0.65 : 1.0;
         visible: !(App.glass && flat);
@@ -112,7 +112,7 @@ export component AppWindow inherits Window {
             App.vibe-stops[12].with-alpha(a) 54%, App.vibe-stops[13].with-alpha(a) 60%, App.vibe-stops[14].with-alpha(a) 67%, App.vibe-stops[15].with-alpha(a) 75%);
     }
 
-    if App.glass && !App.fullscreen: Rectangle {
+    if App.glass && !App.mini && !App.fullscreen: Rectangle {
         x: pad;
         y: top - 16px;
         width: navbar-w;
@@ -124,7 +124,7 @@ export component AppWindow inherits Window {
     }
 
     navbar := Navbar {
-        visible: !App.fullscreen;
+        visible: !App.mini && !App.fullscreen;
         x: pad;
         y: top - 16px;
         width: navbar-w;
@@ -132,7 +132,7 @@ export component AppWindow inherits Window {
     }
 
     content := Rectangle {
-        visible: !App.fullscreen;
+        visible: !App.mini && !App.fullscreen;
         x: pad + navbar-w + gap;
         y: new-vibe ? 20px : top;
         width: parent.width - self.x - pad-r;
@@ -184,7 +184,7 @@ export component AppWindow inherits Window {
     }
 
     // Обложка на всё окно: плашка с отступом 13 поверх контента, картинка по центру, крестик 32.
-    if App.cover-open: Fade {
+    if !App.mini && App.cover-open: Fade {
         x: content.x;
         y: content.y;
         width: content.width;
@@ -229,7 +229,7 @@ export component AppWindow inherits Window {
     }
 
     // Карточка трека — там же, где «О треке», но без подложки: страницу под ней можно листать.
-    if App.track-card-open && !App.fullscreen: Fade {
+    if !App.mini && App.track-card-open && !App.fullscreen: Fade {
         x: content.x + content.width - self.width - Theme.spacer-size-m;
         y: content.y + Theme.spacer-size-m;
         width: 430px;
@@ -239,21 +239,21 @@ export component AppWindow inherits Window {
     }
 
     // Клик по странице закрывает панель. Плеер остаётся поверх этой области.
-    if App.eq-open: TouchArea {
+    if !App.mini && App.eq-open: TouchArea {
         clicked => { App.eq-open = false; }
     }
-    if App.audio-info-open && App.has-track: TouchArea {
+    if !App.mini && App.audio-info-open && App.has-track: TouchArea {
         clicked => { App.audio-info-open = false; }
     }
 
-    if bar-h > 0 && !App.fullscreen: PlayerBar {
+    if !App.mini && bar-h > 0 && !App.fullscreen: PlayerBar {
         x: content.x;
         y: bar-y;
         width: content.width;
         height: bar-h;
     }
 
-    if App.fullscreen: Fade {
+    if !App.mini && App.fullscreen: Fade {
         x: 0;
         y: 0;
         width: parent.width;
@@ -263,7 +263,7 @@ export component AppWindow inherits Window {
     }
 
     // Панель открывается над плеером и растёт вверх при включении эквалайзера.
-    if App.eq-open: Fade {
+    if !App.mini && App.eq-open: Fade {
         x: parent.width - sound.width - 16px;
         y: sound-bottom - sound.height;
         width: sound.width;
@@ -273,7 +273,7 @@ export component AppWindow inherits Window {
     }
 
     // Карточка анализа звука (BPM, тональность, хромаграмма, стемы) над форматом трека.
-    if App.audio-info-open && App.has-track: Fade {
+    if !App.mini && App.audio-info-open && App.has-track: Fade {
         x: max(16px, min(parent.width - audio-info.width - 16px, parent.width - audio-info.width - 200px));
         y: sound-bottom - audio-info.height;
         width: audio-info.width;
@@ -286,10 +286,10 @@ export component AppWindow inherits Window {
     // закрывает. Отступы — как у оригинала в приложении для Windows (`root_withCustomControls`):
     // 40 от верха и 12 от правого края контента, высота — окно без 156; низ, как у оригинала,
     // срезает край контента. Поверх полноэкранного плеера — от краёв окна, высота — окно без 64.
-    if App.track-about-open: TouchArea {
+    if !App.mini && App.track-about-open: TouchArea {
         clicked => { App.track-about-open = false; }
     }
-    if App.track-about-open: Rectangle {
+    if !App.mini && App.track-about-open: Rectangle {
         x: App.fullscreen ? 0 : content.x + content.border-width;
         y: App.fullscreen ? 0 : content.y + content.border-width;
         width: App.fullscreen ? parent.width : content.width - 2 * content.border-width;
@@ -307,11 +307,11 @@ export component AppWindow inherits Window {
     }
 
     // «Горячие клавиши»: по центру на затемнённой подложке, клик мимо закрывает.
-    if App.shortcuts-open: Rectangle {
+    if !App.mini && App.shortcuts-open: Rectangle {
         background: Theme.background-color-primary-enabled-overlay;
         TouchArea { clicked => { App.shortcuts-open = false; } }
     }
-    if App.shortcuts-open: Fade {
+    if !App.mini && App.shortcuts-open: Fade {
         x: (parent.width - shortcuts.width) / 2;
         y: (parent.height - shortcuts.height) / 2;
         width: shortcuts.width;
@@ -321,11 +321,11 @@ export component AppWindow inherits Window {
     }
 
     // «Моя волна на двоих»: по центру на подложке.
-    if App.vibe-invite-open: Rectangle {
+    if !App.mini && App.vibe-invite-open: Rectangle {
         background: Theme.background-color-primary-enabled-overlay;
         TouchArea { clicked => { App.vibe-invite-open = false; } }
     }
-    if App.vibe-invite-open: Fade {
+    if !App.mini && App.vibe-invite-open: Fade {
         x: (parent.width - vibe-invite.width) / 2;
         y: (parent.height - vibe-invite.height) / 2;
         width: vibe-invite.width;
@@ -334,7 +334,7 @@ export component AppWindow inherits Window {
         vibe-invite := VibeInviteModal { }
     }
 
-    if App.menu-open: Fade {
+    if !App.mini && App.menu-open: Fade {
         x: 0;
         y: 0;
         width: parent.width;
@@ -342,7 +342,7 @@ export component AppWindow inherits Window {
         TrackMenu { }
     }
 
-    if App.account-open: Fade {
+    if !App.mini && App.account-open: Fade {
         x: 0;
         y: 0;
         width: parent.width;
@@ -351,7 +351,7 @@ export component AppWindow inherits Window {
         AccountMenu { }
     }
 
-    if App.logged-out: LoginScreen {
+    if !App.mini && App.logged-out: LoginScreen {
         x: 0;
         y: 0;
         width: parent.width;
@@ -359,7 +359,7 @@ export component AppWindow inherits Window {
     }
 
     // Перетаскивание окна за полосу заголовка.
-    TouchArea {
+    if !App.mini: TouchArea {
         x: App.fullscreen ? 0 : content.x;
         y: 0;
         width: parent.width - self.x - 4 * 46px;
@@ -372,7 +372,7 @@ export component AppWindow inherits Window {
         double-clicked => { App.toggle-maximize(); }
     }
 
-    HorizontalLayout {
+    if !App.mini: HorizontalLayout {
         x: parent.width - 4 * 46px;
         y: 0;
         width: 4 * 46px;
@@ -383,16 +383,16 @@ export component AppWindow inherits Window {
         CaptionButton { kind: 2; clicked => { App.close(); } }
     }
 
-    if !App.maximized: ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px - 4 * 46px; height: 4px; }
-    if !App.maximized: ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
-    if !App.maximized: ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
-    if !App.maximized: ResizeEdge { dir: 2; x: parent.width - 4px; y: 32px; width: 4px; height: parent.height - 40px; }
-    if !App.maximized: ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
-    if !App.maximized: ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
-    if !App.maximized: ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
+    if !App.mini && !App.maximized: ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px - 4 * 46px; height: 4px; }
+    if !App.mini && !App.maximized: ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
+    if !App.mini && !App.maximized: ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
+    if !App.mini && !App.maximized: ResizeEdge { dir: 2; x: parent.width - 4px; y: 32px; width: 4px; height: parent.height - 40px; }
+    if !App.mini && !App.maximized: ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
+    if !App.mini && !App.maximized: ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
+    if !App.mini && !App.maximized: ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
 
     // Уведомление, как BaseNotification: полупрозрачная плашка, обложка 40 и текст.
-    if App.toast != "": Rectangle {
+    if !App.mini && App.toast != "": Rectangle {
         property <length> cover-w: App.toast-has-cover ? 40px + 8px : 0px;
         property <float> k: App.motion ? 0 : 1;
         init => { k = 1; }
@@ -483,7 +483,7 @@ export component AppWindow inherits Window {
 
     // «Доступна версия …» — как NotificationUpdate оригинала: та же плашка уведомления,
     // справа кнопка «Обновить». Висит, пока не обновятся.
-    if App.update-version != "": Rectangle {
+    if !App.mini && App.update-version != "": Rectangle {
         property <float> k: App.motion ? 0 : 1;
         init => { k = 1; }
         animate k { duration: App.motion ? 250ms : 0ms; easing: ease-out; }
@@ -546,7 +546,7 @@ export component AppWindow inherits Window {
     }
 
     // Пояснение к «!»: над значком, как всплывающая подсказка оригинала.
-    if App.hint-open: Rectangle {
+    if !App.mini && App.hint-open: Rectangle {
         x: max(8px, min(parent.width - self.width - 8px, App.hint-x - self.width / 2));
         y: App.hint-y - self.height - 8px;
         width: hint-label.preferred-width + 24px;
