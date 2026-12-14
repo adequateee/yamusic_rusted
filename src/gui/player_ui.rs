@@ -724,7 +724,7 @@ impl Ctx {
             yamusic_core::player::trailer::Tick::Done { pause } => {
                 self.st.borrow_mut().trailer = None;
                 if pause {
-                    self.player.send(Cmd::PlayPause);
+                    self.player.send(Cmd::Pause);
                 }
             }
         }

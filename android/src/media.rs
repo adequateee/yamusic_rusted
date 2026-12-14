@@ -188,7 +188,7 @@ extern "system" fn on_action(_env: JNIEnv, _class: JClass, code: jint) {
     let s = p.state();
     match code {
         0 => p.send(Cmd::Resume),
-        1 if !s.paused => p.send(Cmd::PlayPause),
+        1 => p.send(Cmd::Pause),
         2 => p.send(Cmd::Next),
         3 => p.send(Cmd::Prev),
         4 => {

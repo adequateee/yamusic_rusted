@@ -713,7 +713,8 @@ impl Engine {
                 let _ = done.send(());
             }
             Cmd::PlayPause if self.paused => self.resume(),
-            Cmd::PlayPause => {
+            Cmd::Pause if self.paused => {}
+            Cmd::PlayPause | Cmd::Pause => {
                 self.save_progress(false);
                 self.paused = true;
                 if let Some(l) = &mut self.wave.listen {

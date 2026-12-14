@@ -559,8 +559,8 @@ pub(super) fn install_mpris(ui: &AppWindow, player: &Player) {
             match e {
                 Event::PlayPause => app.invoke_play_pause(),
                 Event::Play if !s.playing => app.invoke_play_pause(),
-                Event::Pause if s.playing => app.invoke_play_pause(),
-                Event::Play | Event::Pause => {}
+                Event::Pause => p.send(Cmd::Pause),
+                Event::Play => {}
                 Event::Next => p.send(Cmd::Next),
                 Event::Prev => p.send(Cmd::Prev),
                 Event::Seek(sec) => p.send(Cmd::Seek(sec)),
@@ -588,8 +588,8 @@ pub(super) fn install_smtc(ui: &AppWindow, player: &Player) {
             let s = p.state();
             match e {
                 Event::Play if !s.playing => app.invoke_play_pause(),
-                Event::Pause if s.playing => app.invoke_play_pause(),
-                Event::Play | Event::Pause => {}
+                Event::Pause => p.send(Cmd::Pause),
+                Event::Play => {}
                 Event::Next => p.send(Cmd::Next),
                 Event::Prev => p.send(Cmd::Prev),
                 Event::Seek(sec) => p.send(Cmd::Seek(sec)),

@@ -131,6 +131,8 @@ pub enum Cmd {
     UpdateToken(String),
     Logout,
     PlayPause,
+    /// Поставить на паузу (если уже на паузе — ничего не делать).
+    Pause,
     /// Снять с паузы (если уже играет — ничего не делать).
     Resume,
     Next,

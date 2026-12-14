@@ -602,9 +602,7 @@ fn tick_sleep(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
         }
     };
     if left <= 0.0 {
-        if s.playing {
-            player.send(Cmd::PlayPause);
-        }
+        player.send(Cmd::Pause);
         *t = SleepTimer::default();
     }
     now.set_timer_on(left > 0.0);
