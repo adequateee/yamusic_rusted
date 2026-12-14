@@ -56,6 +56,7 @@ pub(super) struct State {
     pub(super) forward: Vec<scroll_memory::Visit>,
     pub(super) track_id: Option<String>,
     pub(super) toast_timer: Option<Timer>,
+    pub(super) cfg_save_timer: Option<Timer>,
     pub(super) toast_cover_gen: u64,
     pub(super) cover_view_gen: u64,
     pub(super) cards: HashMap<String, Vec<Card>>,

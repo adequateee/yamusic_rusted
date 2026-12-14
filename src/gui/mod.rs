@@ -174,6 +174,18 @@ impl Ctx {
         self.ui.upgrade().expect("окно живо")
     }
 
+    pub(super) fn save_cfg_soon(&self) {
+        let timer = Timer::default();
+        timer.start(TimerMode::SingleShot, Duration::from_millis(300), || {
+            with_ctx(|c| {
+                let mut st = c.st.borrow_mut();
+                st.cfg_save_timer = None;
+                st.cfg.save();
+            });
+        });
+        self.st.borrow_mut().cfg_save_timer = Some(timer);
+    }
+
 
     /// Ближайший размер обложки для `css` логических пикселей.
     fn size_for(&self, css: f32) -> u32 {
@@ -429,6 +441,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             forward: Vec::new(),
             track_id: None,
             toast_timer: None,
+            cfg_save_timer: None,
             toast_cover_gen: 0,
             cover_view_gen: 0,
             cards: HashMap::new(),
@@ -543,9 +556,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.on_set_volume(move |v| {
         p.send(Cmd::Volume(v));
         with_ctx(|c| {
-            let mut st = c.st.borrow_mut();
-            st.cfg.volume = v;
-            st.cfg.save();
+            c.st.borrow_mut().cfg.volume = v;
+            c.save_cfg_soon();
         });
     });
     app.on_format_time(|s| mmss(s).into());

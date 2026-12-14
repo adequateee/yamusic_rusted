@@ -586,8 +586,8 @@ impl Ctx {
     pub(super) fn apply_eq(&self) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        let mut st = self.st.borrow_mut();
-        let c = &mut st.cfg;
+        let st = self.st.borrow();
+        let c = &st.cfg;
         self.player.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
         app.set_eq_on(c.eq_on);
         app.set_eq_preamp(c.eq_preamp);
@@ -604,7 +604,8 @@ impl Ctx {
         }
         app.set_quality(c.quality as i32);
         crate::api::QUALITY.store(c.quality, std::sync::atomic::Ordering::Relaxed);
-        c.save();
+        drop(st);
+        self.save_cfg_soon();
     }
 
     pub(super) fn like(self: &Rc<Self>, t: Track) {
