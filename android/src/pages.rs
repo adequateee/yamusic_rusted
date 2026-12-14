@@ -254,6 +254,12 @@ thread_local! {
     static VIEWER_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+const MAX_PAGE_CACHE: usize = 40;
+
+pub fn clear_cache() {
+    with(|s| s.cache.clear());
+}
+
 fn with<R>(f: impl FnOnce(&mut St) -> R) -> Option<R> {
     ST.with(|s| s.borrow_mut().as_mut().map(f))
 }
@@ -548,12 +554,27 @@ impl St {
         });
     }
 
+    fn cache_put(&mut self, key: Key, data: PageData) {
+        if self.cache.len() >= MAX_PAGE_CACHE && !self.cache.contains_key(&key) {
+            let victim = self
+                .cache
+                .keys()
+                .find(|k| !self.stack.iter().any(|e| &e.key == *k))
+                .or_else(|| self.cache.keys().next())
+                .cloned();
+            if let Some(k) = victim {
+                self.cache.remove(&k);
+            }
+        }
+        self.cache.insert(key, data);
+    }
+
     fn loaded(&mut self, id: u64, key: Key, res: Result<PageData, String>) {
         if matches!(key, Key::Search | Key::VkSearch) {
             if let Some(ui) = self.ui.upgrade() {
                 if !ui.global::<Pages>().get_query().trim().is_empty() {
                     if let Ok(d) = res {
-                        self.cache.insert(key, d);
+                        self.cache_put(key, d);
                     }
                     return;
                 }
@@ -561,14 +582,14 @@ impl St {
         }
         let Some(e) = self.stack.iter_mut().find(|e| e.id == id) else {
             if let Ok(d) = res {
-                self.cache.insert(key, d);
+                self.cache_put(key, d);
             }
             return;
         };
         let had_data = e.data.is_some();
         match res {
             Ok(d) => {
-                self.cache.insert(key, d.clone());
+                self.cache_put(key, d.clone());
                 e.data = Some(d);
                 e.error.clear();
             }
@@ -976,7 +997,7 @@ fn action(b: usize, n: i32) {
                     }
                 }
                 if let Some((k, d)) = cached_update {
-                    s.cache.insert(k, d);
+                    s.cache_put(k, d);
                 }
                 s.rebuild_block(b);
             }
@@ -1028,7 +1049,7 @@ fn action(b: usize, n: i32) {
                     }
                 }
                 if let Some((k, d)) = cached_update {
-                    s.cache.insert(k, d);
+                    s.cache_put(k, d);
                 }
                 s.rebuild_block(b);
             }

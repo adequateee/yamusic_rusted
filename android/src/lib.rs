@@ -136,6 +136,7 @@ fn on_lifecycle(event: &slint::android::android_activity::PollEvent<'_>) {
     match event {
         PollEvent::Main(MainEvent::LowMemory) => {
             IMAGES.with(|i| i.clear());
+            pages::clear_cache();
             purge_allocator();
         }
         PollEvent::Main(MainEvent::Stop) => {
