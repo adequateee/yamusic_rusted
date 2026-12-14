@@ -725,16 +725,34 @@ pub fn download_all(
 // ---------------------------------------------------------------------------
 
 static ORT_ENV: OnceLock<ort::environment::Environment> = OnceLock::new();
+static ORT_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static DML_FAILED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(windows)]
 static PRELOADED_DLLS: OnceLock<Vec<libloading::Library>> = OnceLock::new();
 
+fn verify_ort_assets(dir: &Path) -> Result<(), String> {
+    let never = AtomicBool::new(false);
+    for asset in ORT_ASSETS {
+        let path = dir.join(asset.file_name);
+        let got = hex_sha256_file(&path, &never)?;
+        if got != asset.sha256 {
+            return Err(format!("не совпал SHA-256 для {}", asset.file_name));
+        }
+    }
+    Ok(())
+}
+
 fn ensure_ort_env() -> Result<&'static ort::environment::Environment, String> {
     if let Some(env) = ORT_ENV.get() {
         return Ok(env);
     }
+    let _init_guard = ORT_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(env) = ORT_ENV.get() {
+        return Ok(env);
+    }
     let dir = stems_dir();
+    verify_ort_assets(&dir)?;
     #[cfg(windows)]
     {
         if PRELOADED_DLLS.get().is_none() {
@@ -1208,8 +1226,9 @@ pub fn extract_stems(
         }
     }
 
-    // Явно выгружаем сессию сразу после завершения, чтобы не держать RAM/VRAM в простое.
+    // Явно выгружаем сессию и промежуточные буферы до квантизации, чтобы снизить пиковое потребление RAM.
     drop(session);
+    drop((left, right, stft, istft_pool, chunk_l, chunk_r, audio_buf));
 
     on_progress("Разделение", num_segments, num_segments, 1.0);
     let buffers = Arc::new(StemBuffers::from_f32_stems(out_stems, total_frames));
