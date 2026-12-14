@@ -6,7 +6,7 @@
 ## Как сообщить
 
 Не открывайте публичный issue. Напишите через
-[Security → Report a vulnerability](https://github.com/SpolzerMod/yamusic_rusted/security/advisories/new):
+[Security → Report a vulnerability](https://github.com/adequateee/yamusic_rusted/security/advisories/new):
 такой отчёт видят только владельцы репозитория, и в нём же идёт обсуждение.
 
 Опишите, что происходит, как это повторить и в какой версии. Если для проверки понадобился ваш
@@ -23,10 +23,10 @@
 - Ответ сервера или файл из кэша может заставить приложение выполнить чужой код.
 
 Ошибки в API Яндекса, падения и расхождения с официальным приложением — это обычные баги, о них
-пишите в [issues](https://github.com/SpolzerMod/yamusic_rusted/issues).
+пишите в [issues](https://github.com/adequateee/yamusic_rusted/issues).
 
 ## In English
 
 Please report security issues privately via
-[Report a vulnerability](https://github.com/SpolzerMod/yamusic_rusted/security/advisories/new), not in
+[Report a vulnerability](https://github.com/adequateee/yamusic_rusted/security/advisories/new), not in
 public issues. Only the latest release gets fixes.
