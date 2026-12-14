@@ -78,13 +78,35 @@ pub fn saved_already(dir: &std::path::Path, t: &Track, naming: Naming) -> bool {
     })
 }
 
+static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn unique_tag() -> String {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{}.{seq}", std::process::id())
+}
+
+fn read_head16(path: &std::path::Path) -> Result<[u8; 16], String> {
+    use std::io::Read as _;
+    let mut head = [0u8; 16];
+    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    f.read_exact(&mut head).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::UnexpectedEof {
+            "файл слишком короткий".into()
+        } else {
+            e.to_string()
+        }
+    })?;
+    Ok(head)
+}
+
 /// Скачать трек: сначала в `.part`, теги — в mp3 и FLAC, и только после этого переименовать в
 /// готовое имя. Обрыв оставит лишь `.part`, который следующая попытка перезапишет.
 /// Скачать трек в `dir`. Поднятый `stop` прерывает загрузку, недокачанный файл удаляется.
 pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, flac: bool, stop: &AtomicBool) -> Result<std::path::PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stem = track_file_stem(t, naming);
-    let part = dir.join(format!("{stem}.part"));
+    let uniq = unique_tag();
+    let part = dir.join(format!("{stem}.{uniq}.part"));
     let mut last = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
@@ -118,18 +140,10 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
         let _ = std::fs::remove_file(&part);
         return Err(last);
     }
-    let tagged = dir.join(format!("{stem}.tagged.part"));
-    let flac_tmp = dir.join(format!("{stem}.flac.part"));
+    let tagged = dir.join(format!("{stem}.{uniq}.tagged.part"));
+    let flac_tmp = dir.join(format!("{stem}.{uniq}.flac.part"));
     let finish = || -> Result<std::path::PathBuf, String> {
-        let mut head = [0u8; 16];
-        {
-            use std::io::Read as _;
-            let mut f = std::fs::File::open(&part).map_err(|e| e.to_string())?;
-            let n = f.read(&mut head).map_err(|e| e.to_string())?;
-            if n < head.len() {
-                return Err("файл слишком короткий".into());
-            }
-        }
+        let head = read_head16(&part)?;
         let ext = audio_ext(&head);
         let path = dir.join(format!("{stem}.{ext}"));
         let remux = flac && ext == "m4a";
@@ -188,7 +202,8 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
 pub fn save_vk_track(vk: &crate::vk_api::VkApi, dir: &std::path::Path, t: &Track, naming: Naming, stop: &AtomicBool) -> Result<std::path::PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stem = track_file_stem(t, naming);
-    let part = dir.join(format!("{stem}.part"));
+    let uniq = unique_tag();
+    let part = dir.join(format!("{stem}.{uniq}.part"));
     let mut last = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
@@ -215,17 +230,9 @@ pub fn save_vk_track(vk: &crate::vk_api::VkApi, dir: &std::path::Path, t: &Track
         let _ = std::fs::remove_file(&part);
         return Err(last);
     }
-    let tagged = dir.join(format!("{stem}.tagged.part"));
+    let tagged = dir.join(format!("{stem}.{uniq}.tagged.part"));
     let finish = || -> Result<std::path::PathBuf, String> {
-        let mut head = [0u8; 16];
-        {
-            use std::io::Read as _;
-            let mut f = std::fs::File::open(&part).map_err(|e| e.to_string())?;
-            let n = f.read(&mut head).map_err(|e| e.to_string())?;
-            if n < head.len() {
-                return Err("файл слишком короткий".into());
-            }
-        }
+        let head = read_head16(&part)?;
         let ext = audio_ext(&head);
         let path = dir.join(format!("{stem}.{ext}"));
         let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
