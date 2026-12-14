@@ -962,12 +962,8 @@ fn action(b: usize, n: i32) {
                 s.player.send(Cmd::Wave(Source::Seed { station: format!("artist:{id}"), header: "Моя волна по исполнителю".into(), title: name }));
                 s.player.send(Cmd::Resume);
             }
-            (0 | 3, Entity::Artist(id)) => {
-                if n == 0 {
-                    now::toggle_artist(id);
-                } else {
-                    now::toggle_artist_dislike(id);
-                }
+            (0, Entity::Artist(id)) => {
+                now::toggle_artist(id);
                 let (liked, disliked) = (now::artist_liked(id), now::artist_disliked(id));
                 let mut cached_update = None;
                 if let Some(e) = s.stack.last_mut() {
@@ -1047,6 +1043,7 @@ fn action(b: usize, n: i32) {
                 let (folder, naming) = list_dir(artist.as_deref(), &d.title);
                 crate::download::start(s.api.clone(), s.vk.clone(), &folder, naming, tracks);
             }
+            (3, Entity::Artist(id)) => sys::share(&format!("https://music.yandex.ru/artist/{id}")),
             (3, Entity::Album(id)) => sys::share(&format!("https://music.yandex.ru/album/{id}")),
             (3, Entity::Playlist(u, k)) if u.starts_with("vk_") => {
                 let owner = u.strip_prefix("vk_").unwrap_or(u);

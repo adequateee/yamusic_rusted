@@ -375,6 +375,7 @@ pub fn artist_disliked(id: &str) -> bool {
 }
 
 /// Дизлайк исполнителя по id; возвращает, стоит ли он теперь. Дизлайк снимает лайк.
+#[allow(dead_code)]
 pub fn toggle_artist_dislike(id: &str) -> bool {
     with(|s| {
         let id = id.to_string();
