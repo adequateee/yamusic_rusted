@@ -175,14 +175,20 @@ pub fn fetch_bytes(http: &Client, src: &str, px: u32) -> Option<Vec<u8>> {
     bytes
 }
 
+static DISK_SAVE_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn flush() {
-    let mut guard = CACHE.lock().unwrap();
-    let Some(st) = guard.as_mut() else { return };
-    if st.dirty > 0 {
-        save_disk(&st.entries);
+    let snapshot = {
+        let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(st) = guard.as_mut() else { return };
+        if st.dirty == 0 {
+            return;
+        }
         st.dirty = 0;
         st.last_save = Instant::now();
-    }
+        st.entries.clone()
+    };
+    save_disk(&snapshot);
 }
 
 fn now_secs() -> u64 {
@@ -201,6 +207,7 @@ fn load_disk() -> HashMap<String, CacheEntry> {
 }
 
 fn save_disk(entries: &HashMap<String, CacheEntry>) {
+    let _guard = DISK_SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = cache_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -208,7 +215,11 @@ fn save_disk(entries: &HashMap<String, CacheEntry>) {
     let Ok(json) = serde_json::to_string(entries) else { return };
     let tmp = path.with_extension("json.tmp");
     if std::fs::write(&tmp, json).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    } else {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -250,10 +261,16 @@ fn store_cache(key: &str, url: Option<&str>) {
         }
     }
     st.dirty += 1;
-    if st.dirty >= SAVE_BATCH || st.last_save.elapsed() >= SAVE_INTERVAL {
-        save_disk(&st.entries);
+    let snapshot = if st.dirty >= SAVE_BATCH || st.last_save.elapsed() >= SAVE_INTERVAL {
         st.dirty = 0;
         st.last_save = Instant::now();
+        Some(st.entries.clone())
+    } else {
+        None
+    };
+    drop(guard);
+    if let Some(entries) = snapshot {
+        save_disk(&entries);
     }
 }
 
