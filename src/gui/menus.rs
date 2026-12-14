@@ -563,7 +563,7 @@ impl Ctx {
                 if let Some(a) = t.artist_list.first() {
                     msg += &format!(" — <a href=\"https://music.yandex.ru/artist/{}\">{}</a>", escape_html(&a.id), escape_html(&a.name));
                 }
-                sys::copy_text(&iframe_code(&escape_html(&frame), 614, 244, &msg));
+                sys::copy_text(&iframe_code(&frame, 614, 244, &msg));
                 self.toast("HTML-код скопирован");
             }
             "album" => {

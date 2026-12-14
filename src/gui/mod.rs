@@ -160,25 +160,12 @@ fn track_link(t: &Track) -> String {
 }
 
 pub(super) fn escape_html(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    yamusic_core::api::links::escape_html(s)
 }
 
 /// Код для вставки плеера на сайт, как в окне «HTML-код» оригинала.
 fn iframe_code(path: &str, w: u32, h: u32, link: &str) -> String {
-    format!(
-        "<iframe frameborder=\"0\" allow=\"clipboard-write\" style=\"border:none;width:{w}px;height:{h}px;\" width=\"{w}\" height=\"{h}\" src=\"https://music.yandex.ru/iframe/{path}\">Слушайте {link} на Яндекс Музыке</iframe>"
-    )
+    yamusic_core::api::links::iframe_code(path, w, h, link)
 }
 
 

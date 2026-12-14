@@ -644,7 +644,7 @@ impl Ctx {
         let url = format!("https://music.yandex.ru/{page}");
         Some(if html {
             iframe_code(
-                &escape_html(&frame),
+                &frame,
                 614,
                 450,
                 &format!("<a href=\"{}\">{}</a>", escape_html(&url), escape_html(&l.title)),

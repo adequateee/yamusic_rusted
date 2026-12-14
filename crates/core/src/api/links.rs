@@ -27,19 +27,40 @@ pub fn vk_playlist_link(uid: &str, kind: &str) -> String {
     }
 }
 
+/// Экранирование спецсимволов HTML для безопасной подстановки в текст и атрибуты.
+pub fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// Подпись плеера плейлиста: ссылка на него и на владельца. Без имени или логина владельца
 /// оригинал оставляет подпись пустой.
 pub fn owner_link(link: &str, name: &str, login: &str) -> String {
     if name.is_empty() || login.is_empty() {
         return String::new();
     }
-    format!("{link} — <a href=\"https://music.yandex.ru/users/{login}\">{name}</a>")
+    format!(
+        "{link} — <a href=\"https://music.yandex.ru/users/{}\">{}</a>",
+        escape_html(login),
+        escape_html(name)
+    )
 }
 
 /// Код для вставки плеера на сайт, как в окне «HTML-код» оригинала.
 pub fn iframe_code(path: &str, w: u32, h: u32, link: &str) -> String {
     format!(
-        "<iframe frameborder=\"0\" allow=\"clipboard-write\" style=\"border:none;width:{w}px;height:{h}px;\" width=\"{w}\" height=\"{h}\" src=\"https://music.yandex.ru/iframe/{path}\">Слушайте {link} на Яндекс Музыке</iframe>"
+        "<iframe frameborder=\"0\" allow=\"clipboard-write\" style=\"border:none;width:{w}px;height:{h}px;\" width=\"{w}\" height=\"{h}\" src=\"https://music.yandex.ru/iframe/{}\">Слушайте {link} на Яндекс Музыке</iframe>",
+        escape_html(path)
     )
 }
 
@@ -57,6 +78,11 @@ mod tests {
         // Как у оригинала: без владельца подпись пустая, остаётся только «Слушайте  на Яндекс Музыке».
         assert_eq!(owner_link(link, "", "ya"), "");
         assert_eq!(owner_link(link, "Яна", ""), "");
+        assert_eq!(
+            owner_link(link, "<script>x</script>", "a\"b"),
+            "<a href=\"https://music.yandex.ru/users/ya/playlists/7\">Лето</a> — <a href=\"https://music.yandex.ru/users/a&quot;b\">&lt;script&gt;x&lt;/script&gt;</a>"
+        );
+        assert!(iframe_code("a\" onload=\"x", 10, 10, "").contains("iframe/a&quot; onload=&quot;x\""));
     }
 
     #[test]
