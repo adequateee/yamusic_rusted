@@ -104,6 +104,9 @@ impl Engine {
 
     pub(super) fn live_sink(&mut self) -> Option<&Sink> {
         if self.audio.as_ref().is_some_and(|(out, _)| out.broken()) {
+            if self.loaded {
+                self.held_pos = Some(self.pos());
+            }
             self.drop_audio();
             return None;
         }
@@ -112,6 +115,9 @@ impl Engine {
 
     pub(super) fn seek_sink(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
         if self.audio.as_ref().is_some_and(|(out, _)| out.broken()) {
+            if self.loaded {
+                self.held_pos = Some(pos.as_secs_f32());
+            }
             self.drop_audio();
             return Ok(());
         }

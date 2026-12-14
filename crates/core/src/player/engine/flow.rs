@@ -259,6 +259,11 @@ impl Engine {
         }
         if let Some(sink) = self.live_sink() {
             sink.play();
+        } else if let Some(pos) = self.held_pos.filter(|_| self.loaded && self.audio.is_none()) {
+            if !self.restore_at(pos) {
+                self.paused = true;
+                self.error(NO_OUTPUT);
+            }
         }
     }
 
