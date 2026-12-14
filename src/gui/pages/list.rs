@@ -497,13 +497,21 @@ impl Ctx {
         let ui = self.ui();
         let Some(path) = sys::pick_image(ui.window(), &crate::i18n::tr("Изменить обложку")) else { return };
         std::thread::spawn(move || {
-            let res = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| {
-                // Ограничение оригинала: файл до 20 МБ.
-                if bytes.len() > 20_000_000 {
-                    return Err("файл больше 20 МБ".to_string());
-                }
-                net.api.upload_playlist_cover(&uid, &kind, &path, bytes)
-            });
+            let res = std::fs::metadata(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|meta| {
+                    // Ограничение оригинала: файл до 20 МБ.
+                    if meta.len() > 20_000_000 {
+                        return Err("файл больше 20 МБ".to_string());
+                    }
+                    std::fs::read(&path).map_err(|e| e.to_string())
+                })
+                .and_then(|bytes| {
+                    if bytes.len() > 20_000_000 {
+                        return Err("файл больше 20 МБ".to_string());
+                    }
+                    net.api.upload_playlist_cover(&uid, &kind, &path, bytes)
+                });
             if let Err(e) = res {
                 net.say(format!("{}: {e}", crate::i18n::tr("Не удалось изменить обложку плейлиста")));
             }
