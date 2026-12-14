@@ -421,7 +421,11 @@ fn fetch_range(
     if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
         return Err(format!("сервер не поддержал Range (HTTP {})", resp.status().as_u16()));
     }
-    let expected = (end_inclusive - start + 1) as usize;
+    let expected = end_inclusive
+        .checked_sub(start)
+        .and_then(|d| d.checked_add(1))
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| "некорректный диапазон HTTP Range".to_string())?;
     let mut out = Vec::with_capacity(expected);
     let mut reader = resp;
     let mut buf = [0u8; 64 * 1024];
@@ -468,15 +472,27 @@ fn extract_nuget_asset(
     mut on_bytes: impl FnMut(u64),
 ) -> Result<(), String> {
     let total = fetch_content_length(client, asset.nupkg_url)?;
+    if total < 22 {
+        return Err("слишком короткий ZIP-архив".into());
+    }
     let tail_len = total.min(65_536);
     let tail_start = total - tail_len;
     let tail = fetch_range(client, asset.nupkg_url, tail_start, total - 1, cancel, |_| {})?;
     let (cd_off, cd_size) = parse_zip_eocd(&tail)?;
-    let cd = if cd_off >= tail_start && cd_off + cd_size <= total {
-        let rel = (cd_off - tail_start) as usize;
-        tail[rel..rel + cd_size as usize].to_vec()
+    if cd_size == 0 {
+        return Err("пустой центральный каталог ZIP".into());
+    }
+    let cd_end = cd_off
+        .checked_add(cd_size)
+        .ok_or_else(|| "переполнение смещения каталога ZIP".to_string())?;
+    let cd = if cd_off >= tail_start && cd_end <= total {
+        let rel = usize::try_from(cd_off - tail_start).map_err(|_| "переполнение смещения ZIP".to_string())?;
+        let sz = usize::try_from(cd_size).map_err(|_| "переполнение размера каталога ZIP".to_string())?;
+        tail.get(rel..rel.saturating_add(sz))
+            .ok_or_else(|| "каталог ZIP выходит за пределы буфера".to_string())?
+            .to_vec()
     } else {
-        fetch_range(client, asset.nupkg_url, cd_off, cd_off + cd_size - 1, cancel, |_| {})?
+        fetch_range(client, asset.nupkg_url, cd_off, cd_end - 1, cancel, |_| {})?
     };
     let entries = parse_zip_central_dir(&cd)?;
     let entry = entries
@@ -490,11 +506,15 @@ fn extract_nuget_asset(
         ));
     }
 
+    let lfh_end = entry
+        .local_header_offset
+        .checked_add(29)
+        .ok_or_else(|| "переполнение смещения LFH в ZIP".to_string())?;
     let lfh = fetch_range(
         client,
         asset.nupkg_url,
         entry.local_header_offset,
-        entry.local_header_offset + 29,
+        lfh_end,
         cancel,
         |_| {},
     )?;
@@ -503,12 +523,23 @@ fn extract_nuget_asset(
     }
     let l_name_len = read_u16_le(&lfh, 26) as u64;
     let l_extra_len = read_u16_le(&lfh, 28) as u64;
-    let data_start = entry.local_header_offset + 30 + l_name_len + l_extra_len;
+    let data_start = entry
+        .local_header_offset
+        .checked_add(30)
+        .and_then(|v| v.checked_add(l_name_len))
+        .and_then(|v| v.checked_add(l_extra_len))
+        .ok_or_else(|| "переполнение смещения данных в ZIP".to_string())?;
+    if entry.comp_size == 0 {
+        return Err("пустые сжатые данные в ZIP".into());
+    }
+    let data_end = data_start
+        .checked_add(entry.comp_size - 1)
+        .ok_or_else(|| "переполнение конца данных в ZIP".to_string())?;
     let compressed = fetch_range(
         client,
         asset.nupkg_url,
         data_start,
-        data_start + entry.comp_size - 1,
+        data_end,
         cancel,
         &mut on_bytes,
     )?;
@@ -1189,8 +1220,11 @@ pub fn extract_stems(
 // Экспорт стемов в WAV (16-bit PCM, 44.1 кГц стерео)
 // ---------------------------------------------------------------------------
 
+static WAV_PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn write_wav_16bit(path: &Path, samples: &[i16], peak_scale: f32) -> Result<(), String> {
-    let part = path.with_extension("wav.part");
+    let seq = WAV_PART_SEQ.fetch_add(1, Ordering::Relaxed);
+    let part = path.with_extension(format!("{}.{seq}.wav.part", std::process::id()));
     let mut f = io::BufWriter::new(File::create(&part).map_err(|e| format!("создание WAV: {e}"))?);
     let data_bytes = (samples.len() * 2) as u32;
     let riff_size = 36u32.saturating_add(data_bytes);
