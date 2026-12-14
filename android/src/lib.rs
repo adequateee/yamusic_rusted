@@ -144,7 +144,7 @@ fn on_lifecycle(event: &slint::android::android_activity::PollEvent<'_>) {
             IN_BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
             purge_allocator();
         }
-        PollEvent::Main(MainEvent::Start | MainEvent::Resume) => {
+        PollEvent::Main(MainEvent::Start | MainEvent::Resume { .. }) => {
             if IN_BACKGROUND.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 if let Some(weak) = UI.get().cloned() {
                     let _ = slint::invoke_from_event_loop(move || {

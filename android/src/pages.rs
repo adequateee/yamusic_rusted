@@ -580,21 +580,23 @@ impl St {
                 }
             }
         }
-        let Some(e) = self.stack.iter_mut().find(|e| e.id == id) else {
+        let Some(pos) = self.stack.iter().position(|e| e.id == id) else {
             if let Ok(d) = res {
                 self.cache_put(key, d);
             }
             return;
         };
-        let had_data = e.data.is_some();
+        let had_data = self.stack[pos].data.is_some();
         match res {
             Ok(d) => {
                 self.cache_put(key, d.clone());
+                let e = &mut self.stack[pos];
                 e.data = Some(d);
                 e.error.clear();
             }
             Err(err) => {
                 log(format!("страница {key:?}: {err}"));
+                let e = &mut self.stack[pos];
                 if e.data.is_none() {
                     e.error = format!("Не удалось загрузить: {err}");
                 }
