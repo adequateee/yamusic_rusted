@@ -153,7 +153,7 @@ impl Default for Config {
             allow_explicit: true,
             add_to_end: false,
             wave_motion: true,
-            glass: true,
+            glass: cfg!(windows),
             glass_gradient: true,
             crossfade_secs: 0,
             crossfade_len: CROSSFADE_SECS,

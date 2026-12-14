@@ -369,7 +369,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     keys::init(&app, &cfg.hotkeys);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);
-    app.set_glass(cfg.glass);
+    app.set_glass(cfg!(windows) && cfg.glass);
     app.set_glass_gradient(cfg.glass_gradient);
     app.set_crossfade(cfg.crossfade_secs > 0);
     app.set_crossfade_secs(cfg.crossfade_len() as i32);

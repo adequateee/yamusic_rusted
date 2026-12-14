@@ -575,14 +575,14 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                 }
-                SettingItem {
+                if !App.linux: SettingItem {
                     title: T.t("Стеклянный фон");
                     desc: T.t("Прозрачное размытое стекло вместо стандартного фона (Windows 11)");
                     toggle: true;
                     on: App.glass;
                     clicked => { App.setting("glass"); }
                 }
-                if App.glass: SettingItem {
+                if !App.linux && App.glass: SettingItem {
                     title: T.t("Градиент на стекле");
                     desc: T.t("Цветной фоновый градиент обложки поверх стеклянного фона");
                     toggle: true;

@@ -696,7 +696,7 @@ impl Ctx {
     /// переключение светлая/тёмная работает только со стандартным непрозрачным фоном.
     pub(super) fn effective_dark(&self, page: Page) -> bool {
         let st = self.st.borrow();
-        page == Page::Wave || st.cfg.glass || st.dark
+        page == Page::Wave || (cfg!(windows) && st.cfg.glass) || st.dark
     }
 
     pub(super) fn account_action(self: &Rc<Self>, id: &str) {
