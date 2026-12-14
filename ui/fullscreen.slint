@@ -463,7 +463,7 @@ component SyncLyrics inherits Rectangle {
         VerticalLayout {
             padding-top: root.window-width * 0.0625;
             if App.lyrics-writers != "": Label {
-                text: T.t("Авторы: ") + App.lyrics-writers;
+                text: T.t("Авторы:") + " " + App.lyrics-writers;
                 wrap: word-wrap;
                 horizontal-alignment: center;
                 font-size: max(16px, root.window-width * 0.0125);
@@ -471,7 +471,7 @@ component SyncLyrics inherits Rectangle {
                 color: #ffffff.with-alpha(0.5 * root.appear);
             }
             if App.lyrics-source != "": Label {
-                text: T.t("Источник: ") + App.lyrics-source;
+                text: T.t("Источник:") + " " + App.lyrics-source;
                 wrap: word-wrap;
                 horizontal-alignment: center;
                 font-size: max(16px, root.window-width * 0.0125);
@@ -540,7 +540,7 @@ export component FullscreenPlayer inherits Rectangle {
         Label {
             x: 0;
             y: 0;
-            text: T.t("Сейчас играет ") + App.queue-header;
+            text: T.t("Сейчас играет") + " " + App.queue-header;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             color: #ffffff;

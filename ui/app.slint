@@ -502,7 +502,7 @@ export component AppWindow inherits Window {
         update-text := Label {
             x: Theme.spacer-size-l;
             width: changes.x - self.x - Theme.spacer-size-m;
-            text: T.t("Доступна версия ") + App.update-version;
+            text: T.t("Доступна версия") + " " + App.update-version;
             overflow: elide;
             vertical-alignment: center;
             color: Theme.controls-color-primary-text-enabled-variant;
