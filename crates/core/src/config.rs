@@ -259,8 +259,8 @@ impl Config {
         let path = dir().join("config.json");
         let mut c = match std::fs::read_to_string(&path) {
             Ok(s) => Self::parse(&s).unwrap_or_else(|| {
-                // Испорченный файл не затираем молча: копия остаётся рядом.
-                let _ = std::fs::copy(&path, dir().join("config.json.bad"));
+                // Испорченный файл не затираем молча: копия остаётся рядом с правами 0o600.
+                let _ = write_private(&dir().join("config.json.bad"), s.as_bytes());
                 let (c, bad) = Self::parse_by_field(&s);
                 log(format!("config.json не читается целиком, сброшены: {}; копия в config.json.bad", bad.join(", ")));
                 c
@@ -270,30 +270,40 @@ impl Config {
         let sec = secrets();
         let mut need_save = false;
 
-        let load_secret = |sealed: &Option<String>, plain: &Option<String>, name: &str| -> (Option<String>, Option<String>, bool) {
+        let load_secret = |sealed: &mut Option<String>, plain: &mut Option<String>, name: &str| -> (Option<String>, Option<String>, bool) {
             let from_sealed = sealed.as_deref().and_then(sec.open);
             let plain_val = plain.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
             let value = from_sealed.clone().or_else(|| plain_val.clone());
             // Сохраняем при загрузке только если на диске лежит открытый токен И его реально можно убрать (уже запечатан или seal() сработал).
-            let migrate = match (&from_sealed, &plain_val) {
-                (Some(_), Some(_)) => true,
-                (None, Some(t)) => (sec.seal)(name, t).is_some(),
-                _ => false,
-            };
-            (value, from_sealed, migrate)
+            match (&from_sealed, &plain_val) {
+                (Some(_), Some(_)) => {
+                    *plain = None;
+                    (value, from_sealed, true)
+                }
+                (None, Some(t)) => {
+                    if let Some(s) = (sec.seal)(name, t) {
+                        *sealed = Some(s);
+                        *plain = None;
+                        (value, Some(t.clone()), true)
+                    } else {
+                        (value, None, false)
+                    }
+                }
+                _ => (value, from_sealed, false),
+            }
         };
 
-        let (tok, tok_from, tok_mig) = load_secret(&c.token_sealed, &c.token_plain, "token");
+        let (tok, tok_from, tok_mig) = load_secret(&mut c.token_sealed, &mut c.token_plain, "token");
         c.token = tok;
         c.token_from_sealed = tok_from;
         need_save |= tok_mig;
 
-        let (ref_tok, ref_from, ref_mig) = load_secret(&c.refresh_sealed, &c.refresh_plain, "refresh");
+        let (ref_tok, ref_from, ref_mig) = load_secret(&mut c.refresh_sealed, &mut c.refresh_plain, "refresh");
         c.refresh_token = ref_tok;
         c.refresh_from_sealed = ref_from;
         need_save |= ref_mig;
 
-        let (vk_tok, vk_from, vk_mig) = load_secret(&c.vk_token_sealed, &c.vk_token_plain, "vk_token");
+        let (vk_tok, vk_from, vk_mig) = load_secret(&mut c.vk_token_sealed, &mut c.vk_token_plain, "vk_token");
         c.vk_token = vk_tok;
         c.vk_token_from_sealed = vk_from;
         need_save |= vk_mig;
@@ -331,36 +341,35 @@ impl Config {
         (c, bad)
     }
 
-    pub fn save(&self) {
+    pub fn save(&mut self) {
         let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _ = std::fs::create_dir_all(dir());
-        let mut disk = self.clone();
         let sec = secrets();
         Self::prepare_secret_for_disk(
             &sec,
             "token",
             &self.token,
-            &self.token_from_sealed,
-            &mut disk.token_sealed,
-            &mut disk.token_plain,
+            &mut self.token_from_sealed,
+            &mut self.token_sealed,
+            &mut self.token_plain,
         );
         Self::prepare_secret_for_disk(
             &sec,
             "refresh",
             &self.refresh_token,
-            &self.refresh_from_sealed,
-            &mut disk.refresh_sealed,
-            &mut disk.refresh_plain,
+            &mut self.refresh_from_sealed,
+            &mut self.refresh_sealed,
+            &mut self.refresh_plain,
         );
         Self::prepare_secret_for_disk(
             &sec,
             "vk_token",
             &self.vk_token,
-            &self.vk_token_from_sealed,
-            &mut disk.vk_token_sealed,
-            &mut disk.vk_token_plain,
+            &mut self.vk_token_from_sealed,
+            &mut self.vk_token_sealed,
+            &mut self.vk_token_plain,
         );
-        if let Ok(s) = serde_json::to_string_pretty(&disk) {
+        if let Ok(s) = serde_json::to_string_pretty(self) {
             let path = dir().join("config.json");
             let seq = SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
             let tmp = dir().join(format!("config.json.{}.{seq}.tmp", std::process::id()));
@@ -378,21 +387,23 @@ impl Config {
         sec: &Secrets,
         name: &str,
         value: &Option<String>,
-        from_sealed: &Option<String>,
+        from_sealed: &mut Option<String>,
         sealed: &mut Option<String>,
         plain: &mut Option<String>,
     ) {
         match value {
             Some(t) => {
-                if let Some(s) = (sec.seal)(name, t) {
-                    *sealed = Some(s);
+                if from_sealed.as_deref() == Some(t.as_str()) && sealed.is_some() {
+                    // Этот токен уже запечатан в текущей сессии или при загрузке.
                     *plain = None;
-                } else if from_sealed.as_deref() == Some(t.as_str()) && sealed.is_some() {
-                    // Временный сбой keyring для того же токена: оставляем прежнюю запись sealed.
+                } else if let Some(s) = (sec.seal)(name, t) {
+                    *sealed = Some(s);
+                    *from_sealed = Some(t.clone());
                     *plain = None;
                 } else {
                     // Новый токен, а спрятать некуда: сбрасываем устаревший sealed и пишем в 0o600 plain.
                     *sealed = None;
+                    *from_sealed = None;
                     *plain = Some(t.clone());
                 }
             }
@@ -505,14 +516,38 @@ fn bad_value_resets_only_itself() {
 #[test]
 fn prepare_secret_does_not_keep_stale_sealed_for_new_token() {
     let sec = Secrets::noop();
+    let mut from_sealed = Some("same".to_string());
     let mut sealed = Some("old_sealed".to_string());
     let mut plain = None;
     // Тот же токен, что был прочитан из sealed → при временном сбое seal() оставляем sealed.
-    Config::prepare_secret_for_disk(&sec, "token", &Some("same".into()), &Some("same".into()), &mut sealed, &mut plain);
+    Config::prepare_secret_for_disk(&sec, "token", &Some("same".into()), &mut from_sealed, &mut sealed, &mut plain);
     assert_eq!(sealed.as_deref(), Some("old_sealed"));
     assert_eq!(plain, None);
     // Новый токен, а seal() недоступен → старый sealed сбрасывается, пишется plain.
-    Config::prepare_secret_for_disk(&sec, "token", &Some("new".into()), &Some("same".into()), &mut sealed, &mut plain);
+    Config::prepare_secret_for_disk(&sec, "token", &Some("new".into()), &mut from_sealed, &mut sealed, &mut plain);
     assert_eq!(sealed, None);
+    assert_eq!(from_sealed, None);
     assert_eq!(plain.as_deref(), Some("new"));
+}
+
+#[cfg(test)]
+#[test]
+fn prepare_secret_updates_in_memory_sealed_state_after_fresh_seal() {
+    let working = Secrets {
+        open: |_| None,
+        seal: |_name, val| Some(format!("sealed:{val}")),
+        forget: |_| {},
+    };
+    let mut from_sealed = None;
+    let mut sealed = None;
+    let mut plain = None;
+    Config::prepare_secret_for_disk(&working, "token", &Some("fresh".into()), &mut from_sealed, &mut sealed, &mut plain);
+    assert_eq!(sealed.as_deref(), Some("sealed:fresh"));
+    assert_eq!(from_sealed.as_deref(), Some("fresh"));
+    assert_eq!(plain, None);
+    // Последующее сохранение при временном сбое keyring не должно откатываться в plain.
+    let failing = Secrets::noop();
+    Config::prepare_secret_for_disk(&failing, "token", &Some("fresh".into()), &mut from_sealed, &mut sealed, &mut plain);
+    assert_eq!(sealed.as_deref(), Some("sealed:fresh"));
+    assert_eq!(plain, None);
 }

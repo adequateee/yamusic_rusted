@@ -42,8 +42,10 @@ impl Ctx {
         if let Status::Failed(e) = &s.status {
             // Токен отозван или истёк — обратно на экран входа.
             if self.st.borrow().uid.is_empty() && e.contains("токен") && !app.get_logged_out() {
-                self.st.borrow_mut().cfg.forget_token();
-                self.st.borrow().cfg.save();
+                let mut st = self.st.borrow_mut();
+                st.cfg.forget_token();
+                st.cfg.save();
+                drop(st);
                 self.login_start();
             } else if app.get_toast().is_empty() && !app.get_logged_out() {
                 self.toast(e.clone());
@@ -584,8 +586,8 @@ impl Ctx {
     pub(super) fn apply_eq(&self) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        let st = self.st.borrow();
-        let c = &st.cfg;
+        let mut st = self.st.borrow_mut();
+        let c = &mut st.cfg;
         self.player.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
         app.set_eq_on(c.eq_on);
         app.set_eq_preamp(c.eq_preamp);
