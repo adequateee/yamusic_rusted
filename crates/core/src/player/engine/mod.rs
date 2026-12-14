@@ -102,6 +102,10 @@ pub(super) struct Engine {
     stem_extract_cancel: Option<(Arc<AtomicBool>, Arc<Buf>)>,
     #[cfg(feature = "stems")]
     stem_download_cancel: Option<Arc<AtomicBool>>,
+    #[cfg(feature = "stems")]
+    stem_extract_gen: u64,
+    #[cfg(feature = "stems")]
+    stem_download_gen: u64,
     vk_mix_seen: HashSet<String>,
     vk_mix_offset: usize,
     resume_at: Option<(String, f32)>,
@@ -180,6 +184,10 @@ impl Engine {
             stem_extract_cancel: None,
             #[cfg(feature = "stems")]
             stem_download_cancel: None,
+            #[cfg(feature = "stems")]
+            stem_extract_gen: 0,
+            #[cfg(feature = "stems")]
+            stem_download_gen: 0,
             vk_mix_seen: HashSet::new(),
             vk_mix_offset: 0,
             resume_at: None,
@@ -591,15 +599,19 @@ impl Engine {
                 }
             }
             #[cfg(feature = "stems")]
-            Msg::StemsDownloadProgress { stage, done, total } => self.on_stems_download_progress(stage, done, total),
-            #[cfg(feature = "stems")]
-            Msg::StemsDownloadFinished(res) => self.on_stems_download_finished(res),
-            #[cfg(feature = "stems")]
-            Msg::StemsExtractProgress { stage, done_chunks, total_chunks, progress } => {
-                self.on_stems_extract_progress(stage, done_chunks, total_chunks, progress);
+            Msg::StemsDownloadProgress { gen, stage, done, total } => {
+                self.on_stems_download_progress(gen, stage, done, total);
             }
             #[cfg(feature = "stems")]
-            Msg::StemsExtractFinished { gen, track_id, res } => self.on_stems_extract_finished(gen, track_id, res),
+            Msg::StemsDownloadFinished { gen, res } => self.on_stems_download_finished(gen, res),
+            #[cfg(feature = "stems")]
+            Msg::StemsExtractProgress { extract_gen, track_id, stage, done_chunks, total_chunks, progress } => {
+                self.on_stems_extract_progress(extract_gen, &track_id, stage, done_chunks, total_chunks, progress);
+            }
+            #[cfg(feature = "stems")]
+            Msg::StemsExtractFinished { gen, extract_gen, track_id, res } => {
+                self.on_stems_extract_finished(gen, extract_gen, track_id, res);
+            }
             Msg::Audio { gen, res } => {
                 if gen == self.gen {
                     match res {

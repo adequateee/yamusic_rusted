@@ -238,14 +238,15 @@ enum Msg {
     Prefetch { request: u64, key: PrefetchKey, res: Res<Audio> },
     Analysis { id: String, res: Option<TrackAnalysis> },
     #[cfg(feature = "stems")]
-    StemsDownloadProgress { stage: String, done: u64, total: u64 },
+    StemsDownloadProgress { gen: u64, stage: String, done: u64, total: u64 },
     #[cfg(feature = "stems")]
-    StemsDownloadFinished(Result<StemProvider, String>),
+    StemsDownloadFinished { gen: u64, res: Result<StemProvider, String> },
     #[cfg(feature = "stems")]
-    StemsExtractProgress { stage: String, done_chunks: usize, total_chunks: usize, progress: f32 },
+    StemsExtractProgress { extract_gen: u64, track_id: String, stage: String, done_chunks: usize, total_chunks: usize, progress: f32 },
     #[cfg(feature = "stems")]
     StemsExtractFinished {
         gen: u64,
+        extract_gen: u64,
         track_id: String,
         res: Result<(Arc<crate::audio::stems::StemBuffers>, StemProvider), String>,
     },

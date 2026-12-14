@@ -71,6 +71,7 @@ impl Engine {
     pub(super) fn clear_track_stems(&mut self) {
         #[cfg(feature = "stems")]
         {
+            self.stem_extract_gen = self.stem_extract_gen.wrapping_add(1);
             if let Some((flag, buf)) = self.stem_extract_cancel.take() {
                 flag.store(true, Ordering::SeqCst);
                 buf.wake_readers();
@@ -113,6 +114,8 @@ impl Engine {
             if matches!(self.stem_state, StemState::Downloading { .. }) {
                 return;
             }
+            self.stem_download_gen = self.stem_download_gen.wrapping_add(1);
+            let dl_gen = self.stem_download_gen;
             let cancel = Arc::new(AtomicBool::new(false));
             self.stem_download_cancel = Some(cancel.clone());
             self.stem_state = StemState::Downloading {
@@ -124,12 +127,13 @@ impl Engine {
             let _ = thread::Builder::new().name("stems-dl".into()).spawn(move || {
                 let res = crate::audio::stems::download_all(&cancel, |stage, done, total| {
                     let _ = tx.send(Msg::StemsDownloadProgress {
+                        gen: dl_gen,
                         stage: stage.to_string(),
                         done,
                         total,
                     });
                 });
-                let _ = tx.send(Msg::StemsDownloadFinished(res));
+                let _ = tx.send(Msg::StemsDownloadFinished { gen: dl_gen, res });
             });
         }
     }
@@ -138,6 +142,7 @@ impl Engine {
         #[cfg(feature = "stems")]
         {
             if let Some(flag) = self.stem_download_cancel.take() {
+                self.stem_download_gen = self.stem_download_gen.wrapping_add(1);
                 flag.store(true, Ordering::SeqCst);
                 self.stem_state = if crate::audio::stems::is_installed() {
                     StemState::Idle { provider: self.stem_provider }
@@ -146,6 +151,7 @@ impl Engine {
                 };
             }
             if let Some((flag, buf)) = self.stem_extract_cancel.take() {
+                self.stem_extract_gen = self.stem_extract_gen.wrapping_add(1);
                 flag.store(true, Ordering::SeqCst);
                 buf.wake_readers();
                 self.stem_state = if crate::audio::stems::is_installed() {
@@ -187,6 +193,8 @@ impl Engine {
                 flag.store(true, Ordering::SeqCst);
                 old_buf.wake_readers();
             }
+            self.stem_extract_gen = self.stem_extract_gen.wrapping_add(1);
+            let extract_gen = self.stem_extract_gen;
             let cancel = Arc::new(AtomicBool::new(false));
             self.stem_extract_cancel = Some((cancel.clone(), buf.clone()));
             self.stem_state = StemState::Running {
@@ -197,17 +205,20 @@ impl Engine {
             };
             let gen = self.gen;
             let track_id = track.id.clone();
+            let progress_track_id = track_id.clone();
             let tx = self.tx.clone();
             let _ = thread::Builder::new().name("stems-extract".into()).spawn(move || {
                 let res = crate::audio::stems::extract_stems(&buf, &cancel, |stage, done, total, progress| {
                     let _ = tx.send(Msg::StemsExtractProgress {
+                        extract_gen,
+                        track_id: progress_track_id.clone(),
                         stage: stage.to_string(),
                         done_chunks: done,
                         total_chunks: total,
                         progress,
                     });
                 });
-                let _ = tx.send(Msg::StemsExtractFinished { gen, track_id, res });
+                let _ = tx.send(Msg::StemsExtractFinished { gen, extract_gen, track_id, res });
             });
         }
     }
@@ -222,13 +233,17 @@ impl Engine {
             if self.stem_bypass == bypass {
                 return;
             }
+            let prev = self.stem_bypass;
             self.stem_bypass = bypass;
-            self.stem_state = StemState::Ready {
-                track_id: cur_id,
-                provider: self.stem_provider,
-                bypass,
-            };
-            self.hot_swap_stems();
+            if self.hot_swap_stems() {
+                self.stem_state = StemState::Ready {
+                    track_id: cur_id,
+                    provider: self.stem_provider,
+                    bypass,
+                };
+            } else {
+                self.stem_bypass = prev;
+            }
         }
         #[cfg(not(feature = "stems"))]
         {
@@ -291,7 +306,10 @@ impl Engine {
     }
 
     #[cfg(feature = "stems")]
-    pub(super) fn on_stems_download_progress(&mut self, stage: String, done: u64, total: u64) {
+    pub(super) fn on_stems_download_progress(&mut self, gen: u64, stage: String, done: u64, total: u64) {
+        if gen != self.stem_download_gen {
+            return;
+        }
         if matches!(self.stem_state, StemState::Downloading { .. }) {
             self.stem_state = StemState::Downloading {
                 stage,
@@ -302,7 +320,10 @@ impl Engine {
     }
 
     #[cfg(feature = "stems")]
-    pub(super) fn on_stems_download_finished(&mut self, res: Result<StemProvider, String>) {
+    pub(super) fn on_stems_download_finished(&mut self, gen: u64, res: Result<StemProvider, String>) {
+        if gen != self.stem_download_gen {
+            return;
+        }
         let cancelled = self
             .stem_download_cancel
             .take()
@@ -332,11 +353,16 @@ impl Engine {
     #[cfg(feature = "stems")]
     pub(super) fn on_stems_extract_progress(
         &mut self,
+        extract_gen: u64,
+        track_id: &str,
         stage: String,
         done_chunks: usize,
         total_chunks: usize,
         progress: f32,
     ) {
+        if extract_gen != self.stem_extract_gen || !self.q.current.as_ref().is_some_and(|t| t.id == track_id) {
+            return;
+        }
         if matches!(self.stem_state, StemState::Running { .. }) {
             self.stem_state = StemState::Running {
                 stage,
@@ -351,16 +377,20 @@ impl Engine {
     pub(super) fn on_stems_extract_finished(
         &mut self,
         gen: u64,
+        extract_gen: u64,
         track_id: String,
         res: Result<(Arc<crate::audio::stems::StemBuffers>, StemProvider), String>,
     ) {
+        if gen != self.gen
+            || extract_gen != self.stem_extract_gen
+            || !self.q.current.as_ref().is_some_and(|t| t.id == track_id)
+        {
+            return;
+        }
         let cancelled = self
             .stem_extract_cancel
             .take()
             .is_none_or(|(f, _)| f.load(Ordering::Relaxed));
-        if gen != self.gen || !self.q.current.as_ref().is_some_and(|t| t.id == track_id) {
-            return;
-        }
         match res {
             Ok((buffers, provider)) => {
                 self.stem_provider = provider;
@@ -388,17 +418,17 @@ impl Engine {
     }
 
     /// Переключает воспроизведение `Decoded ↔ StemMixerSource` на лету с сохранением позиции `pos`
-    /// и мягким `fade_in = 25ms`.
+    /// и мягким `fade_in = 25ms`. Возвращает `false`, если декодер оригинала не удалось переоткрыть.
     #[cfg(feature = "stems")]
-    pub(super) fn hot_swap_stems(&mut self) {
+    pub(super) fn hot_swap_stems(&mut self) -> bool {
         if !self.loaded {
-            return;
+            return true;
         }
         let pos = self.pos();
         let paused = self.paused;
         if self.audio.is_none() {
             self.held_pos = Some(pos);
-            return;
+            return true;
         }
         let fade_in = Duration::from_millis(25);
         let vol = self.gain();
@@ -410,12 +440,12 @@ impl Engine {
             {
                 let Some((out, sink)) = &mut self.audio else {
                     self.held_pos = Some(pos);
-                    return;
+                    return true;
                 };
                 if out.broken() {
                     self.drop_audio();
                     self.held_pos = Some(pos);
-                    return;
+                    return true;
                 }
                 *sink = out.sink();
                 sink.pause();
@@ -423,20 +453,20 @@ impl Engine {
                 sink.append(src);
             }
         } else {
-            let Some(buf) = self.current_buf.clone() else { return };
+            let Some(buf) = self.current_buf.clone() else { return false };
             let (reader, ctrl) = buf.controlled_reader();
-            let Ok(dec) = Decoded::open(reader) else { return };
+            let Ok(dec) = Decoded::open(reader) else { return false };
             self.cancel_playback();
             let src = self.source(dec, Some(ctrl.clone()), fade_in);
             {
                 let Some((out, sink)) = &mut self.audio else {
                     self.held_pos = Some(pos);
-                    return;
+                    return true;
                 };
                 if out.broken() {
                     self.drop_audio();
                     self.held_pos = Some(pos);
-                    return;
+                    return true;
                 }
                 *sink = out.sink();
                 sink.pause();
@@ -453,7 +483,7 @@ impl Engine {
             }
             if self.audio.is_none() {
                 self.held_pos = Some(pos);
-                return;
+                return true;
             }
         }
         if !paused {
@@ -463,5 +493,6 @@ impl Engine {
                 self.held_pos = Some(pos);
             }
         }
+        true
     }
 }

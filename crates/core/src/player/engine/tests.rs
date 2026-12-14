@@ -391,6 +391,37 @@ fn prev_with_empty_history_seeks_podcast_to_zero_without_falling_back_to_server_
     assert_eq!(e.progress_of(&ep), None, "после перемотки в 0:00 нельзя откатываться на серверный stream_progress");
 }
 
+#[cfg(feature = "stems")]
+#[test]
+fn stale_stems_messages_do_not_steal_active_cancel_handles() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    e.q.current = Some(crate::api::parse_track(&serde_json::json!({"id": "2", "title": "B", "durationMs": 60000})).unwrap());
+    e.gen = 2;
+    e.stem_extract_gen = 5;
+    let active_extract = Arc::new(AtomicBool::new(false));
+    let buf = Buf::produce(None, |_| Ok(())).unwrap();
+    e.stem_extract_cancel = Some((active_extract.clone(), buf));
+    e.stem_state = StemState::Running { stage: "B".into(), done_chunks: 1, total_chunks: 4, progress: 0.25 };
+
+    // Устаревшее завершение от предыдущего трека не должно забирать cancel-флаг нового трека.
+    e.on_stems_extract_finished(1, 4, "1".into(), Err("Отменено".into()));
+    assert!(e.stem_extract_cancel.is_some());
+    assert!(matches!(e.stem_state, StemState::Running { done_chunks: 1, .. }));
+
+    // Устаревший прогресс тоже игнорируется.
+    e.on_stems_extract_progress(4, "2", "old".into(), 9, 9, 1.0);
+    assert!(matches!(e.stem_state, StemState::Running { done_chunks: 1, .. }));
+
+    // Аналогично для скачивания модели.
+    e.stem_download_gen = 3;
+    let active_dl = Arc::new(AtomicBool::new(false));
+    e.stem_download_cancel = Some(active_dl);
+    e.stem_state = StemState::Downloading { stage: "dl".into(), done_bytes: 10, total_bytes: 100 };
+    e.on_stems_download_finished(2, Err("Отменено".into()));
+    assert!(e.stem_download_cancel.is_some());
+    assert!(matches!(e.stem_state, StemState::Downloading { done_bytes: 10, .. }));
+}
+
 /// Сетевой тест: ссылка на поток → скачивание → декодирование (без токена — 30-сек превью).
 #[test]
 #[ignore]
