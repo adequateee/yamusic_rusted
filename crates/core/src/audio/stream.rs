@@ -130,9 +130,13 @@ impl Buf {
                 };
                 let mut st = b.state.lock().unwrap();
                 match res {
-                    Ok(0) => st.done = true,
+                    Ok(0) => {
+                        st.err = None;
+                        st.done = true;
+                    }
                     Ok(n) => {
                         st.have += n as u64;
+                        st.err = None;
                         failures = 0;
                     }
                     Err(e) => {
@@ -397,6 +401,7 @@ impl ProduceSink<'_> {
         write_at(&self.buf.file, bytes, have).map_err(|e| format!("временный файл: {e}"))?;
         let mut st = self.buf.state.lock().unwrap();
         st.have += bytes.len() as u64;
+        st.err = None;
         drop(st);
         self.buf.cv.notify_all();
         Ok(())
