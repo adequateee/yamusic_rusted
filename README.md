@@ -140,16 +140,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\android\build.ps1 -Abi arm
 ./tools/apk.sh
 ```
 
-### Пересборка промо-GIF (Remotion)
-
-Исходники промо-анимации [docs/promo-v1.1.5.gif](docs/promo-v1.1.5.gif) находятся в `tools/promo/` (требуется Node.js 20+):
-
-```bash
-cd tools/promo
-npm install
-npm run render:gif
-```
-
 ## Архитектура, безопасность и приватность
 
 Проект разделён на общее ядро `crates/core` (`yamusic-core`), десктопную оболочку (`src/`, `ui/`) и Android-клиент (`android/`). Подробная карта модулей приведена в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), правила сообщения об уязвимостях - в [SECURITY.md](SECURITY.md).
