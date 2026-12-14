@@ -363,8 +363,8 @@ impl Wave {
         gl.uniform_1_f32_slice(u.audio.as_ref(), &[0.0; 3]);
         gl.uniform_3_f32(u.background.as_ref(), 0.0, 0.0, 0.0);
         gl.uniform_3_f32(u.gradient.as_ref(), 0.0, 0.0, 0.0);
-        let colors: Vec<f32> = self.palette(now).iter().flatten().copied().collect();
-        gl.uniform_3_f32_slice(u.color.as_ref(), &colors);
+        let palette = self.palette(now);
+        gl.uniform_3_f32_slice(u.color.as_ref(), palette.as_flattened());
         gl.uniform_1_f32_slice(u.react.as_ref(), &[0.0; 3]);
         gl.uniform_3_f32_slice(u.rotation.as_ref(), &[-0.3, 0.3, 0.2, -0.3, -0.3, -0.2, -0.3, -0.3, 0.2]);
         gl.uniform_1_f32(u.interaction.as_ref(), 0.0);
