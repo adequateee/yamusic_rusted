@@ -60,7 +60,10 @@ impl Drop for Bar {
 
 thread_local! {
     static BAR: RefCell<Option<Bar>> = const { RefCell::new(None) };
+    static LAST_INSTALL_FAIL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
+
+const INSTALL_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Glyph {
     /// Закрашена ли точка: координаты от 0 до 1.
@@ -94,9 +97,17 @@ impl Glyph {
         unsafe {
             let color = CreateBitmap(size, size, 1, 32, bgra.as_ptr() as _);
             let mask = CreateBitmap(size, size, 1, 1, mask_bits.as_ptr() as _);
-            let icon = CreateIconIndirect(&ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color });
-            DeleteObject(color);
-            DeleteObject(mask);
+            let icon = if !color.is_null() && !mask.is_null() {
+                CreateIconIndirect(&ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color })
+            } else {
+                std::ptr::null_mut()
+            };
+            if !color.is_null() {
+                DeleteObject(color);
+            }
+            if !mask.is_null() {
+                DeleteObject(mask);
+            }
             HICON(icon)
         }
     }
@@ -120,12 +131,6 @@ impl Bar {
             b
         })
     }
-
-    fn add(&self) {
-        if let Err(e) = unsafe { self.list.ThumbBarAddButtons(HWND(self.hwnd), &self.buttons()) } {
-            log(format!("кнопки на панели задач: {e}"));
-        }
-    }
 }
 
 fn install(hwnd: RawHwnd, state: State) -> windows::core::Result<Bar> {
@@ -148,23 +153,50 @@ pub fn update(window: &slint::Window, has_track: bool, playing: bool) {
         return;
     }
     let state = State { has_track, playing };
-    BAR.with(|b| {
+    enum Action {
+        None,
+        Update(ITaskbarList3, [THUMBBUTTON; 3]),
+        Install,
+    }
+    let action = BAR.with(|b| {
         let mut b = b.borrow_mut();
         match b.as_mut().filter(|b| b.hwnd == hwnd) {
             Some(bar) if bar.state != state => {
                 bar.state = state;
-                let _ = unsafe { bar.list.ThumbBarUpdateButtons(HWND(hwnd), &bar.buttons()) };
+                Action::Update(bar.list.clone(), bar.buttons())
             }
-            Some(_) => {}
-            None => match install(hwnd, state) {
-                Ok(bar) => {
-                    bar.add();
-                    *b = Some(bar);
-                }
-                Err(e) => log(format!("кнопки на панели задач: {e}")),
-            },
+            Some(_) => Action::None,
+            None => Action::Install,
         }
     });
+    match action {
+        Action::None => {}
+        Action::Update(list, buttons) => {
+            let _ = unsafe { list.ThumbBarUpdateButtons(HWND(hwnd), &buttons) };
+        }
+        Action::Install => {
+            let throttled = LAST_INSTALL_FAIL
+                .with(|t| t.get().is_some_and(|at| at.elapsed() < INSTALL_RETRY_BACKOFF));
+            if throttled {
+                return;
+            }
+            match install(hwnd, state) {
+                Ok(bar) => {
+                    LAST_INSTALL_FAIL.with(|t| t.set(None));
+                    let list = bar.list.clone();
+                    let buttons = bar.buttons();
+                    BAR.with(|b| *b.borrow_mut() = Some(bar));
+                    if let Err(e) = unsafe { list.ThumbBarAddButtons(HWND(hwnd), &buttons) } {
+                        log(format!("кнопки на панели задач: {e}"));
+                    }
+                }
+                Err(e) => {
+                    LAST_INSTALL_FAIL.with(|t| t.set(Some(std::time::Instant::now())));
+                    log(format!("кнопки на панели задач: {e}"));
+                }
+            }
+        }
+    }
 }
 
 unsafe extern "system" fn proc(hwnd: RawHwnd, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -183,11 +215,16 @@ unsafe extern "system" fn proc(hwnd: RawHwnd, msg: u32, wp: WPARAM, lp: LPARAM, 
         }
         return 0;
     }
-    // Панель задач может прислать сообщение, пока `update` ждёт её ответа.
-    BAR.with(|b| {
-        if let Some(bar) = b.try_borrow().ok().as_ref().and_then(|b| b.as_ref()).filter(|b| msg != 0 && b.button_created == msg) {
-            bar.add();
-        }
+    // Не держим borrow BAR во время COM-вызова, чтобы избежать реентерабельного конфликта.
+    let readd = BAR.with(|b| {
+        b.try_borrow()
+            .ok()
+            .and_then(|b| b.as_ref().filter(|bar| msg != 0 && bar.button_created == msg).map(|bar| (bar.list.clone(), bar.hwnd, bar.buttons())))
     });
+    if let Some((list, bar_hwnd, buttons)) = readd {
+        if let Err(e) = list.ThumbBarAddButtons(HWND(bar_hwnd), &buttons) {
+            log(format!("кнопки на панели задач: {e}"));
+        }
+    }
     DefSubclassProc(hwnd, msg, wp, lp)
 }
