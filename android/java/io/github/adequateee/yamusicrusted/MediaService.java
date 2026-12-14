@@ -154,7 +154,13 @@ public class MediaService extends Service {
                 public void onSkipToNext() { safeAction(NEXT); }
                 public void onSkipToPrevious() { safeAction(PREV); }
                 public void onSeekTo(long pos) { safeSeek(pos); }
-                public void onCustomAction(String a, Bundle extras) { safeAction("like".equals(a) ? LIKE : DISLIKE); }
+                public void onCustomAction(String a, Bundle extras) {
+                    if ("like".equals(a)) {
+                        safeAction(LIKE);
+                    } else if ("dislike".equals(a)) {
+                        safeAction(DISLIKE);
+                    }
+                }
             });
             Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
             if (open != null) {
@@ -334,17 +340,21 @@ public class MediaService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        // Система ждёт startForeground в ответ на startForegroundService, даже если это пауза.
-        foreground();
-        if (!playing) {
-            stopForeground(STOP_FOREGROUND_DETACH);
-        }
         String a = intent == null ? null : intent.getAction();
+        int code = -1;
         if (a != null) {
             try {
-                safeAction(Integer.parseInt(a));
+                code = Integer.parseInt(a);
             } catch (NumberFormatException ignored) {
             }
+        }
+        // Система ждёт startForeground в ответ на startForegroundService, даже если это пауза.
+        foreground();
+        if (!playing && code != PLAY) {
+            stopForeground(STOP_FOREGROUND_DETACH);
+        }
+        if (code >= 0) {
+            safeAction(code);
         }
         return START_NOT_STICKY;
     }
