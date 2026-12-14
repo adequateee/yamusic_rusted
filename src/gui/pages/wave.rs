@@ -202,8 +202,11 @@ impl Ctx {
     /// Пятно и фон волны: в паузе — исходная картинка и чёрный фон, во время игры — цвета трека.
     pub(in crate::gui) fn sync_vibe(self: &Rc<Self>, playing: bool, color: Option<[u8; 3]>) {
         let key = (playing, if playing { color } else { None });
-        if self.st.borrow().vibe_key == Some(key) && self.st.borrow().blob_src.is_some() {
-            return;
+        {
+            let st = self.st.borrow();
+            if st.vibe_key == Some(key) && (st.blob_src.is_some() || st.blob_requested) {
+                return;
+            }
         }
         let ui = self.ui();
         let app = ui.global::<App>();
@@ -216,8 +219,12 @@ impl Ctx {
         app.set_vibe_edge(stops[11]);
         app.set_vibe_stops(ModelRc::from(Rc::new(VecModel::from(stops))));
         let Some(src) = self.st.borrow().blob_src.clone() else {
-            if std::mem::replace(&mut self.st.borrow_mut().blob_requested, true) {
-                return;
+            {
+                let mut st = self.st.borrow_mut();
+                st.vibe_key = Some(key);
+                if std::mem::replace(&mut st.blob_requested, true) {
+                    return;
+                }
             }
             let w = self.ui.clone();
             self.images.get(BLOB_URL, 400, move |img| {
