@@ -95,6 +95,10 @@
 - **Выделение текста и копирование обложек:** выделение мышью на любых экранах, `Ctrl+C` (включая русскую раскладку), ПКМ -> «Копировать» и «Скопировать изображение». Патчи `i-slint-core` и `i-slint-compiler` вынесены в [yamusic-slint-patch](https://github.com/adequateee/yamusic-slint-patch) и подключены через `[patch.crates-io]`.
 - **Система и оформление:** светлая и тёмная темы, Acrylic-фон на Windows 11, режим «Лёгкий» без анимаций, горячие клавиши, регулировка громкости колесом мыши, мини-плеер, полноэкранный плеер с очередью и синхронным текстом, Discord Rich Presence, SMTC и трей (Windows), MPRIS D-Bus (Linux), локализация (`ru`, `en`, `uz`, `kk`), автообновление из релизов `adequateee/yamusic_rusted` с проверкой `SHA-256`.
 
+### Мод «Kitsune Radio» для GTA VI
+
+Отдельный мод [GTA-VI-Yandex-Radio](https://github.com/adequateee/GTA-VI-Yandex-Radio) добавляет станцию **«Kitsune Radio»** прямо на колесо радио в GTA VI (сборка `1.0.2.1` под `larp` / `VISE` / `ViceASI`) и из коробки подключается к `yamusic_rusted.exe` через Windows SMTC: звук идёт через игровой аудиодвижок машины с нормализацией громкости к `-14 LUFS`, на колесо выводятся название, исполнители и обложка трека, а настройки (включая транслитерацию кириллицы) задаются через `vi_radio.toml`.
+
 ## Сборка из исходников
 
 Требуется **Rust 1.92+** (`rustup update stable`).
@@ -161,4 +165,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\android\build.ps1 -Abi arm
 - **Two sources in one window:** Yandex / VK switcher, QR-code VK ID login (+ 6-digit OTP) with no embedded browser, endless **VK Mix**, VK Overview & search history, VK/Yandex lyrics, missing VK cover lookup (`Yandex -> Deezer -> iTunes`), and local track downloads for both Yandex Music (MP3/FLAC with tags) and VK Music (MP3 ID3 / HLS AAC).
 - **6-stem separation (HTDemucs 6s, experimental):** live 6-channel mixer (`Vocals`, `Drums`, `Bass`, `Guitar`, `Piano`, `Other`) with `Solo`/`Mute`, quick presets (`All`, `Karaoke`, `Acapella`, `No Drums`), WAV export, and on-demand SHA-256-verified downloads of the `59 MB` FP16 ONNX model + ONNX Runtime (DirectML GPU on Windows x64, CPU on Linux).
 - **Local DSP audio analyzer & text selection:** background BPM (4-level Daubechies D4 DWT + autocorrelation), musical key (Krumhansl-Schmuckler), 12-bin chromagram, plus full-window native text selection and image copy via `adequateee/yamusic-slint-patch`.
+- **GTA VI Kitsune Radio mod:** companion mod [GTA-VI-Yandex-Radio](https://github.com/adequateee/GTA-VI-Yandex-Radio) integrates `yamusic_rusted.exe` into GTA VI's radio wheel via Windows SMTC (`larp` / `VISE` / `ViceASI`) with in-game car audio, `-14 LUFS` loudness normalization, track metadata, and cover art.
 - **Requirements & license:** a Yandex account is required for initial login (Yandex Plus for full Yandex tracks). Licensed under [GNU GPL-3.0-only](LICENSE). Not affiliated with Yandex or VK.
