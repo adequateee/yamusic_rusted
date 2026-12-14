@@ -62,7 +62,7 @@ fn disk_path(url: &str) -> PathBuf {
     covers_cache_dir().join(shard).join(hex)
 }
 
-pub(crate) fn disk_read(url: &str) -> Option<Vec<u8>> {
+pub fn disk_read(url: &str) -> Option<Vec<u8>> {
     if !disk_cache_enabled() {
         return None;
     }
@@ -75,7 +75,7 @@ pub(crate) fn disk_read(url: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-pub(crate) fn disk_write(url: &str, bytes: &[u8]) {
+pub fn disk_write(url: &str, bytes: &[u8]) {
     if !disk_cache_enabled() || bytes.is_empty() {
         return;
     }

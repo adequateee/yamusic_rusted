@@ -6,7 +6,7 @@ use crate::config::log;
 use crate::player::{Player, Shared};
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::{factory, Interface, GUID, HSTRING, PCWSTR};
 use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
@@ -16,7 +16,9 @@ use windows::Media::{
     SystemMediaTransportControlsButtonPressedEventArgs,
     SystemMediaTransportControlsTimelineProperties,
 };
-use windows::Storage::Streams::RandomAccessStreamReference;
+use windows::Storage::Streams::{
+    DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference,
+};
 use windows::Win32::Foundation::{HWND, PROPERTYKEY};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
@@ -243,9 +245,11 @@ fn run(
 
     let mut last_track: Option<String> = None;
     let mut last_cover: Option<String> = None;
+    let mut cover_stream_applied: Option<String> = None;
     let mut last_status: Option<MediaPlaybackStatus> = None;
     let mut last_duration: f32 = 0.0;
     let mut last_pos: Option<(Instant, f32)> = None;
+    let cover_fetcher = CoverFetcher::new();
 
     loop {
         pump_messages();
@@ -263,9 +267,22 @@ fn run(
                 last_duration = 0.0;
                 last_pos = None;
             }
-            update_metadata(&smtc, s.track.as_ref(), cover.as_deref());
+            let cached_bytes = cover.as_deref().and_then(|u| cover_fetcher.get_or_request(u));
+            if cached_bytes.is_some() {
+                cover_stream_applied = cover.clone();
+            } else {
+                cover_stream_applied = None;
+            }
+            update_metadata(&smtc, s.track.as_ref(), cover.as_deref(), cached_bytes.as_deref());
             last_track = id;
-            last_cover = cover;
+            last_cover = cover.clone();
+        } else if let Some(ref url) = cover {
+            if cover_stream_applied.as_deref() != Some(url.as_str()) {
+                if let Some(bytes) = cover_fetcher.take_ready(url) {
+                    update_metadata(&smtc, s.track.as_ref(), Some(url.as_str()), Some(&bytes));
+                    cover_stream_applied = Some(url.clone());
+                }
+            }
         }
 
         let st = playback_status(&s);
@@ -319,7 +336,12 @@ fn smtc_cover_url(t: &Track) -> Option<String> {
         .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
 }
 
-fn update_metadata(smtc: &SystemMediaTransportControls, track: Option<&Track>, cover_url: Option<&str>) {
+fn update_metadata(
+    smtc: &SystemMediaTransportControls,
+    track: Option<&Track>,
+    cover_url: Option<&str>,
+    cover_bytes: Option<&[u8]>,
+) {
     let Ok(updater) = smtc.DisplayUpdater() else { return };
     let _ = updater.ClearAll();
     let Some(t) = track else {
@@ -339,14 +361,126 @@ fn update_metadata(smtc: &SystemMediaTransportControls, track: Option<&Track>, c
             let _ = music.SetAlbumTitle(&HSTRING::from(&t.album_title));
         }
     }
-    if let Some(url) = cover_url {
-        if let Ok(uri) = Uri::CreateUri(&HSTRING::from(url)) {
-            if let Ok(thumb) = RandomAccessStreamReference::CreateFromUri(&uri) {
-                let _ = updater.SetThumbnail(&thumb);
+    let mut thumb_set = false;
+    if let Some(bytes) = cover_bytes {
+        if let Ok(thumb) = thumbnail_from_bytes(bytes) {
+            if updater.SetThumbnail(&thumb).is_ok() {
+                thumb_set = true;
+            }
+        }
+    }
+    if !thumb_set {
+        if let Some(url) = cover_url {
+            if let Ok(uri) = Uri::CreateUri(&HSTRING::from(url)) {
+                if let Ok(thumb) = RandomAccessStreamReference::CreateFromUri(&uri) {
+                    let _ = updater.SetThumbnail(&thumb);
+                }
             }
         }
     }
     let _ = updater.Update();
+}
+
+fn thumbnail_from_bytes(bytes: &[u8]) -> windows::core::Result<RandomAccessStreamReference> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(bytes)?;
+    writer.StoreAsync()?.join()?;
+    writer.FlushAsync()?.join()?;
+    writer.DetachStream()?;
+    stream.Seek(0)?;
+    RandomAccessStreamReference::CreateFromStream(&stream)
+}
+
+/// Проверяет, что обложка в формате JPEG или PNG (которые гарантированно декодирует Windows WIC).
+/// Если пришёл WebP или другой формат — перекодирует в PNG.
+fn ensure_wic_compatible(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.len() < 8 {
+        return None;
+    }
+    let is_jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+    let is_png = bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    if is_jpeg || is_png {
+        return Some(bytes);
+    }
+    let img = image::load_from_memory(&bytes).ok()?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+type ReadyCover = Arc<Mutex<Option<(String, Vec<u8>)>>>;
+
+struct CoverFetcher {
+    http: Option<reqwest::blocking::Client>,
+    in_flight: Arc<Mutex<Option<String>>>,
+    ready: ReadyCover,
+}
+
+impl CoverFetcher {
+    fn new() -> Self {
+        let http = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .ok();
+        Self {
+            http,
+            in_flight: Arc::new(Mutex::new(None)),
+            ready: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Берёт обложку из дискового кэша мгновенно, иначе ставит фоновую загрузку без блокировки SMTC.
+    fn get_or_request(&self, url: &str) -> Option<Vec<u8>> {
+        if let Some(bytes) = yamusic_core::data::images::disk_read(url) {
+            if let Some(norm) = ensure_wic_compatible(bytes) {
+                return Some(norm);
+            }
+        }
+        let http = self.http.clone()?;
+        {
+            let mut cur = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+            if cur.as_deref() == Some(url) {
+                return None;
+            }
+            *cur = Some(url.to_string());
+        }
+        let url_owned = url.to_string();
+        let in_flight = self.in_flight.clone();
+        let ready = self.ready.clone();
+        let _ = std::thread::Builder::new().name("smtc-cover".into()).spawn(move || {
+            let downloaded = http
+                .get(&url_owned)
+                .send()
+                .and_then(|r| r.error_for_status())
+                .and_then(|r| r.bytes())
+                .ok()
+                .map(|b| b.to_vec());
+            if let Some(raw) = downloaded {
+                yamusic_core::data::images::disk_write(&url_owned, &raw);
+                if let Some(norm) = ensure_wic_compatible(raw) {
+                    let still_wanted = in_flight
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_deref()
+                        == Some(url_owned.as_str());
+                    if still_wanted {
+                        *ready.lock().unwrap_or_else(|e| e.into_inner()) = Some((url_owned, norm));
+                    }
+                }
+            }
+        });
+        None
+    }
+
+    fn take_ready(&self, url: &str) -> Option<Vec<u8>> {
+        let mut guard = self.ready.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_some_and(|(u, _)| u == url) {
+            guard.take().map(|(_, b)| b)
+        } else {
+            None
+        }
+    }
 }
 
 fn update_timeline(smtc: &SystemMediaTransportControls, position: f32, duration: f32) {
@@ -363,4 +497,23 @@ fn update_timeline(smtc: &SystemMediaTransportControls, position: f32, duration:
 
 fn ticks(secs: f32) -> TimeSpan {
     TimeSpan { Duration: (secs.max(0.0) as f64 * 10_000_000.0) as i64 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_wic_compatible;
+
+    #[test]
+    fn jpeg_and_png_pass_through_unchanged() {
+        let jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F'];
+        assert_eq!(ensure_wic_compatible(jpg.clone()), Some(jpg));
+        let png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0];
+        assert_eq!(ensure_wic_compatible(png.clone()), Some(png));
+    }
+
+    #[test]
+    fn rejects_empty_or_garbage_bytes() {
+        assert_eq!(ensure_wic_compatible(vec![]), None);
+        assert_eq!(ensure_wic_compatible(b"not an image at all".to_vec()), None);
+    }
 }
