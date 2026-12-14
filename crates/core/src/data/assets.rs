@@ -23,6 +23,9 @@ fn asar_path() -> Option<PathBuf> {
     Some(PathBuf::from(local).join("Programs").join("YandexMusic").join("resources").join("app.asar"))
 }
 
+const MAX_ASAR_JSON: usize = 64 * 1024 * 1024;
+const MAX_ASAR_ENTRY: usize = 128 * 1024 * 1024;
+
 impl Asar {
     pub fn open() -> Option<Asar> {
         let mut file = File::open(asar_path()?).ok()?;
@@ -30,10 +33,14 @@ impl Asar {
         file.read_exact(&mut head).ok()?;
         let u = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap());
         let (header_size, json_len) = (u(4) as u64, u(12) as usize);
+        if json_len > MAX_ASAR_JSON {
+            return None;
+        }
+        let base = 8u64.checked_add(header_size)?;
         let mut json = vec![0u8; json_len];
         file.read_exact(&mut json).ok()?;
         let index = serde_json::from_slice(&json).ok()?;
-        Some(Asar { file, base: 8 + header_size, index })
+        Some(Asar { file, base, index })
     }
 
     /// Имена файлов в папке архива.
@@ -55,9 +62,11 @@ impl Asar {
             node = node.get("files")?.get(part)?;
         }
         let offset: u64 = node.get("offset")?.as_str()?.parse().ok()?;
-        let size = (node.get("size")?.as_u64()? as usize).min(n);
+        let raw_size = node.get("size")?.as_u64()?;
+        let size = usize::try_from(raw_size).ok()?.min(n).min(MAX_ASAR_ENTRY);
         let mut buf = vec![0u8; size];
-        self.file.seek(SeekFrom::Start(self.base + offset)).ok()?;
+        let pos = self.base.checked_add(offset)?;
+        self.file.seek(SeekFrom::Start(pos)).ok()?;
         self.file.read_exact(&mut buf).ok()?;
         Some(buf)
     }
@@ -68,9 +77,13 @@ impl Asar {
             node = node.get("files")?.get(part)?;
         }
         let offset: u64 = node.get("offset")?.as_str()?.parse().ok()?;
-        let size = node.get("size")?.as_u64()? as usize;
+        let size = usize::try_from(node.get("size")?.as_u64()?).ok()?;
+        if size > MAX_ASAR_ENTRY {
+            return None;
+        }
         let mut buf = vec![0u8; size];
-        self.file.seek(SeekFrom::Start(self.base + offset)).ok()?;
+        let pos = self.base.checked_add(offset)?;
+        self.file.seek(SeekFrom::Start(pos)).ok()?;
         self.file.read_exact(&mut buf).ok()?;
         Some(buf)
     }
@@ -321,12 +334,29 @@ impl Sprite {
         for _ in 0..64 {
             let Some(rel) = body[cursor..].find("var(--") else { break };
             let at = cursor + rel;
-            let end = at + body[at..].find(')')?;
+            let mut depth = 0usize;
+            let mut end = None;
+            for (off, ch) in body[at + 3..].char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            end = Some(at + 3 + off);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let end = end?;
             let inner = &body[at + 4..end];
             let (name, fallback) = inner.split_once(',').unwrap_or((inner, "#000"));
             let value = vars.get(name.trim()).copied().unwrap_or(fallback.trim()).to_string();
             body.replace_range(at..=end, &value);
-            cursor = at + value.len();
+            if !value.contains("var(--") {
+                cursor = at + value.len();
+            }
         }
         // Заливка корня — как у символа: без атрибута путь заливается чёрным, как в браузере.
         let fill = if head.contains("fill=\"none\"") { " fill=\"none\"" } else { "" };
@@ -358,7 +388,11 @@ mod tests {
         };
         assert!(s.svg("self", &HashMap::new()).is_none());
         let svg = s.svg("nest", &HashMap::new()).unwrap();
-        assert!(svg.contains("<path"));
+        assert!(svg.contains("fill=\"#000\""));
+        let mut vars = HashMap::new();
+        vars.insert("--b", "#123456");
+        let svg = s.svg("nest", &vars).unwrap();
+        assert!(svg.contains("fill=\"#123456\""));
         assert!(s.element_by_id("g1").unwrap().ends_with("</g></g>"));
 
         let mut bad_woff = vec![0u8; 44];
