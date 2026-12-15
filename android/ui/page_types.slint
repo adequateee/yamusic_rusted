@@ -1,0 +1,134 @@
+// Типы моделей и глобальное состояние светлых страниц Android.
+
+import { Icons } from "common.slint";
+
+export struct PCard {
+    title: string,
+    subtitle: string,
+    sub2: string,
+    cover: image,
+    cover2: image,
+    round: bool,
+    explicit: bool,
+    bg: color,
+    fg: color,
+    month: string,
+    day: string,
+    weekday: string,
+}
+
+export struct PRow {
+    id: string,
+    title: string,
+    subtitle: string,
+    cover: image,
+    explicit: bool,
+    pos: string,
+}
+
+export struct PBlock {
+    kind: int,
+    title: string,
+    subtitle: string,
+    more: bool,
+    cards: [PCard],
+    rows: [PRow],
+    chips: [string],
+    chip: int,
+    image: image,
+    text: string,
+    bg: color,
+    liked: bool,
+    disliked: bool,
+}
+
+export struct PPage {
+    title: string,
+    // Шапка прозрачная поверх фото (исполнитель), название появляется при прокрутке.
+    overlay: bool,
+    // Вместо названия поле поиска.
+    search: bool,
+    has-search: bool,
+    has-vk-toggle: bool,
+    has-profile: bool,
+    // Корень вкладки: без стрелки назад.
+    root: bool,
+    loading: bool,
+    error: string,
+    blocks: [PBlock],
+}
+
+export global Pages {
+    in property <PPage> page;
+    in property <bool> shown;
+    in-out property <length> scroll;
+    in-out property <string> query;
+    callback card(int, int);
+    callback track(int, int);
+    // Блок появился на экране: пора грузить его картинки.
+    callback appeared(int);
+    callback more(int);
+    callback chip(int, int);
+    // Кнопки шапок: блок и номер кнопки.
+    callback action(int, int);
+    callback back();
+    callback open-search();
+    callback search-edited(string);
+    callback search-submit(string);
+    callback show-keyboard();
+    callback hide-keyboard();
+
+    in-out property <bool> viewer-open;
+    in property <image> viewer;
+    in property <string> viewer-title;
+    in property <string> viewer-artist;
+    in property <string> viewer-year;
+    in property <color> viewer-bg: #555;
+
+    in-out property <bool> menu-open;
+    in-out property <bool> pick-open;
+    in property <PRow> menu-track;
+    in property <string> menu-duration;
+    in property <bool> menu-liked;
+    callback menu(int, int);
+    // 0 волна по треку, 1 лайк, 2 следующим, 3 в очередь, 4 поделиться, 6 альбом, 7 исполнитель, 8 дизлайк.
+    callback menu-action(int);
+    callback pick(int);
+
+    in-out property <bool> artists-open;
+    in property <[string]> artist-names;
+    callback pick-artist(int);
+}
+
+// Номера видов блоков, те же в pages.rs.
+export global K {
+    out property <int> cards: 1;
+    out property <int> artists: 2;
+    out property <int> tracks: 3;
+    out property <int> pair: 4;
+    out property <int> promo: 5;
+    out property <int> vibes: 6;
+    out property <int> wave: 7;
+    out property <int> concerts: 8;
+    out property <int> shortcuts: 9;
+    out property <int> link: 10;
+    out property <int> about: 11;
+    out property <int> tiles: 12;
+    out property <int> mixes: 13;
+    out property <int> chips: 14;
+    out property <int> suggest: 15;
+    out property <int> artist-head: 16;
+    out property <int> list-head: 17;
+    out property <int> play: 18;
+    out property <int> banners: 19;
+    out property <int> grid: 20;
+    out property <int> text: 21;
+    out property <int> likes-head: 22;
+    out property <int> rows: 23;
+    out property <int> empty: 24;
+    out property <int> heading: 25;
+    out property <int> album-head: 26;
+    out property <int> numbered: 27;
+    out property <int> releases: 28;
+}
+

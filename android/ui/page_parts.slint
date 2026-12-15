@@ -1,0 +1,625 @@
+// Переиспользуемые компоненты шапок, рядов, треков и сеток для страниц Android.
+
+import { Icons, Now, Cover, T } from "common.slint";
+import { PCard, PRow, PBlock, Pages } from "page_types.slint";
+
+export component Heading inherits Rectangle {
+    in property <string> text;
+    in property <bool> more;
+    in property <bool> centered;
+    in property <Icons> icons;
+    callback clicked();
+    height: 56px;
+    HorizontalLayout {
+        x: 16px;
+        y: 16px;
+        width: root.width - 32px;
+        height: 32px;
+        alignment: root.centered ? LayoutAlignment.center : LayoutAlignment.start;
+        spacing: 4px;
+        Text {
+            text: root.text;
+            color: T.fg;
+            font-family: T.display-font;
+            font-weight: 800;
+            font-size: 24px;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: root.width - 60px;
+        }
+        if root.more: Image {
+            y: 6px;
+            width: 20px;
+            height: 20px;
+            source: root.icons.arrow-right;
+            colorize: T.fg;
+        }
+    }
+    TouchArea {
+        enabled: root.more;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Ряд карточек с прокруткой вбок.
+export component CardsRow inherits Flickable {
+    in property <[PCard]> cards;
+    in property <length> size: 140px;
+    in property <bool> round;
+    in property <bool> center;
+    callback clicked(int);
+    height: self.size + (self.center ? 54px : 58px);
+    content-width: 16px + self.cards.length * (self.size + 12px) + 4px;
+    for c[i] in root.cards: Rectangle {
+        x: 16px + i * (root.size + 12px);
+        width: root.size;
+        Cover {
+            y: 0;
+            width: root.size;
+            height: root.size;
+            radius: c.round || root.round ? root.size / 2 : 8px;
+            source: c.cover;
+        }
+        Text {
+            y: root.size + 8px;
+            width: root.size;
+            text: c.title;
+            color: T.fg;
+            font-size: 15px;
+            font-weight: 500;
+            overflow: elide;
+            horizontal-alignment: (root.center || c.round) ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+        }
+        Text {
+            y: root.size + 28px;
+            width: root.size;
+            text: c.subtitle;
+            color: T.fg.with-alpha(0.50);
+            font-size: 13px;
+            overflow: elide;
+            horizontal-alignment: (root.center || c.round) ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+        }
+        TouchArea {
+            clicked => { root.clicked(i); }
+        }
+    }
+}
+
+export component TrackLine inherits Rectangle {
+    in property <PRow> item;
+    in property <bool> plain;
+    in property <Icons> icons;
+    callback clicked();
+    callback menu();
+    height: 76px;
+    property <bool> current: root.item.id != "" && root.item.id == Now.track-id;
+    background: ta.pressed ? T.fg.with-alpha(0.08) : self.current ? T.card : transparent;
+    if root.item.pos != "": Text {
+        x: root.plain ? 16px : 8px;
+        width: root.plain ? 32px : 24px;
+        height: parent.height;
+        text: root.item.pos;
+        color: T.fg;
+        font-size: 15px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    property <length> left: root.plain ? -12px : root.item.pos != "" ? 36px : 16px;
+    if !root.plain: Cover {
+        x: root.left;
+        y: 12px;
+        width: 52px;
+        height: 52px;
+        source: root.item.cover;
+    }
+    if root.current && !root.plain: Rectangle {
+        x: root.left + 22px;
+        y: 34px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: #ffdb4d;
+    }
+    HorizontalLayout {
+        x: root.left + 64px;
+        y: root.item.subtitle == "" ? 27px : 16px;
+        width: root.width - root.left - 64px - 48px;
+        height: 22px;
+        spacing: 4px;
+        alignment: start;
+        Text {
+            text: root.item.title;
+            color: T.fg;
+            font-size: 17px;
+            font-weight: 500;
+            overflow: elide;
+        }
+        if root.item.explicit: Image {
+            y: 3px;
+            width: 16px;
+            height: 16px;
+            source: root.icons.explicit;
+            colorize: T.fg.with-alpha(0.50);
+        }
+    }
+    Text {
+        x: root.left + 64px;
+        y: 40px;
+        width: root.width - root.left - 64px - 48px;
+        text: root.item.subtitle;
+        color: T.fg.with-alpha(0.50);
+        font-size: 14px;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Rectangle {
+        x: root.width - 52px;
+        width: 48px;
+        height: 48px;
+        y: (root.height - self.height) / 2;
+        border-radius: 24px;
+        background: more-ta.pressed ? T.fg.with-alpha(0.10) : transparent;
+        Image {
+            width: 24px;
+            height: 24px;
+            source: root.icons.more;
+            colorize: T.fg.with-alpha(0.40);
+        }
+        more-ta := TouchArea {
+            clicked => { root.menu(); }
+        }
+    }
+}
+
+export component RoundButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <color> fill: #ffffff33;
+    in property <color> tint: #fff;
+    in property <color> label-color: #fff;
+    callback clicked();
+    width: 96px;
+    height: 100px;
+    opacity: ta.pressed ? 0.8 : 1;
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        width: 64px;
+        height: 64px;
+        y: 0;
+        border-radius: 32px;
+        background: ta.pressed ? root.fill.darker(0.15) : root.fill;
+        Image {
+            width: 28px;
+            height: 28px;
+            source: root.icon;
+            colorize: root.tint;
+        }
+    }
+    Text {
+        y: 72px;
+        width: root.width;
+        text: root.label;
+        color: root.label-color;
+        font-size: 14px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Шапка исполнителя: фото на всю ширину, имя, слушатели и три кнопки.
+export component ArtistHead inherits Rectangle {
+    in property <PBlock> block;
+    in property <Icons> icons;
+    callback action(int);
+    height: min(self.width * 1.39, 580px);
+    clip: true;
+    background: root.block.bg;
+    Image {
+        width: root.width;
+        height: root.height;
+        source: root.block.image;
+        image-fit: cover;
+    }
+    Rectangle {
+        y: root.height * 0.45;
+        height: root.height * 0.55;
+        background: @linear-gradient(180deg, root.block.bg.transparentize(1) 0%, root.block.bg.transparentize(0.25) 45%, root.block.bg 100%);
+    }
+    Text {
+        x: 16px;
+        y: root.height - 186px;
+        width: root.width - 32px;
+        text: root.block.title;
+        color: #fff;
+        font-family: "YS Music Headline";
+        font-weight: 900;
+        font-size: 40px;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    if root.block.subtitle != "": HorizontalLayout {
+        y: root.height - 136px;
+        height: 20px;
+        alignment: center;
+        spacing: 6px;
+        Image {
+            y: 2px;
+            width: 16px;
+            height: 16px;
+            source: root.icons.listeners;
+            colorize: #fff;
+        }
+        Text {
+            text: root.block.subtitle;
+            color: #fff;
+            font-size: 15px;
+            font-weight: 500;
+        }
+    }
+    property <length> btn-w: min(92px, max(64px, (root.width - 28px) / 4));
+    HorizontalLayout {
+        y: root.height - 108px;
+        height: 100px;
+        alignment: center;
+        spacing: 4px;
+        RoundButton {
+            width: root.btn-w;
+            icon: root.block.liked ? root.icons.liked : root.icons.like;
+            tint: root.block.liked ? #ff0 : #fff;
+            label: root.block.text;
+            clicked => { root.action(0); }
+        }
+        RoundButton {
+            width: root.btn-w;
+            icon: root.icons.trailer;
+            label: "Трейлер";
+            clicked => { root.action(1); }
+        }
+        RoundButton {
+            width: root.btn-w;
+            icon: root.icons.play;
+            fill: #ff0;
+            tint: #000;
+            label: "Слушать";
+            clicked => { root.action(2); }
+        }
+        RoundButton {
+            width: root.btn-w;
+            icon: root.icons.share;
+            fill: #ffffff33;
+            tint: #fffbe6;
+            label-color: #fffbe6;
+            label: "Поделиться";
+            clicked => { root.action(3); }
+        }
+    }
+}
+
+// Шапка альбома на цвете обложки, как у оригинала.
+export component AlbumHead inherits Rectangle {
+    in property <PBlock> block;
+    in property <Icons> icons;
+    callback action(int);
+    height: 532px;
+    clip: true;
+    background: root.block.bg;
+    TouchArea {
+        x: (root.width - 238px) / 2;
+        y: 96px;
+        width: 238px;
+        height: 238px;
+        Cover {
+            radius: 8px;
+            source: root.block.image;
+        }
+        clicked => { root.action(4); }
+    }
+    Text {
+        x: 16px;
+        y: 344px;
+        width: root.width - 32px;
+        text: root.block.title;
+        color: #fffbe6;
+        font-family: T.display-font;
+        font-weight: 800;
+        font-size: 30px;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        x: 16px;
+        y: 388px;
+        width: max(0px, root.width - 32px);
+        height: 24px;
+        alignment: center;
+        spacing: 8px;
+        if root.block.cards.length > 0: Cover {
+            width: 24px;
+            height: 24px;
+            radius: 12px;
+            source: root.block.cards[0].cover;
+        }
+        Text {
+            text: root.block.subtitle;
+            color: #fffbe6;
+            font-size: 16px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    TouchArea {
+        x: 40px;
+        y: 384px;
+        width: root.width - 80px;
+        height: 32px;
+        clicked => { root.action(5); }
+    }
+    property <length> btn-w: min(92px, max(64px, (root.width - 28px) / 4));
+    HorizontalLayout {
+        y: 428px;
+        height: 100px;
+        alignment: center;
+        spacing: 4px;
+        RoundButton {
+            width: root.btn-w;
+            icon: root.icons.download;
+            fill: #ffffff33;
+            tint: #fffbe6;
+            label-color: #fffbe6;
+            label: "Скачать";
+            clicked => { root.action(6); }
+        }
+        RoundButton {
+            width: root.btn-w;
+            icon: root.block.liked ? root.icons.liked : root.icons.like;
+            fill: #ffffff33;
+            tint: #fffbe6;
+            label-color: #fffbe6;
+            label: root.block.text;
+            clicked => { root.action(0); }
+        }
+        RoundButton {
+            width: root.btn-w;
+            icon: root.icons.play;
+            fill: #ff0;
+            tint: #000;
+            label-color: #fffbe6;
+            label: "Слушать";
+            clicked => { root.action(2); }
+        }
+        RoundButton {
+            width: root.btn-w;
+            icon: root.icons.share;
+            fill: #ffffff33;
+            tint: #fffbe6;
+            label-color: #fffbe6;
+            label: "Поделиться";
+            clicked => { root.action(3); }
+        }
+    }
+}
+
+// Шапка плейлиста: обложка, название, автор и кнопки.
+export component ListHead inherits Rectangle {
+    in property <PBlock> block;
+    in property <Icons> icons;
+    callback action(int);
+    height: 468px;
+    Cover {
+        x: (root.width - 240px) / 2;
+        y: 8px;
+        width: 240px;
+        height: 240px;
+        radius: 12px;
+        source: root.block.image;
+    }
+    Text {
+        x: 16px;
+        y: 260px;
+        width: root.width - 32px;
+        height: 64px;
+        text: root.block.title;
+        color: T.fg;
+        font-family: T.display-font;
+        font-weight: 800;
+        font-size: 26px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: 16px;
+        y: 328px;
+        width: root.width - 32px;
+        text: root.block.subtitle;
+        color: T.fg.with-alpha(0.50);
+        font-size: 15px;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        y: 358px;
+        height: 100px;
+        alignment: center;
+        spacing: 24px;
+        RoundButton {
+            icon: root.block.liked ? root.icons.liked : root.icons.like;
+            fill: T.card;
+            tint: root.block.liked ? #f5c400 : T.fg;
+            label-color: T.fg.with-alpha(0.50);
+            label: root.block.text;
+            clicked => { root.action(0); }
+        }
+        RoundButton {
+            icon: root.icons.play;
+            fill: #ff0;
+            tint: #000;
+            label-color: T.fg.with-alpha(0.50);
+            label: "Слушать";
+            clicked => { root.action(2); }
+        }
+        RoundButton {
+            icon: root.icons.share;
+            fill: T.card;
+            tint: T.fg;
+            label-color: T.fg.with-alpha(0.50);
+            label: "Поделиться";
+            clicked => { root.action(3); }
+        }
+    }
+}
+
+export component Chips inherits Flickable {
+    in property <[string]> chips;
+    in property <int> chip;
+    callback clicked(int);
+    height: 52px;
+    content-width: chips-row.preferred-width;
+    chips-row := HorizontalLayout {
+        y: 6px;
+        height: 40px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: start;
+        for c[i] in root.chips: Rectangle {
+            border-radius: 20px;
+            background: i == root.chip ? T.bg : T.card;
+            border-width: i == root.chip ? 2px : 0;
+            border-color: T.fg;
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                Text {
+                    text: c;
+                    color: T.fg;
+                    font-size: 15px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea {
+                clicked => { root.clicked(i); }
+            }
+        }
+    }
+}
+
+// Сетка обложек.
+export component Grid inherits Rectangle {
+    in property <[PCard]> cards;
+    in property <int> columns: 2;
+    callback clicked(int);
+    property <length> cell: (self.width - 32px - (self.columns - 1) * 12px) / self.columns;
+    height: ceil(self.cards.length / self.columns) * (self.cell + 64px);
+    for c[i] in root.cards: Rectangle {
+        x: 16px + mod(i, root.columns) * (root.cell + 12px);
+        y: floor(i / root.columns) * (root.cell + 64px);
+        width: root.cell;
+        height: root.cell + 56px;
+        Cover {
+            x: 0;
+            y: 0;
+            width: root.cell;
+            height: root.cell;
+            radius: c.round ? root.cell / 2 : 8px;
+            source: c.cover;
+        }
+        Text {
+            y: root.cell + 8px;
+            width: root.cell;
+            text: c.title;
+            color: T.fg;
+            font-size: 15px;
+            font-weight: 500;
+            overflow: elide;
+            horizontal-alignment: c.round ? center : left;
+        }
+        if !c.round: Text {
+            y: root.cell + 28px;
+            width: root.cell;
+            text: c.subtitle;
+            color: T.fg.with-alpha(0.50);
+            font-size: 13px;
+            overflow: elide;
+        }
+        TouchArea {
+            clicked => { root.clicked(i); }
+        }
+    }
+}
+
+// Концерты: высокие карточки с датой.
+export component ConcertGrid inherits Rectangle {
+    in property <[PCard]> cards;
+    in property <int> columns: 2;
+    callback clicked(int);
+    property <length> cell: (self.width - 32px - (self.columns - 1) * 12px) / self.columns;
+    property <length> h: self.cell * 1.4;
+    height: ceil(self.cards.length / self.columns) * (self.h + 88px);
+    for c[i] in root.cards: Rectangle {
+        x: 16px + mod(i, root.columns) * (root.cell + 12px);
+        y: floor(i / root.columns) * (root.h + 88px);
+        width: root.cell;
+        height: root.h + 80px;
+        Cover {
+            y: 0;
+            width: root.cell;
+            height: root.h;
+            radius: 12px;
+            source: c.cover;
+        }
+        Rectangle {
+            x: 12px;
+            y: root.h - 96px;
+            width: 64px;
+            height: 84px;
+            border-radius: 8px;
+            background: #ffe033;
+            VerticalLayout {
+                alignment: center;
+                Text { text: c.month; color: #000; font-size: 14px; horizontal-alignment: center; }
+                Text { text: c.day; color: #000; font-size: 30px; font-weight: 800; font-family: T.display-font; horizontal-alignment: center; }
+                Text { text: c.weekday; color: #000; font-size: 14px; horizontal-alignment: center; }
+            }
+        }
+        Text {
+            y: root.h + 8px;
+            width: root.cell;
+            text: c.title;
+            color: T.fg;
+            font-size: 17px;
+            font-weight: 500;
+            overflow: elide;
+        }
+        Text {
+            y: root.h + 32px;
+            width: root.cell;
+            text: c.subtitle;
+            color: T.fg.with-alpha(0.50);
+            font-size: 14px;
+            overflow: elide;
+        }
+        Text {
+            y: root.h + 52px;
+            width: root.cell;
+            text: c.sub2;
+            color: T.fg.with-alpha(0.50);
+            font-size: 14px;
+            overflow: elide;
+        }
+        TouchArea {
+            clicked => { root.clicked(i); }
+        }
+    }
+}
+

@@ -1,0 +1,872 @@
+// Отображение блока страницы по его виду (global K).
+
+import { Icons, Now, Cover, T } from "common.slint";
+import { PCard, PRow, PBlock, Pages, K } from "page_types.slint";
+import { Heading, CardsRow, TrackLine, RoundButton, ArtistHead, AlbumHead, ListHead, Chips, Grid, ConcertGrid } from "page_parts.slint";
+
+export component BlockView inherits Rectangle {
+    in property <PBlock> block;
+    in property <int> index;
+    in property <Icons> icons;
+    property <int> kind: root.block.kind;
+    property <bool> has-heading: root.block.title != "" && root.kind != K.artist-head && root.kind != K.album-head && root.kind != K.list-head && root.kind != K.likes-head && root.kind != K.wave && root.kind != K.link && root.kind != K.about && root.kind != K.text && root.kind != K.empty && root.kind != K.vibes;
+    property <length> head-h: root.has-heading ? 56px : 0;
+    // У волн вкладки в одной строке с заголовком.
+    property <length> top: root.kind == K.vibes ? 56px : root.head-h + (root.block.chips.length > 0 && root.kind != K.chips ? 52px : 0);
+    property <int> columns: clamp(floor((root.width - 20px) / 160px), 2, 6);
+    property <length> cell: (root.width - 32px - (root.columns - 1) * 12px) / root.columns;
+    property <int> card-rows: ceil(root.block.cards.length / root.columns);
+    property <int> pairs: ceil(max(root.block.cards.length, root.block.rows.length) / 2);
+    property <length> card-w: min(max(0px, root.width - 32px), 460px);
+    property <length> rel-w: min(max(0px, root.width - 24px), 460px);
+    property <length> body:
+        root.kind == K.cards ? 198px
+        : root.kind == K.artists ? 194px
+        : root.kind == K.mixes ? 150px
+        : root.kind == K.tracks || root.kind == K.numbered ? root.block.rows.length * 76px
+        : root.kind == K.album-head ? 532px
+        : root.kind == K.releases ? max(0px, root.rel-w - 16px) + 52px
+        : root.kind == K.rows ? root.block.cards.length * 76px
+        : root.kind == K.pair ? 84px
+        : root.kind == K.promo ? root.card-w * 0.56 + 64px
+        : root.kind == K.vibes ? 88px
+        : root.kind == K.chips ? 52px
+        : root.kind == K.wave ? 104px
+        : root.kind == K.concerts ? root.card-rows * (root.cell * 1.4 + 88px)
+        : root.kind == K.shortcuts ? 112px
+        : root.kind == K.link ? 96px
+        : root.kind == K.about ? root.card-w * 0.9 + 32px
+        : root.kind == K.tiles ? root.pairs * 92px
+        : root.kind == K.suggest ? 72px
+        : root.kind == K.artist-head ? min(root.width * 1.39, 580px)
+        : root.kind == K.list-head ? 468px
+        : root.kind == K.play ? 88px
+        : root.kind == K.banners ? root.card-w * 0.613 + 64px
+        : root.kind == K.grid ? root.card-rows * (root.cell + 64px)
+        : root.kind == K.text ? txt.preferred-height + 16px
+        : root.kind == K.empty ? 120px
+        : root.kind == K.likes-head ? 108px
+        : 0;
+    height: root.top + root.body;
+    init => { Pages.appeared(root.index); }
+    changed index => { Pages.appeared(root.index); }
+
+    if root.has-heading: Heading {
+        y: 0;
+        centered: root.kind == K.releases;
+        text: root.block.title;
+        more: root.block.more;
+        icons: root.icons;
+        clicked => { Pages.more(root.index); }
+    }
+
+    if root.block.chips.length > 0 && root.kind != K.chips && root.kind != K.vibes: Chips {
+        y: root.head-h;
+        chips: root.block.chips;
+        chip: root.block.chip;
+        clicked(i) => { Pages.chip(root.index, i); }
+    }
+
+    if root.kind == K.cards || root.kind == K.artists: CardsRow {
+        y: root.top;
+        cards: root.block.cards;
+        round: root.kind == K.artists;
+        center: root.kind == K.artists;
+        clicked(i) => { Pages.card(root.index, i); }
+    }
+    if root.kind == K.mixes: CardsRow {
+        y: root.top;
+        cards: root.block.cards;
+        size: 96px;
+        center: true;
+        clicked(i) => { Pages.card(root.index, i); }
+    }
+    if root.kind == K.tracks || root.kind == K.numbered: VerticalLayout {
+        y: root.top;
+        height: root.body;
+        alignment: start;
+        for r[i] in root.block.rows: TrackLine {
+            item: r;
+            plain: root.kind == K.numbered;
+            icons: root.icons;
+            clicked => { Pages.track(root.index, i); }
+            menu => { Pages.menu(root.index, i); }
+        }
+    }
+    if root.kind == K.rows: VerticalLayout {
+        y: root.top;
+        height: root.body;
+        alignment: start;
+        for c[i] in root.block.cards: Rectangle {
+            height: 76px;
+            Cover {
+                x: 16px;
+                y: 10px;
+                width: 56px;
+                height: 56px;
+                radius: c.round ? 28px : 6px;
+                source: c.cover;
+            }
+            Text {
+                x: 84px;
+                y: 16px;
+                width: parent.width - 100px;
+                text: c.title;
+                color: T.fg;
+                font-size: 17px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                x: 84px;
+                y: 40px;
+                width: parent.width - 100px;
+                text: c.subtitle;
+                color: T.fg.with-alpha(0.50);
+                font-size: 14px;
+                overflow: elide;
+            }
+            TouchArea {
+                clicked => { Pages.card(root.index, i); }
+            }
+        }
+    }
+    if root.kind == K.pair: Rectangle {
+        y: root.top;
+        height: 84px;
+        for c[i] in root.block.cards: Rectangle {
+            x: 16px + i * (parent.width - 32px) / 2;
+            width: (parent.width - 32px) / 2;
+            Rectangle {
+                x: 8px;
+                y: 10px;
+                width: 56px;
+                height: 56px;
+                border-radius: 6px;
+                background: T.card;
+            }
+            Cover {
+                x: 0;
+                y: 16px;
+                width: 56px;
+                height: 56px;
+                source: c.cover;
+            }
+            Text {
+                x: 80px;
+                y: 18px;
+                width: parent.width - 84px;
+                text: c.title;
+                color: T.fg;
+                font-size: 17px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                x: 80px;
+                y: 42px;
+                width: parent.width - 84px;
+                height: 36px;
+                text: c.subtitle;
+                color: T.fg.with-alpha(0.50);
+                font-size: 14px;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            TouchArea {
+                clicked => { Pages.card(root.index, i); }
+            }
+        }
+    }
+    if root.kind == K.promo: promo := Flickable {
+        y: root.top;
+        property <length> w: min(max(0px, self.width - 32px), 460px);
+        height: self.w * 0.56 + 64px;
+        content-width: 16px + root.block.cards.length * (self.w + 12px) + 4px;
+        for c[i] in root.block.cards: Rectangle {
+            x: 16px + i * (promo.w + 12px);
+            width: promo.w;
+            Rectangle {
+                height: promo.w * 0.56;
+                border-radius: 12px;
+                clip: true;
+                background: c.bg;
+                Image {
+                    width: promo.w;
+                    height: parent.height;
+                    source: c.cover2;
+                    image-fit: cover;
+                }
+                Cover {
+                    x: 16px;
+                    y: parent.height - 16px - self.height;
+                    width: 104px;
+                    height: 104px;
+                    source: c.cover;
+                }
+                Rectangle {
+                    x: promo.w - 16px - 124px;
+                    y: parent.height - 16px - 48px;
+                    width: 124px;
+                    height: 48px;
+                    border-radius: 24px;
+                    background: #fff;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        Image {
+                            y: 14px;
+                            width: 20px;
+                            height: 20px;
+                            source: root.icons.play-small;
+                            colorize: #000;
+                        }
+                        Text {
+                            text: "Слушать";
+                            color: #000;
+                            font-size: 17px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            Text {
+                y: promo.w * 0.56 + 10px;
+                width: promo.w;
+                text: c.title;
+                color: T.fg;
+                font-size: 18px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                y: promo.w * 0.56 + 34px;
+                width: promo.w;
+                text: c.subtitle;
+                color: T.fg.with-alpha(0.50);
+                font-size: 15px;
+                overflow: elide;
+            }
+            TouchArea {
+                clicked => { Pages.card(root.index, i); }
+            }
+        }
+    }
+    if root.kind == K.vibes: Flickable {
+        y: 0;
+        height: 56px;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 12px;
+            padding-bottom: 4px;
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: root.block.title;
+                color: T.fg;
+                font-family: T.display-font;
+                font-weight: 800;
+                font-size: 24px;
+                vertical-alignment: center;
+            }
+            HorizontalLayout {
+                spacing: 2px;
+                for c[i] in root.block.chips: Rectangle {
+                    border-radius: 20px;
+                    background: i == root.block.chip ? T.card : transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        Text {
+                            text: c;
+                            color: i == root.block.chip ? T.fg : T.fg.with-alpha(0.50);
+                            font-size: 16px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                    TouchArea {
+                        clicked => { Pages.chip(root.index, i); }
+                    }
+                }
+            }
+        }
+    }
+    // Карточки во всю ширину, листаются вбок.
+    if root.kind == K.vibes: vibes := Flickable {
+        y: root.top;
+        property <length> w: self.width - 32px;
+        height: 88px;
+        content-width: 16px + root.block.cards.length * (self.w + 8px) + 8px;
+        for c[i] in root.block.cards: Rectangle {
+            x: 16px + i * (vibes.w + 8px);
+            y: 12px;
+            width: vibes.w;
+            height: 64px;
+            border-radius: 16px;
+            clip: true;
+            background: c.bg;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: c.cover;
+                image-fit: cover;
+            }
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: center;
+                Text {
+                    text: c.subtitle;
+                    color: c.fg.transparentize(0.2);
+                    font-size: 15px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Image {
+                        y: (parent.height - self.height) / 2;
+                        width: 16px;
+                        height: 16px;
+                        source: root.icons.play-small;
+                        colorize: c.fg;
+                    }
+                    Text {
+                        text: c.title;
+                        color: c.fg;
+                        font-size: 20px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                }
+            }
+            TouchArea {
+                clicked => { Pages.card(root.index, i); }
+            }
+        }
+    }
+    if root.kind == K.chips: Chips {
+        chips: root.block.chips;
+        chip: root.block.chip;
+        clicked(i) => { Pages.chip(root.index, i); }
+    }
+    if root.kind == K.wave: Rectangle {
+        y: root.top;
+        height: 104px;
+        Rectangle {
+            x: 16px;
+            y: 12px;
+            width: parent.width - 32px;
+            height: 80px;
+            border-radius: 20px;
+            clip: true;
+            background: @linear-gradient(100deg, root.block.bg.darker(0.1) 0%, root.block.bg.brighter(0.25) 55%, root.block.bg 100%);
+            if root.block.cards.length > 0: Cover {
+                x: 12px;
+                y: 12px;
+                width: 56px;
+                height: 56px;
+                source: root.block.cards[0].cover;
+            }
+            VerticalLayout {
+                padding-left: root.block.cards.length > 0 ? 76px : 16px;
+                padding-right: 16px;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.block.title;
+                    color: #ffffffcc;
+                    font-size: 15px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    Image {
+                        y: 5px;
+                        width: 18px;
+                        height: 18px;
+                        source: root.icons.play-small;
+                        colorize: #fff;
+                    }
+                    Text {
+                        text: root.block.subtitle;
+                        color: #fff;
+                        font-family: "YS Music Headline";
+                        font-weight: 900;
+                        font-size: 22px;
+                        overflow: elide;
+                    }
+                }
+            }
+            TouchArea {
+                clicked => { Pages.action(root.index, 0); }
+            }
+        }
+    }
+    if root.kind == K.concerts: ConcertGrid {
+        y: root.top;
+        columns: root.columns;
+        cards: root.block.cards;
+        clicked(i) => { Pages.card(root.index, i); }
+    }
+    if root.kind == K.shortcuts: Rectangle {
+        y: root.top;
+        height: 112px;
+        for c[i] in root.block.cards: Rectangle {
+            x: 8px + i * (parent.width - 16px) / 4;
+            width: (parent.width - 16px) / 4;
+            Rectangle {
+                x: (parent.width - 64px) / 2;
+                y: 8px;
+                width: 64px;
+                height: 64px;
+                border-radius: 20px;
+                background: @linear-gradient(135deg, c.bg 0%, c.fg 100%);
+                Image {
+                    width: 32px;
+                    height: 32px;
+                    source: c.cover;
+                    colorize: #fff;
+                }
+            }
+            Text {
+                x: 4px;
+                y: 80px;
+                width: max(0px, parent.width - 8px);
+                text: c.title;
+                color: T.fg;
+                font-size: 14px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            TouchArea {
+                clicked => { Pages.card(root.index, i); }
+            }
+        }
+    }
+    if root.kind == K.link: Rectangle {
+        y: root.top;
+        height: 96px;
+        Rectangle {
+            x: 16px;
+            y: 16px;
+            width: 64px;
+            height: 64px;
+            border-radius: 32px;
+            background: #fc3f1d;
+            Image {
+                width: 28px;
+                height: 28px;
+                source: root.icons.tab-home;
+                colorize: #fff;
+            }
+        }
+        Text {
+            x: 96px;
+            y: 26px;
+            width: parent.width - 150px;
+            text: root.block.title;
+            color: T.fg;
+            font-size: 17px;
+            font-weight: 500;
+            overflow: elide;
+        }
+        Text {
+            x: 96px;
+            y: 50px;
+            width: parent.width - 150px;
+            text: root.block.subtitle;
+            color: T.fg.with-alpha(0.50);
+            font-size: 15px;
+            overflow: elide;
+        }
+        Image {
+            x: parent.width - 44px;
+            y: 36px;
+            width: 24px;
+            height: 24px;
+            source: root.icons.arrow-right;
+            colorize: T.fg.with-alpha(0.40);
+        }
+        TouchArea {
+            clicked => { Pages.more(root.index); }
+        }
+    }
+    if root.kind == K.about: Rectangle {
+        y: root.top;
+        height: root.card-w * 0.9 + 32px;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 16px;
+            width: root.card-w;
+            height: parent.height - 32px;
+            border-radius: 16px;
+            clip: true;
+            background: #333;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.block.image;
+                image-fit: cover;
+            }
+            Rectangle {
+                y: parent.height * 0.6;
+                height: parent.height * 0.4;
+                background: @linear-gradient(180deg, #00000000 0%, #000000b3 100%);
+            }
+            Text {
+                x: 20px;
+                y: parent.height - 72px;
+                width: max(0px, parent.width - 40px);
+                text: root.block.title;
+                color: #fff;
+                font-size: 22px;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                x: 20px;
+                y: parent.height - 40px;
+                width: max(0px, parent.width - 40px);
+                text: "Ещё";
+                color: #ffffff99;
+                font-size: 15px;
+                overflow: elide;
+            }
+            TouchArea {
+                clicked => { Pages.more(root.index); }
+            }
+        }
+    }
+    if root.kind == K.tiles: Rectangle {
+        y: root.top;
+        property <length> cell: (self.width - 44px) / 2;
+        height: ceil(root.block.cards.length / 2) * 92px;
+        for c[i] in root.block.cards: Rectangle {
+            x: 16px + mod(i, 2) * (parent.cell + 12px);
+            y: floor(i / 2) * 92px;
+            width: parent.cell;
+            height: 80px;
+            Rectangle {
+                x: 0;
+                width: 72px;
+                height: 72px;
+                y: 4px;
+                border-radius: 12px;
+                clip: true;
+                background: T.card;
+                Image {
+                    width: c.sub2 == "icon" ? 32px : parent.width;
+                    height: c.sub2 == "icon" ? 32px : parent.height;
+                    source: c.cover;
+                    image-fit: cover;
+                    colorize: c.sub2 == "icon" ? T.fg : transparent;
+                }
+            }
+            Text {
+                x: 84px;
+                y: c.subtitle == "" ? 28px : 14px;
+                width: parent.width - 84px;
+                text: c.title;
+                color: T.fg;
+                font-size: 17px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                x: 84px;
+                y: 38px;
+                width: parent.width - 84px;
+                height: 36px;
+                text: c.subtitle;
+                color: T.fg.with-alpha(0.50);
+                font-size: 14px;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            TouchArea {
+                clicked => { Pages.card(root.index, i); }
+            }
+        }
+    }
+    if root.kind == K.suggest: Flickable {
+        y: root.top;
+        height: 72px;
+        content-width: 16px + root.block.cards.length * 220px;
+        for c[i] in root.block.cards: Rectangle {
+            x: 16px + i * 220px;
+            width: 208px;
+            Rectangle {
+                x: 0;
+                y: 12px;
+                width: 1px;
+                height: 48px;
+                background: i == 0 ? transparent : T.fg.with-alpha(0.08);
+            }
+            Text {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 16px;
+                height: 48px;
+                text: c.title;
+                color: T.fg;
+                font-size: 17px;
+                font-weight: 500;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            TouchArea {
+                clicked => { Pages.card(root.index, i); }
+            }
+        }
+    }
+    if root.kind == K.artist-head: ArtistHead {
+        y: root.top;
+        block: root.block;
+        icons: root.icons;
+        action(n) => { Pages.action(root.index, n); }
+    }
+    if root.kind == K.album-head: AlbumHead {
+        y: root.top;
+        block: root.block;
+        icons: root.icons;
+        action(n) => { Pages.action(root.index, n); }
+    }
+    // Новый релиз: фото исполнителя в круге, снизу на него заходит карточка альбома.
+    if root.kind == K.releases: rel := Flickable {
+        y: root.top;
+        property <length> w: min(max(0px, self.width - 24px), 460px);
+        property <length> d: max(0px, self.w - 16px);
+        height: root.body;
+        content-width: 12px + root.block.cards.length * (self.w + 8px) + 4px;
+        for c[i] in root.block.cards: Rectangle {
+            x: 12px + i * (rel.w + 8px);
+            y: 0;
+            width: rel.w;
+            height: rel.height;
+            Cover {
+                x: 8px;
+                y: 0;
+                width: rel.d;
+                height: rel.d;
+                radius: rel.d / 2;
+                source: c.cover2;
+            }
+            Text {
+                x: 8px;
+                y: rel.d - 136px;
+                width: rel.d;
+                text: c.subtitle;
+                color: #fff;
+                font-family: "YS Music Headline";
+                font-weight: 900;
+                font-size: 30px;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                x: 0;
+                y: rel.d - 80px;
+                width: rel.w;
+                height: 102px;
+                border-radius: 14px;
+                background: c.bg;
+                Cover {
+                    x: 12px;
+                    y: 10px;
+                    width: 82px;
+                    height: 82px;
+                    radius: 6px;
+                    source: c.cover;
+                }
+                Text {
+                    x: 108px;
+                    y: 28px;
+                    width: parent.width - 170px;
+                    text: c.title;
+                    color: #fff;
+                    font-size: 17px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    x: 108px;
+                    y: 52px;
+                    width: parent.width - 170px;
+                    text: c.sub2;
+                    color: #ffffff99;
+                    font-size: 15px;
+                    overflow: elide;
+                }
+                Rectangle {
+                    x: parent.width - 56px;
+                    y: 31px;
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: #ffffffd9;
+                    Image {
+                        width: 22px;
+                        height: 22px;
+                        source: root.icons.play-small;
+                        colorize: #000;
+                    }
+                }
+            }
+            TouchArea {
+                clicked => { Pages.card(root.index, i); }
+            }
+        }
+    }
+    if root.kind == K.list-head: ListHead {
+        y: root.top;
+        block: root.block;
+        icons: root.icons;
+        action(n) => { Pages.action(root.index, n); }
+    }
+    if root.kind == K.play: Rectangle {
+        y: root.top;
+        height: 88px;
+        Rectangle {
+            x: (parent.width - 80px) / 2;
+            y: 4px;
+            width: 80px;
+            height: 80px;
+            border-radius: 40px;
+            background: #ff0;
+            Image {
+                width: 36px;
+                height: 36px;
+                source: root.icons.play;
+                colorize: #000;
+            }
+            TouchArea {
+                clicked => { Pages.action(root.index, 2); }
+            }
+        }
+    }
+    // Промо во всю ширину: картинка целиком, под ней две строки шириной карточки.
+    if root.kind == K.banners: banners := Flickable {
+        y: root.top;
+        property <length> w: min(max(0px, self.width - 32px), 460px);
+        property <length> h: self.w * 0.613;
+        height: self.h + 64px;
+        content-width: 16px + root.block.cards.length * (self.w + 8px) + 8px;
+        for c[i] in root.block.cards: Rectangle {
+            x: 16px + i * (banners.w + 8px);
+            width: banners.w;
+            Cover {
+                y: 0;
+                width: banners.w;
+                height: banners.h;
+                radius: 12px;
+                source: c.cover;
+            }
+            Text {
+                y: banners.h + 8px;
+                width: banners.w;
+                text: c.title;
+                color: T.fg;
+                font-size: 16px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                y: banners.h + 32px;
+                width: banners.w;
+                text: c.subtitle;
+                color: T.fg.with-alpha(0.50);
+                font-size: 16px;
+                overflow: elide;
+            }
+            TouchArea {
+                clicked => { Pages.card(root.index, i); }
+            }
+        }
+    }
+    if root.kind == K.grid: Grid {
+        y: root.top;
+        columns: root.columns;
+        cards: root.block.cards;
+        clicked(i) => { Pages.card(root.index, i); }
+    }
+    txt := Text {
+        visible: root.kind == K.text;
+        x: 16px;
+        y: root.top;
+        width: root.width - 32px;
+        text: root.kind == K.text ? root.block.text : "";
+        color: T.fg;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+    if root.kind == K.empty: Text {
+        x: 16px;
+        y: root.top;
+        width: max(0px, root.width - 32px);
+        height: 120px;
+        text: root.block.text;
+        color: T.fg.with-alpha(0.50);
+        font-size: 16px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    if root.kind == K.likes-head: Rectangle {
+        y: root.top;
+        height: 108px;
+        Image {
+            x: 12px;
+            y: 12px;
+            width: 84px;
+            height: 84px;
+            source: root.block.image;
+            image-fit: contain;
+        }
+        HorizontalLayout {
+            x: 108px;
+            y: 26px;
+            width: max(0px, parent.width - 124px);
+            height: 32px;
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: root.block.title;
+                color: T.fg;
+                font-family: T.display-font;
+                font-weight: 800;
+                font-size: 26px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Image {
+                y: 6px;
+                width: 20px;
+                height: 20px;
+                source: root.icons.arrow-right;
+                colorize: T.fg;
+            }
+        }
+        Text {
+            x: 108px;
+            y: 62px;
+            width: max(0px, parent.width - 124px);
+            text: root.block.subtitle;
+            color: T.fg.with-alpha(0.50);
+            font-size: 15px;
+            overflow: elide;
+        }
+        TouchArea {
+            clicked => { Pages.more(root.index); }
+        }
+    }
+}
+
