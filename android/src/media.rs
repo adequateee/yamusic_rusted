@@ -141,6 +141,7 @@ fn register() -> bool {
     .is_some()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update(title: &str, artists: &str, cover: Option<&[u8]>, cover_changed: bool, duration: f32, position: f32, playing: bool, liked: bool) {
     let Some(class) = CLASS.get() else { return };
     let ok = crate::sys::with_env(|env, activity| {

@@ -144,7 +144,7 @@ fn fade_bottom_rgba(img: &mut RgbaImage) {
         let k = ((0.92 - y as f32 / h as f32) / 0.32).clamp(0.0, 1.0);
         let k = k * k * (3.0 - 2.0 * k);
         let row = &mut img.pixels[y * w * 4..(y + 1) * w * 4];
-        for px in row.chunks_exact_mut(4) {
+        for px in row.as_chunks_mut::<4>().0 {
             px[3] = (px[3] as f32 * k) as u8;
         }
     }
