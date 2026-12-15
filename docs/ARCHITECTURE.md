@@ -1,84 +1,117 @@
-# Архитектура yamusic_rusted
+# Архитектура `yamusic_rusted`
 
-Три крейта:
+Репозиторий состоит из трёх крейтов:
 
-- **`yamusic_rusted`** (корень, `src/`) — десктоп для Windows и Linux: окно на Slint и всё, что связано с системой.
-- **`yamusic-core`** (`crates/core/`) — всё, что не знает про окна: API Яндекс Музыки и VK Музыки, звуковой тракт, анализатор BPM/тональности, плеер, кэш, подбор обложек и настройки. Его же подключает Android.
-- **`android/`** (`yamusic_rusted_android`) — клиент для Android. Ядро подключает по пути (`../crates/core`), но в корневой воркспейс не входит: у него свои профили сборки (`opt-level = "s"`), а `cargo test` на десктопе не тянет `jni`.
+- **`yamusic_rusted`** (корень, `src/`, `ui/`) - десктопный клиент для Windows и Linux: окно на Slint + Skia и платформенные интеграции.
+- **`yamusic-core`** (`crates/core/`) - платформонезависимое ядро без зависимости от Slint: API Яндекса и VK, звуковой тракт, разделение на 6 стемов (`stems`), анализатор BPM и тональности, движок плеера, кэш, автодобор обложек и настройки. Подключается и в десктоп, и в Android.
+- **`android/`** (`yamusic_rusted_android`) - клиент для Android (`cdylib` + минимальный Java-слой для медиа-шторки, клавиатуры, `MediaStore` и системных панелей). В корневой workspace не входит (`exclude = ["android"]`), чтобы у него были свои профили сборки и `cargo test` на десктопе не требовал NDK/JNI.
 
-Ядро не зависит от Slint. Любая бизнес-логика, парсинг и расчёты живут в `crates/core` и покрываются юнит-тестами.
+Вся бизнес-логика, парсинг и аудиообработка живут в `crates/core` и покрываются юнит-тестами.
 
 ## Ядро: `crates/core/src`
 
 ```text
-api/            клиент и модели Яндекс Музыки
-  client.rs     HTTP, заголовки, ретраи
-  types.rs      Track, Album, Playlist, Card… и разбор ответов
-  auth.rs       OAuth и токены
-  catalog.rs    альбомы, артисты, чарт, поиск, лирика
-  collection.rs лайки, плейлисты, закрепы
-  landing.rs    страницы из серверных блоков
-  history.rs    история прослушиваний
-  wave.rs       ротор «Моей волны», настройки волны, правила станций
-  ynison.rs     синхронизация «где остановились» между устройствами
-  links.rs      ссылки на music.yandex.ru и код плеера для вставки
-  target.rs     ключи страниц: album:ID, artist:ID, playlist:UID:KIND
-vk_api.rs       клиент VK Музыки (аудиозаписи, плейлисты, поиск, VK Микс, HLS/AES-128)
-vk_auth.rs      QR-авторизация VK ID и 2FA/OTP
-audio/          звуковой тракт
-  stream.rs     скачивание с докачкой, decode.rs и flac.rs — декодеры
-  ahead.rs      чтение наперёд, eq.rs — эквалайзер, fade.rs — затухания
-  output.rs     вывод на устройство и TAP для визуализации
-  analyze.rs    анализ BPM, музыкальной тональности (Krumhansl-Schmuckler) и хромаграммы
-player/         движок воспроизведения
-  mod.rs        Player, Cmd, Shared — внешний интерфейс плеера
-  queue.rs      очередь, перемешивание, повтор, фильтр 18+
+api/               клиент и модели Яндекс Музыки
+  client.rs        HTTP, заголовки, ретраи, таймауты
+  types.rs         Track, Album, Playlist, Card и разбор ответов
+  auth.rs          OAuth и токены
+  catalog.rs       альбомы, артисты, чарт, поиск, лирика
+  collection.rs    лайки, плейлисты, закрепы
+  landing.rs       страницы из серверных блоков
+  history.rs       история прослушиваний
+  wave.rs          ротор «Моей волны», настройки волны, правила станций
+  ynison.rs        синхронизация состояния воспроизведения между устройствами
+  links.rs         ссылки на music.yandex.ru и HTML-код плеера для вставки
+  target.rs        ключи страниц: album:ID, artist:ID, playlist:UID:KIND
+vk_api.rs          клиент VK Музыки (аудиозаписи, плейлисты, поиск, VK Микс, HLS/AES-128)
+vk_auth.rs         QR-авторизация VK ID и 2FA/OTP
+audio/             звуковой тракт и DSP
+  stream.rs        скачивание с докачкой, decode.rs и flac.rs - декодеры
+  ahead.rs         чтение и ресемплинг наперёд (rubato 5.1)
+  eq.rs            10-полосный эквалайзер
+  fade.rs          стерео-выровненные затухания и кроссфейд
+  output.rs        вывод на аудиоустройство и TAP для визуализации
+  analyze.rs       локальный анализ BPM, тональности (Krumhansl-Schmuckler) и хромаграммы
+  stft.rs          STFT/iSTFT на realfft для разделения на стемы
+  stem_types.rs    типы, статусы и микс-состояние 6 стемов
+  stems.rs         загрузка модели HTDemucs 6s и ONNX Runtime (SHA-256), инференс и экспорт WAV
+player/            движок воспроизведения
+  mod.rs           Player, Cmd, Shared - внешний интерфейс плеера
+  queue.rs         очередь, перемешивание, повтор, фильтр 18+
   wave_session.rs  сессия волны и фидбек прослушиваний
-  trailer.rs    трейлер: отрывки по 12,5 с
-  engine/       поток движка
-    mod.rs      главный цикл, команды, анализ трека и VK Микс
-    output.rs   устройство, громкость, кроссфейд, восстановление после сбоев
-    flow.rs     переходы по очереди, волне и VK Миксу, позиция в Ynison
-    loading.rs  загрузка (Яндекс + VK) и префетч следующего трека
-    reactions.rs  лайки и дизлайки (Яндекс + VK) с записью на сервер по порядку
-    tests.rs
-data/           кэш, ассеты, обложки, скачивание
-  net_store.rs  данные страниц (Яндекс + VK): сразу из кэша, свежие — в фоне
-  images.rs     фоновая загрузка и декодирование картинок в RGBA
-  covers.rs     подбор отсутствующих обложек треков VK (Яндекс Музыка / Deezer / iTunes)
-  assets.rs     шрифты, иконки и словари из app.asar или с сайта
-  save.rs, tags.rs  скачивание треков и теги ID3/FLAC
-  palette.rs    палитра «Моей волны»
-config.rs       настройки (config.json), адаптер секретов и лог
-fmt.rs          склонения, разряды, время и даты
-update.rs       проверка релизов на GitHub
+  trailer.rs       трейлер: короткие отрывки треков
+  engine/          поток движка
+    mod.rs         главный цикл, команды, анализ трека и VK Микс
+    output.rs      устройство, громкость, кроссфейд, восстановление после сбоев
+    flow.rs        переходы по очереди, волне и VK Миксу, позиция в Ynison
+    loading.rs     загрузка (Яндекс + VK) и префетч следующего трека
+    progress.rs    учёт и синхронизация прогресса воспроизведения
+    reactions.rs   лайки и дизлайки (Яндекс + VK) с упорядоченной отправкой на сервер
+    stems.rs       управление фоновым извлечением стемов, поколением и живым микшером
+    tests.rs       юнит-тесты движка
+data/              кэш, ассеты, обложки, скачивание
+  net_store.rs     данные страниц (Яндекс + VK): сразу из кэша, свежие в фоне
+  images.rs        фоновая загрузка, дисковый кэш и декодирование картинок в RGBA
+  covers.rs        подбор отсутствующих обложек треков VK (Яндекс Музыка -> Deezer -> iTunes)
+  assets.rs        шрифты, иконки и словари из app.asar или с сайта
+  save.rs, tags.rs скачивание треков (Яндекс и VK) и теги ID3/FLAC
+  palette.rs       палитра «Моей волны»
+config.rs          настройки (config.json), запечатывание секретов и лог
+fmt.rs             склонения, разряды, время и даты
+update.rs          проверка релизов на GitHub
 ```
 
-## Десктоп: `src`
+## Десктоп: `src` и `ui`
 
 ```text
-main.rs         точка входа: один экземпляр, выбор рендерера, запуск окна
-platform/       всё, что зависит от ОС, за PlatformHandles
-  sys/          windows.rs и linux.rs: окна, Acrylic/glass, пути, автозапуск, диалоги
-  secret.rs     токен: DPAPI на Windows, связка ключей на Linux
-  smtc.rs, thumbbar.rs, tray.rs   медиапанель, кнопки на миниатюре и трей Windows
-  mpris.rs      медиаклавиши Linux
-  discord.rs    Rich Presence
-  update.rs     замена exe на лету
-gui/            связь Slint с ядром
-  mod.rs        Ctx (общий контекст окна), run() и общие помощники
-  state.rs      состояние интерфейса
-  covers.rs     Slint-кэш обложек поверх data::images::Loader
-  shell.rs      окно, масштаб, тема, иконки, трей, медиапанель, обновления
-  nav.rs        переходы между страницами и история
-  player_ui.rs  синхронизация плеера, анализатора, очереди, трейлера, эквалайзера и скачивания
-  fullscreen.rs полноэкранный плеер и караоке
-  menus.rs      контекстные меню
-  modals.rs     авторизация (Яндекс и VK), переключение источника, настройки и профиль
+main.rs            точка входа: один экземпляр, выбор рендерера, запуск окна (`--tray`)
+platform/          зависимости от ОС за PlatformHandles
+  sys/             windows.rs и linux.rs: окна, Acrylic/glass, пути, автозапуск, диалоги
+  secret.rs        хранение токенов: DPAPI на Windows, Secret Service на Linux
+  smtc.rs          системная медиа-панель Windows (SMTC) с передачей обложек в PNG
+  thumbbar.rs      кнопки управления на миниатюре окна в панели задач Windows
+  tray.rs          иконка и меню системного трея Windows
+  mpris.rs         медиаклавиши и метаданные MPRIS D-Bus на Linux
+  discord.rs       Discord Rich Presence по локальному IPC
+  update.rs        потоковое скачивание, проверка SHA-256 и замена exe на лету
+gui/               связь Slint с ядром
+  mod.rs           Ctx (контекст окна), run() и общие помощники
+  state.rs         состояние интерфейса
+  covers.rs        Slint-кэш обложек с вытеснением поверх data::images::Loader
+  shell.rs         окно, масштаб, тема, glass, иконки, трей, медиапанель, обновления
+  nav.rs           переходы между страницами и история
+  player_ui.rs     синхронизация плеера, стемов, анализатора, очереди, EQ и скачивания
+  fullscreen.rs    полноэкранный плеер и синхронный текст
+  menus.rs         контекстные меню
+  modals.rs        авторизация (Яндекс и VK), переключение источника, настройки и профиль
   album_about.rs, keys.rs, playlist_cards.rs, scroll_memory.rs, track_about.rs, track_card.rs
-  pages/        по файлу на страницу: wave, collection, list, artist, search, landing, history
-i18n.rs         переводы интерфейса
-sprites.rs      спрайт иконок и шрифты для Slint поверх data::assets
-yandex_id.rs    окно входа через Яндекс ID
-ui/             разметка Slint; models.slint — структуры и перечисления, state.slint — глобал App
+  pages/           по модулю на страницу: wave, collection, list, artist, search, landing, history
+i18n.rs            переводы интерфейса (ru, en, uz, kk)
+sprites.rs         спрайт иконок и шрифты для Slint поверх data::assets
+yandex_id.rs       окно входа через Яндекс ID
+ui/                разметка Slint (models.slint, state.slint, theme.slint, popups.slint, playerbar.slint и др.)
+```
+
+## Android: `android/src` и `android/java`
+
+```text
+android/src/
+  lib.rs           точка входа NativeActivity, жизненный цикл (LowMemory, фон), таймер сна и sync
+  home.rs          главный экран и вкладки
+  pages.rs         стек навигации, ограниченный кэш страниц и переходы (Яндекс + VK)
+  now.rs           экран текущего трека, очередь и реакции
+  profile.rs       профиль, настройки, вход в Яндекс и QR/OTP-вход в VK
+  media.rs         мост JNI с MediaService для медиа-шторки и кнопок гарнитуры
+  download.rs      фоновое скачивание треков через MediaStoreWriter
+  images.rs        кэш обложек в памяти с ограничением бюджета
+  original.rs      чтение шрифтов, иконок и шейдера волны из установленного приложения
+  wave_gl.rs, wave.frag   OpenGL ES шейдер фона «Моей волны»
+  blob.rs, mood.rs, vector.rs   графические ресурсы и настройки волны
+  sys.rs           обёртки JNI: шаринг, клавиатура, статус-бар, системные пути
+
+android/java/io/github/adequateee/yamusicrusted/
+  MediaService.java      foreground-сервис и MediaSession для шторки уведомлений
+  Keyboard.java          управление экранной клавиатурой поверх NativeActivity
+  MediaStoreWriter.java  сохранение аудиофайлов через MediaStore (Android 10+)
+  SystemBars.java        отступы вырезов экрана и системных панелей
 ```
