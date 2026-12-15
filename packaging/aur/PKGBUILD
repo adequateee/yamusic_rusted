@@ -1,4 +1,4 @@
-# Maintainer: Spolzer <132726602+SpolzerMod@users.noreply.github.com>
+# Maintainer: adequateee <37249889+adequateee@users.noreply.github.com>
 #
 # Пакет для AUR: готовый .deb из релиза GitHub, собранный в CI на Ubuntu 22.04.
 # При новой версии: pkgver, затем `updpkgsums && makepkg --printsrcinfo > .SRCINFO`.
@@ -6,7 +6,7 @@
 pkgname=yamusic_rusted-bin
 pkgver=1.1.8
 pkgrel=1
-pkgdesc='Неофициальный клиент Яндекс Музыки на Rust и Slint, без Electron'
+pkgdesc='Неофициальный клиент Яндекс Музыки и VK Музыки на Rust и Slint, без Electron'
 arch=('x86_64')
 url='https://github.com/adequateee/yamusic_rusted'
 license=('GPL-3.0-only')
@@ -22,11 +22,16 @@ optdepends=('pipewire-alsa: звук через PipeWire'
 options=('!debug' '!strip')
 provides=('yamusic_rusted')
 conflicts=('yamusic_rusted')
-source=("$url/releases/download/v$pkgver/yamusic_rusted_$pkgver-1_amd64.deb")
-sha256sums=('2ea031bfe066a0c4e8c1327ca87cdf6896f621454858c4e7b91b9115d4f9291a')
+source=("$url/releases/download/v$pkgver/yamusic-rusted_$pkgver-1_amd64.deb")
+sha256sums=('8294e1b70e6acc362cf45f7fecb1cefeea700158e30b841c32912ff98aa798f9')
 
 package() {
   bsdtar -xf data.tar.* -C "$pkgdir"
-  install -Dm644 "$pkgdir/usr/share/doc/yamusic_rusted/copyright" "$pkgdir/usr/share/licenses/$pkgname/copyright"
-  rm -r "$pkgdir/usr/share/doc"
+  for c in "$pkgdir/usr/share/doc/yamusic-rusted/copyright" "$pkgdir/usr/share/doc/yamusic_rusted/copyright"; do
+    if [ -f "$c" ]; then
+      install -Dm644 "$c" "$pkgdir/usr/share/licenses/$pkgname/copyright"
+      break
+    fi
+  done
+  rm -rf "$pkgdir/usr/share/doc"
 }
