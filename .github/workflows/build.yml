@@ -186,6 +186,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: android -> target
@@ -193,6 +194,18 @@ jobs:
       # Версия — как NDK_VERSION в tools/apk.sh.
       - name: NDK r30
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" > /dev/null
+
+      - name: Android clippy
+        run: |
+          NDK=$(ls -d "$ANDROID_HOME/ndk"/*/ | sort -V | tail -1 | sed 's:/$::')
+          TRIPLE=aarch64-linux-android
+          LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          export CC_aarch64_linux_android="$LLVM/bin/${TRIPLE}26-clang"
+          export CXX_aarch64_linux_android="$LLVM/bin/${TRIPLE}26-clang++"
+          export AR_aarch64_linux_android="$LLVM/bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK" ANDROID_NDK_HOME="$NDK"
+          cargo clippy --release --target "$TRIPLE" --manifest-path android/Cargo.toml --target-dir android/target -- -D warnings
 
       - name: APK
         env:
@@ -221,6 +234,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: SHA256SUMS.txt
+        run: |
+          (cd dist && sha256sum -- * > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
 
       # В «What's Changed» GitHub кладёт только PR: свои коммиты дописываем туда же.
       - name: Заметки релиза

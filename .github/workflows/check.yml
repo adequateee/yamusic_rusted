@@ -1,0 +1,75 @@
+# Быстрая проверка кода при пуше в main (без тяжёлой упаковки релизных артефактов).
+# Ловит ошибки компиляции, clippy и регрессии в десктопе и Android до постановки тега.
+name: Проверка
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Зависимости
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libfontconfig1-dev libfreetype-dev \
+            libx11-dev libx11-xcb-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android -> target
+      - name: NDK r30
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" > /dev/null
+      - name: Android clippy
+        run: |
+          NDK=$(ls -d "$ANDROID_HOME/ndk"/*/ | sort -V | tail -1 | sed 's:/$::')
+          TRIPLE=aarch64-linux-android
+          LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          export CC_aarch64_linux_android="$LLVM/bin/${TRIPLE}26-clang"
+          export CXX_aarch64_linux_android="$LLVM/bin/${TRIPLE}26-clang++"
+          export AR_aarch64_linux_android="$LLVM/bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK" ANDROID_NDK_HOME="$NDK"
+          cargo clippy --release --target "$TRIPLE" --manifest-path android/Cargo.toml --target-dir android/target -- -D warnings
+      - name: Android javac
+        run: |
+          BT=$(ls -d "$ANDROID_HOME/build-tools"/*/ | sort -V | tail -1 | sed 's:/$::')
+          PLATFORM="$ANDROID_HOME/platforms/android-35"
+          [ -d "$PLATFORM" ] || PLATFORM=$(ls -d "$ANDROID_HOME/platforms/android-"[0-9]*/ | sort -V | tail -1 | sed 's:/$::')
+          OUT=$(mktemp -d)
+          trap 'rm -rf "$OUT"' EXIT
+          mkdir -p "$OUT/gen" "$OUT/classes"
+          "$BT/aapt2" compile --dir android/res -o "$OUT/res.zip"
+          "$BT/aapt2" link -o "$OUT/u.apk" --manifest android/AndroidManifest.xml -I "$PLATFORM/android.jar" --java "$OUT/gen" "$OUT/res.zip"
+          find android/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
+          "$JAVA_HOME/bin/javac" --release 11 -Xlint:all -encoding UTF-8 -classpath "$PLATFORM/android.jar" -d "$OUT/classes" @"$OUT/sources.txt"
