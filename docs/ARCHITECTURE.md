@@ -23,7 +23,10 @@ api/               клиент и модели Яндекс Музыки
   ynison.rs        синхронизация состояния воспроизведения между устройствами
   links.rs         ссылки на music.yandex.ru и HTML-код плеера для вставки
   target.rs        ключи страниц: album:ID, artist:ID, playlist:UID:KIND
-vk_api.rs          клиент VK Музыки (аудиозаписи, плейлисты, поиск, VK Микс, HLS/AES-128)
+vk_api/            клиент VK Музыки
+  mod.rs           HTTP-вызовы, аудиозаписи, плейлисты, поиск, VK Микс и тесты
+  types.rs         внутренние JSON-модели VK API и конвертеры в общие типы
+  hls.rs           стриминг HLS (.m3u8), AES-128 и демуксинг MPEG-TS
 vk_auth.rs         QR-авторизация VK ID и 2FA/OTP
 audio/             звуковой тракт и DSP
   stream.rs        скачивание с докачкой, decode.rs и flac.rs - декодеры
@@ -34,7 +37,12 @@ audio/             звуковой тракт и DSP
   analyze.rs       локальный анализ BPM, тональности (Krumhansl-Schmuckler) и хромаграммы
   stft.rs          STFT/iSTFT на realfft для разделения на стемы
   stem_types.rs    типы, статусы и микс-состояние 6 стемов
-  stems.rs         загрузка модели HTDemucs 6s и ONNX Runtime (SHA-256), инференс и экспорт WAV
+  stems/           движок HTDemucs 6s
+    mod.rs         константы, проверка установки, реэкспорт и тесты
+    download.rs    HTTP Range-загрузчик из NuGet ZIP и модели с SHA-256
+    infer.rs       инициализация ONNX Runtime, декодирование 44.1 кГц и инференс
+    mixer.rs       буферы i16 и живой 6-канальный микшер StemMixerSource
+    export.rs      атомарный экспорт стемов в 16-bit PCM WAV
 player/            движок воспроизведения
   mod.rs           Player, Cmd, Shared - внешний интерфейс плеера
   queue.rs         очередь, перемешивание, повтор, фильтр 18+
@@ -76,6 +84,7 @@ platform/          зависимости от ОС за PlatformHandles
   update.rs        потоковое скачивание, проверка SHA-256 и замена exe на лету
 gui/               связь Slint с ядром
   mod.rs           Ctx (контекст окна), run() и общие помощники
+  callbacks.rs     регистрация обработчиков меню, поиска, стемов, эквалайзера и списков
   state.rs         состояние интерфейса
   covers.rs        Slint-кэш обложек с вытеснением поверх data::images::Loader
   shell.rs         окно, масштаб, тема, glass, иконки, трей, медиапанель, обновления
@@ -89,7 +98,7 @@ gui/               связь Slint с ядром
 i18n.rs            переводы интерфейса (ru, en, uz, kk)
 sprites.rs         спрайт иконок и шрифты для Slint поверх data::assets
 yandex_id.rs       окно входа через Яндекс ID
-ui/                разметка Slint (models.slint, state.slint, theme.slint, popups.slint, playerbar.slint и др.)
+ui/                разметка Slint (models.slint, state.slint, theme.slint, popups.slint, stems_popup.slint, playerbar.slint и др.)
 ```
 
 ## Android: `android/src` и `android/java`
@@ -98,7 +107,11 @@ ui/                разметка Slint (models.slint, state.slint, theme.slin
 android/src/
   lib.rs           точка входа NativeActivity, жизненный цикл (LowMemory, фон), таймер сна и sync
   home.rs          главный экран и вкладки
-  pages.rs         стек навигации, ограниченный кэш страниц и переходы (Яндекс + VK)
+  pages/           стек навигации и светлые страницы (Яндекс + VK)
+    mod.rs         типы блоков, стек, ограниченный кэш страниц и навигация
+    actions.rs     обработчики кликов, меню, шапок, чипов и поиска
+    render.rs      сборка Slint-моделей блоков и ленивая загрузка картинок
+    fetch.rs       фоновая загрузка и разбор страниц Яндекс Музыки и VK Музыки
   now.rs           экран текущего трека, очередь и реакции
   profile.rs       профиль, настройки, вход в Яндекс и QR/OTP-вход в VK
   media.rs         мост JNI с MediaService для медиа-шторки и кнопок гарнитуры
@@ -114,4 +127,8 @@ android/java/io/github/adequateee/yamusicrusted/
   Keyboard.java          управление экранной клавиатурой поверх NativeActivity
   MediaStoreWriter.java  сохранение аудиофайлов через MediaStore (Android 10+)
   SystemBars.java        отступы вырезов экрана и системных панелей
+
+android/ui/
+  app.slint, home.slint, now.slint, profile.slint, sheets.slint, common.slint
+  page_types.slint, page_parts.slint, page_blocks.slint, pages.slint   разметка светлых страниц и мини-плеера
 ```
