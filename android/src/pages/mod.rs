@@ -80,6 +80,8 @@ enum Key {
     Dislikes,
     Playlists,
     Albums,
+    Shelf,
+    NewEpisodes,
     History,
     Block(String, String, String),
     VkHome,
@@ -370,6 +372,22 @@ pub fn start(ui: &App, api: Option<Arc<Api>>, player: Player) {
     });
     p.on_menu_action(menu_action);
     p.on_pick(|i| pick(i as usize));
+    p.on_pick_current(|| {
+        with(|s| {
+            let Some(t) = s.player.state().track else { return };
+            if crate::vk_api::is_vk_track(&t.id) {
+                toast("Добавление треков VK в плейлисты Яндекса недоступно");
+                return;
+            }
+            s.menu_track = Some(t);
+            if now::playlist(0).is_none() {
+                now::reload_playlists();
+            }
+            if let Some(ui) = s.ui.upgrade() {
+                ui.global::<Pages>().set_pick_open(true);
+            }
+        });
+    });
     p.on_pick_artist(|i| {
         if let Some(a) = ARTIST_LIST.with(|list| list.borrow().get(i as usize).cloned()) {
             open_artist(&a);
@@ -551,6 +569,8 @@ impl St {
                     | Key::Dislikes
                     | Key::Playlists
                     | Key::Albums
+                    | Key::Shelf
+                    | Key::NewEpisodes
                     | Key::History
                     | Key::VkCollection
                     | Key::VkLikes
@@ -739,6 +759,8 @@ fn title_of(key: &Key) -> String {
         Key::Dislikes => "Ваши дизлайки".into(),
         Key::Playlists => "Плейлисты".into(),
         Key::Albums => "Альбомы".into(),
+        Key::Shelf => "Моя полка".into(),
+        Key::NewEpisodes => "Новые выпуски".into(),
         Key::History => "История".into(),
         Key::VkHome => "VK Музыка".into(),
         Key::VkCollection => "Коллекция VK".into(),

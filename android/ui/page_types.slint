@@ -94,6 +94,7 @@ export global Pages {
     // 0 волна по треку, 1 лайк, 2 следующим, 3 в очередь, 4 поделиться, 6 альбом, 7 исполнитель, 8 дизлайк.
     callback menu-action(int);
     callback pick(int);
+    callback pick-current();
 
     in-out property <bool> artists-open;
     in property <[string]> artist-names;

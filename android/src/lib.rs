@@ -540,6 +540,7 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
         let (Some((uid, list)), Some(api)) = (now::playlist(i as usize), now::api()) else { return };
         std::thread::spawn(move || match api.add_to_playlist(&uid, &list.kind, &[t]) {
             Ok(()) => {
+                toast(format!("Добавлено в «{}»", list.title));
                 let _ = slint::invoke_from_event_loop(now::reload_playlists);
             }
             Err(e) => log(format!("добавить в плейлист: {e}")),
@@ -564,7 +565,6 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
             pages::open(&format!("album:{a}"));
         }
     });
-    now.on_open_playlists(|| pages::open("playlists"));
     let (p, weak) = (player.clone(), ui.as_weak());
     now.on_back_to_wave(move || {
         let vk = weak.upgrade().is_some_and(|ui| ui.global::<Now>().get_vk_mode() || !ui.get_yandex_logged_in());
@@ -633,7 +633,16 @@ fn tick_sleep(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
         *t = SleepTimer::default();
     }
     now.set_timer_on(left > 0.0);
-    now.set_timer_left(now::time(left.ceil()).into());
+    now.set_timer_left(timer_text(left.ceil()).into());
+}
+
+fn timer_text(sec: f32) -> String {
+    let s = sec.max(0.0) as u64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
 }
 
 type AnalysisCache = Rc<RefCell<Option<(Option<crate::analyze::TrackAnalysis>, String)>>>;

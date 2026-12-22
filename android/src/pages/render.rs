@@ -42,7 +42,7 @@ pub(super) fn prow(t: &Track, pos: Option<&String>) -> PRow {
     PRow {
         id: t.id.clone().into(),
         title: if t.version.is_empty() { t.title.clone() } else { format!("{} {}", t.title, t.version) }.into(),
-        subtitle: t.artists.clone().into(),
+        subtitle: if t.artists.is_empty() { t.album_title.clone() } else { t.artists.clone() }.into(),
         cover: Image::default(),
         explicit: t.explicit,
         pos: pos.cloned().unwrap_or_default().into(),

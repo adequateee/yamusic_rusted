@@ -45,6 +45,8 @@ pub(super) fn open_target(target: &str, title: &str) {
         "history" => Key::History,
         "playlists" => Key::Playlists,
         "albums" => Key::Albums,
+        "shelf" => Key::Shelf,
+        "new-episodes" => Key::NewEpisodes,
         "landing" => {
             let mut p = arg.splitn(2, ':');
             let skel = p.next().unwrap_or("main").to_string();
@@ -168,6 +170,7 @@ pub(super) fn pick(i: usize) {
     let Some((uid, list)) = now::playlist(i) else { return };
     std::thread::spawn(move || match api.add_to_playlist(&uid, &list.kind, &[t]) {
         Ok(()) => {
+            toast(format!("Добавлено в «{}»", list.title));
             let _ = slint::invoke_from_event_loop(now::reload_playlists);
         }
         Err(e) => log(format!("добавить в плейлист: {e}")),

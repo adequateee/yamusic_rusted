@@ -372,6 +372,25 @@ pub(super) fn fetch(api: Option<&Api>, vk: Option<&VkApi>, uid: &str, key: &Key)
             d.tabs = tabs.into_iter().map(|(t, c)| (t, vec![Block::cards(kind, "", c)])).collect();
             d
         }
+        Key::Shelf => {
+            let tabs: Vec<(String, Vec<LCard>)> = api.bookshelf()?.into_iter().map(|(t, c)| (t, c.iter().map(lcard_from).collect())).collect();
+            let mut d = PageData::new("Моя полка", vec![]);
+            d.head.push(Block { tabs: tabs.iter().map(|t| (t.0.clone(), Vec::new())).collect(), ..Block::new(CHIPS, "") });
+            d.tabs = tabs
+                .into_iter()
+                .map(|(t, c)| {
+                    let block = if c.is_empty() { Block { text: "Здесь пока пусто".into(), ..Block::new(EMPTY, "") } } else { Block::cards(GRID, "", c) };
+                    (t, vec![block])
+                })
+                .collect();
+            d
+        }
+        Key::NewEpisodes => {
+            let (title, tracks) = api.new_episodes()?;
+            let title = if title.is_empty() { "Новые выпуски" } else { &title };
+            let head = if tracks.is_empty() { vec![] } else { vec![Block::new(PLAY, ""), Block::tracks("", tracks)] };
+            PageData::new(title, head)
+        }
         Key::History => {
             let days = crate::history::load(api)?;
             let blocks = days
@@ -502,7 +521,15 @@ fn search(api: &Api, q: &str) -> Result<PageData, String> {
     let artists = r.artists.iter().map(|a| LCard { title: a.name.clone(), covers: a.cover.iter().cloned().collect(), round: true, target: format!("artist:{}", a.id), ..Default::default() }).collect();
     let albums = r.albums.iter().map(|a| lcard_from(&api::album_card(a))).collect();
     let playlists = r.playlists.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
-    let mut head = vec![Block::tracks("Треки", r.tracks.into_iter().take(10).collect()), Block::cards(ARTISTS, "Исполнители", artists), Block::cards(CARDS, "Альбомы", albums), Block::cards(CARDS, "Плейлисты", playlists)];
+    let podcasts = r.podcasts.iter().map(|a| lcard_from(&api::album_card(a))).collect();
+    let mut head = vec![
+        Block::tracks("Треки", r.tracks.into_iter().take(10).collect()),
+        Block::cards(ARTISTS, "Исполнители", artists),
+        Block::cards(CARDS, "Альбомы", albums),
+        Block::cards(CARDS, "Плейлисты", playlists),
+        Block::cards(CARDS, "Подкасты и книги", podcasts),
+        Block::tracks("Выпуски", r.podcast_episodes.into_iter().take(10).collect()),
+    ];
     head.retain(|b| !b.is_empty());
     if head.is_empty() {
         head.push(Block { text: format!("По запросу «{q}» ничего не нашлось"), ..Block::new(EMPTY, "") });

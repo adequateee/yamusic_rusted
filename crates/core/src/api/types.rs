@@ -364,6 +364,10 @@ pub struct Search {
     pub artists: Vec<Artist>,
     pub albums: Vec<Album>,
     pub playlists: Vec<Playlist>,
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub podcasts: Vec<Album>,
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub podcast_episodes: Vec<Track>,
 }
 
 /// Строка синхронного текста: с какой секунды и до какой (до метки следующей строки).
