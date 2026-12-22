@@ -997,6 +997,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     #[derive(Default)]
     struct DpiAnchor {
         logical: Option<(f32, f32)>,
+        last_sf: Option<f32>,
         changed_at: Option<Instant>,
     }
     #[cfg(windows)]
@@ -1056,22 +1057,25 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             WindowEvent::ScaleFactorChanged { scale_factor, inner_size_writer } => {
                 let is_max = sys::is_maximized(_w);
                 let is_mini = CTX.with(|c| c.borrow().as_ref().is_some_and(|c| c.ui().global::<App>().get_mini()));
-                if !is_max && !is_mini {
+                let new_sf = (*scale_factor as f32).max(0.5);
+                {
                     let mut st = dpi_anchor_ev.borrow_mut();
-                    let old_sf = _w.scale_factor().max(0.5);
-                    let (lw, lh) = st.logical.unwrap_or_else(|| {
-                        let s = _w.size();
-                        ((s.width as f32 / old_sf).max(960.0), (s.height as f32 / old_sf).max(640.0))
-                    });
-                    st.logical = Some((lw, lh));
+                    let old_sf = st.last_sf.unwrap_or_else(|| _w.scale_factor().max(0.5));
+                    if !is_max && !is_mini {
+                        let (lw, lh) = st.logical.unwrap_or_else(|| {
+                            let s = _w.size();
+                            ((s.width as f32 / old_sf).max(960.0), (s.height as f32 / old_sf).max(640.0))
+                        });
+                        let (l, t, r, b) = sys::work_area_at_cursor(_w);
+                        let max_w = ((r - l).max(960)) as u32;
+                        let max_h = ((b - t).max(640)) as u32;
+                        let pw = ((lw * new_sf).round() as u32).clamp(320, max_w);
+                        let ph = ((lh * new_sf).round() as u32).clamp(88, max_h);
+                        st.logical = Some((pw as f32 / new_sf, ph as f32 / new_sf));
+                        let _ = inner_size_writer.clone().request_inner_size(winit::dpi::PhysicalSize::new(pw, ph));
+                    }
+                    st.last_sf = Some(new_sf);
                     st.changed_at = Some(Instant::now());
-                    let (l, t, r, b) = sys::work_area(_w);
-                    let max_w = ((r - l).max(960)) as u32;
-                    let max_h = ((b - t).max(640)) as u32;
-                    let new_sf = *scale_factor as f32;
-                    let pw = ((lw * new_sf).round() as u32).clamp(320, max_w);
-                    let ph = ((lh * new_sf).round() as u32).clamp(88, max_h);
-                    let _ = inner_size_writer.clone().request_inner_size(winit::dpi::PhysicalSize::new(pw, ph));
                 }
                 after_dpi_change();
                 EventResult::Propagate
@@ -1122,20 +1126,22 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                     if !is_mini {
                         let mut st = dpi_anchor_ev.borrow_mut();
                         let cooling = st.changed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(450));
-                        if !cooling {
-                            let sf = sys::scale(_w).max(0.5);
+                        let winit_sf = _w.with_winit_window(|ww| ww.scale_factor() as f32).unwrap_or_else(|| sys::scale(_w)).max(0.5);
+                        if !cooling && (winit_sf - _w.scale_factor()).abs() < 0.02 {
                             let (l, t, r, b) = sys::work_area(_w);
-                            let max_w = (r - l).max(960) as f32 / sf;
-                            let max_h = (b - t).max(640) as f32 / sf;
-                            let lw = (size.width as f32 / sf).clamp(960.0, max_w);
-                            let lh = (size.height as f32 / sf).clamp(640.0, max_h);
+                            let max_w = (r - l).max(960) as f32 / winit_sf;
+                            let max_h = (b - t).max(640) as f32 / winit_sf;
+                            let lw = (size.width as f32 / winit_sf).clamp(960.0, max_w);
+                            let lh = (size.height as f32 / winit_sf).clamp(640.0, max_h);
                             st.logical = Some((lw, lh));
+                            st.last_sf = Some(winit_sf);
                         }
                     }
                 }
                 #[cfg(not(windows))]
                 let _ = size;
-                Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
+                Timer::single_shot(Duration::ZERO, || with_ctx(|c| apply_ui_scale(&c.ui())));
+                Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| rescale(&c.ui(), true)));
                 EventResult::Propagate
             }
             _ => EventResult::Propagate,

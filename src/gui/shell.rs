@@ -12,9 +12,53 @@ pub(super) fn apply_ui_scale(ui: &AppWindow) {
     rescale(ui, false);
 }
 
-/// `force` — после переноса на монитор с другим масштабом: обновляем `dpr` и
-/// перерисовываем окно целиком, чтобы не осталась недорисованная область (#16).
+/// Синхронизирует `scale_factor`, логическую геометрию `AppWindow` и OpenGL/Skia surface
+/// с реальным клиентским размером `winit_window` (`GetClientRect`).
+///
+/// В Slint 1.19 `WinitWindowEvent::ScaleFactorChanged` меняет только `scale_factor` без
+/// пересчёта `WindowItem` и `renderer().resize(...)` (если Windows не прислала следом `WM_SIZE`),
+/// из-за чего при переносе между мониторами с разным DPI (например, 4K@150% и 2K@100%)
+/// сцена сдвигалась внутрь окна или выходила за его правый/верхний край.
+/// Отправляем `Resized` только с реальным системным DPI, поэтому `existing_size == window_item`
+/// и `update_window_properties` не уходит в цикл переразмеривания.
+#[cfg(windows)]
+pub(super) fn sync_window_geometry(ui: &AppWindow) {
+    let w = ui.window();
+    if !sys::created(w) || w.is_minimized() {
+        return;
+    }
+    let Some((real_phys, real_sf)) = w.with_winit_window(|ww| {
+        let s = ww.inner_size();
+        let sf = ww.scale_factor() as f32;
+        (slint::PhysicalSize::new(s.width, s.height), sf)
+    }) else {
+        return;
+    };
+    if real_phys.width == 0 || real_phys.height == 0 || !real_sf.is_finite() || real_sf <= 0.1 {
+        return;
+    }
+    if std::env::var("SLINT_SCALE_FACTOR").is_err() && (w.scale_factor() - real_sf).abs() > 0.005 {
+        w.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: real_sf });
+    }
+    let sf = w.scale_factor().max(0.5);
+    let expected_w = real_phys.width as f32 / sf;
+    let expected_h = real_phys.height as f32 / sf;
+    let cur_w = ui.get_win_w();
+    let cur_h = ui.get_win_h();
+    if w.size() != real_phys {
+        w.set_size(real_phys);
+    } else if (cur_w - expected_w).abs() > 1.0 || (cur_h - expected_h).abs() > 1.0 {
+        w.dispatch_event(slint::platform::WindowEvent::Resized {
+            size: slint::LogicalSize::new(expected_w, expected_h),
+        });
+    }
+}
+
+/// `force` — после переноса на монитор с другим масштабом: выравниваем геометрию/OpenGL,
+/// обновляем `dpr` и перерисовываем окно целиком, чтобы не осталась недорисованная область (#16).
 pub(super) fn rescale(ui: &AppWindow, force: bool) {
+    #[cfg(windows)]
+    sync_window_geometry(ui);
     let w = ui.window();
     let dpr = std::env::var("SLINT_SCALE_FACTOR")
         .ok()
@@ -128,7 +172,7 @@ pub(super) fn after_move() {
 /// Окно перенесли на монитор с другим масштабом. Пока его тащат, Windows может прислать
 /// смену масштаба несколько раз, поэтому пересчёт ещё раз — когда всё уляжется.
 pub(super) fn after_dpi_change() {
-    for ms in [0, 300] {
+    for ms in [0, 80, 260] {
         Timer::single_shot(Duration::from_millis(ms), || with_ctx(|c| rescale(&c.ui(), true)));
     }
 }
@@ -246,7 +290,7 @@ pub(super) fn finish_reveal(weak: slint::Weak<AppWindow>, first: bool, tries: u3
         keep_on_screen(ui.window());
     }
     sys::raise(ui.window());
-    Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
+    Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| rescale(&c.ui(), true)));
 }
 
 pub(super) fn notifier() -> Arc<dyn Fn() + Send + Sync> {

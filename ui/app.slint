@@ -88,6 +88,8 @@ export component AppWindow inherits Window {
     background: App.glass ? transparent : Theme.background-color-primary-enabled-basic;
 
     property <bool> new-vibe: App.page == Page.wave;
+    out property <length> win-w: self.width;
+    out property <length> win-h: self.height;
     changed width => { App.window-resized(); }
     property <length> pad: 8px;
     property <length> top: 32px;

@@ -670,6 +670,25 @@ pub fn work_area(w: &slint::Window) -> (i32, i32, i32, i32) {
     }
 }
 
+/// Рабочая область монитора под курсором (нужна в `WM_DPICHANGED`, когда HWND ещё числится на старом мониторе).
+pub fn work_area_at_cursor(w: &slint::Window) -> (i32, i32, i32, i32) {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) != 0 {
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
+                let r = mi.rcWork;
+                if r.right > r.left && r.bottom > r.top {
+                    return (r.left, r.top, r.right, r.bottom);
+                }
+            }
+        }
+    }
+    work_area(w)
+}
+
 pub fn open_url(url: &str) {
     let Some(url) = yamusic_core::api::client::browser_url(url) else {
         return;
