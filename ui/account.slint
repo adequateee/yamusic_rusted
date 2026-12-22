@@ -787,7 +787,7 @@ export component SettingsPage inherits Rectangle {
 
 // Вход: код устройства для ya.ru/device. Окно поверх приложения, пока нет токена.
 export component LoginScreen inherits Rectangle {
-    background: Theme.background-color-primary-enabled-basic;
+    background: App.glass ? Theme.background-color-primary-enabled-basic.with-alpha(0.78) : Theme.background-color-primary-enabled-basic;
     property <brush> ink: Theme.controls-color-primary-text-enabled-variant;
     property <brush> ink2: Theme.controls-color-primary-text-enabled;
     property <float> appear: App.motion ? 0 : 1;
@@ -908,7 +908,7 @@ export component LoginScreen inherits Rectangle {
 
 // Вход в VK Музыку: сперва QR-код, а рядом кнопка «Окно входа» на случай, если QR не подошёл.
 export component VkLoginScreen inherits Rectangle {
-    background: Theme.background-color-primary-enabled-content;
+    background: App.glass ? transparent : Theme.background-color-primary-enabled-content;
     property <brush> ink: Theme.controls-color-primary-text-enabled-variant;
     property <brush> ink2: Theme.controls-color-primary-text-enabled;
     TouchArea { }
@@ -1011,6 +1011,8 @@ export component VkLoginScreen inherits Rectangle {
                     width: parent.width - 28px;
                     height: parent.height;
                     horizontal-alignment: center;
+                    vertical-alignment: center;
+                    single-line: true;
                     font-size: 16px;
                     font-weight: 700;
                     color: root.ink;
