@@ -13,7 +13,7 @@ use tungstenite::Message;
 
 use crate::config::log;
 
-use super::{connect, device_id, num, parse, player_request, request, send_json, version, Now, Playback, Playing, Res, Socket};
+use super::{connect, device_id, is_tls_eof, num, parse, player_request, request, send_json, version, Now, Playback, Playing, Res, Socket};
 
 pub(crate) enum Update {
     Queue(Now),
@@ -394,6 +394,7 @@ impl Worker {
             }
             let frame = match ws.read() {
                 Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => continue,
+                Err(e) if matches!(leave, Leave::WaitPause(_)) && is_tls_eof(&e.to_string()) => return Ok(()),
                 result => result.map_err(|e| e.to_string())?,
             };
             last_read = Instant::now();

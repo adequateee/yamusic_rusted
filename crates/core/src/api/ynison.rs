@@ -121,7 +121,7 @@ pub fn playing(token: &str, device_id: &str) -> Res<Playing> {
     retry_transient(|| {
         let (mut ws, state) = connect(token, device_id, None)?;
         let _ = ws.close(None);
-        parse(&state).ok_or_else(|| "ynison: пустое состояние".into())
+        parse(&state).ok_or_else(|| "пустое состояние".into())
     })
 }
 
@@ -401,7 +401,7 @@ fn send_json(ws: &mut Socket, msg: Value) -> Res<()> {
 
 fn read_json(ws: &mut Socket) -> Res<Value> {
     loop {
-        match ws.read().map_err(|e| format!("ynison: {e}"))? {
+        match ws.read().map_err(|e| format!("{e}"))? {
             Message::Text(t) => return serde_json::from_str(&t).map_err(|e| format!("{e}")),
             Message::Close(f) => return Err(format!("сервер закрыл соединение: {f:?}")),
             _ => {}
