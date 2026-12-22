@@ -28,6 +28,7 @@ use player::{After, Cmd, ListKind, Player, Repeat, Source, Status};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -35,7 +36,25 @@ slint::include_modules!();
 
 static UI: std::sync::OnceLock<slint::Weak<App>> = std::sync::OnceLock::new();
 static LOGIN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static IN_BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
+static PLUS_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// Предупредить один раз за сессию, если нет подписки Яндекс Плюс.
+pub(crate) fn warn_no_plus(s: &yamusic_core::player::Shared) {
+    if s.status == Status::Ready && !s.has_plus && !PLUS_WARNED.swap(true, Ordering::Relaxed) {
+        toast("Нет активной подписки Яндекс Плюс — сервер отдаёт рекламу вместо треков");
+    }
+}
+
+/// Предупредить об отсутствии Плюса, только если сейчас играет Яндекс, а не VK.
+pub(crate) fn warn_no_plus_if_yandex(s: &yamusic_core::player::Shared) {
+    let is_vk = s.source == Source::VkMix
+        || matches!(&s.source, Source::List { id, .. } if id.starts_with("vk:") || id.starts_with("vk-sec-"))
+        || s.track.as_ref().is_some_and(|t| vk_api::is_vk_track(&t.id));
+    if !is_vk {
+        warn_no_plus(s);
+    }
+}
 
 /// Короткое сообщение над мини-плеером, с любого потока.
 pub fn toast(text: impl Into<String>) {
@@ -395,7 +414,8 @@ pub(crate) fn return_to_login(ui: &App, player: &Player) {
 }
 
 fn logout(ui: &App, player: &Player) {
-    LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    PLUS_WARNED.store(false, Ordering::Relaxed);
+    LOGIN_GEN.fetch_add(1, Ordering::SeqCst);
     crate::covers::set_yandex_api(None);
     player.send(Cmd::Logout);
     let mut token_to_revoke = None;
@@ -475,8 +495,13 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     });
     let p = player.clone();
     now.on_download(move || {
-        let Some(t) = p.state().track else { return };
+        let s = p.state();
+        let Some(t) = s.track.clone() else { return };
+        let is_vk = vk_api::is_vk_track(&t.id);
         download::start(now::api(), now::vk(), std::path::Path::new(""), crate::save::Naming::Plain, vec![t]);
+        if !is_vk {
+            warn_no_plus(&s);
+        }
     });
     let p = player.clone();
     now.on_trailer(move || {
@@ -524,11 +549,13 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     let p = player.clone();
     now.on_open_artist(move |i| {
         if i < 0 {
-            pages::open_artists(&p.state().track.map(|t| t.artist_list).unwrap_or_default());
+            if let Some(t) = p.state().track {
+                pages::open_artists(&t.artist_list, vk_api::is_vk_track(&t.id));
+            }
         } else if let Some(id) = now::artist_id(i) {
             pages::open(&format!("artist:{id}"));
         } else if let Some(t) = p.state().track {
-            pages::open_artists(&t.artist_list);
+            pages::open_artists(&t.artist_list, vk_api::is_vk_track(&t.id));
         }
     });
     let p = player.clone();
@@ -656,8 +683,11 @@ fn sync(
         now.set_loading(s.loading);
         c.loading = Some(s.loading);
     }
-    if s.playing && !ui.get_started() {
-        ui.set_started(true);
+    if s.playing {
+        if !ui.get_started() {
+            ui.set_started(true);
+        }
+        warn_no_plus_if_yandex(&s);
     }
     let liked = s.track.as_ref().is_some_and(|t| player.is_liked(&t.id));
     if c.liked != Some(liked) {

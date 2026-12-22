@@ -163,6 +163,7 @@ impl Ctx {
             st.cfg.save();
             st.net = None;
             st.started = false;
+            st.plus_warned = false;
             st.uid.clear();
             st.wheel.clear();
             st.ym_pins.clear();
@@ -834,6 +835,16 @@ impl Ctx {
                 }
                 cfg.save();
             }
+            "system-frame" => {
+                let on = !app.get_system_frame();
+                app.set_system_frame(on);
+                sync_decorations(&ui);
+                #[cfg(windows)]
+                sys::set_glass(ui.window(), app.get_glass(), ui.global::<Theme>().get_dark());
+                let mut st = self.st.borrow_mut();
+                st.cfg.system_frame = on;
+                st.cfg.save();
+            }
             "glass" => {
                 let on = !app.get_glass();
                 app.set_glass(on);
@@ -845,6 +856,7 @@ impl Ctx {
                 let dark = self.effective_dark(app.get_page());
                 ui.global::<Theme>().set_dark(dark);
                 sys::set_glass(ui.window(), on, dark);
+                sync_titlebar(&ui);
             }
             "glass-gradient" => {
                 let on = !app.get_glass_gradient();
@@ -941,6 +953,7 @@ impl Ctx {
                         st.cfg.save();
                     }
                     ui.global::<Theme>().set_dark(self.effective_dark(app.get_page()));
+                    sync_titlebar(&ui);
                     return;
                 }
                 let Some(secs) = id.strip_prefix("crossfade:").and_then(|n| n.parse::<u32>().ok()) else { return };

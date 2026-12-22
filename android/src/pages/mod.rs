@@ -438,13 +438,17 @@ pub fn open_artist(artist: &api::Named) {
 }
 
 /// Одного исполнителя открывает сразу, из нескольких даёт выбрать в шторке.
-pub fn open_artists(artists: &[api::Named]) {
-    match artists {
+pub fn open_artists(artists: &[api::Named], allow_by_name: bool) {
+    let artists: Vec<&api::Named> = artists
+        .iter()
+        .filter(|a| if allow_by_name { !a.name.trim().is_empty() } else { !a.id.is_empty() })
+        .collect();
+    match artists.as_slice() {
         [] => {}
         [one] => open_artist(one),
         many => {
             let Some(ui) = crate::UI.get().and_then(|w| w.upgrade()) else { return };
-            ARTIST_LIST.with(|list| *list.borrow_mut() = many.to_vec());
+            ARTIST_LIST.with(|list| *list.borrow_mut() = many.iter().map(|a| (*a).clone()).collect());
             let names: Vec<SharedString> = many.iter().map(|a| a.name.as_str().into()).collect();
             let pages = ui.global::<Pages>();
             pages.set_artist_names(ModelRc::new(VecModel::from(names)));

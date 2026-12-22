@@ -69,6 +69,26 @@ pub(super) fn release_after_system_drag(ui: &AppWindow) {
     });
 }
 
+/// Рамка окружения, когда её включили. Мини-плеер остаётся без неё.
+pub(super) fn sync_decorations(ui: &AppWindow) {
+    let app = ui.global::<App>();
+    let on = app.get_system_frame() && !app.get_mini();
+    #[cfg(windows)]
+    sys::set_own_frame(!on);
+    ui.window().with_winit_window(|w| w.set_decorations(on));
+    sync_titlebar(ui);
+}
+
+/// Тёмный или светлый заголовок окна на Windows в тон теме приложения.
+pub(super) fn sync_titlebar(ui: &AppWindow) {
+    #[cfg(windows)]
+    if ui.global::<App>().get_system_frame() && !ui.global::<App>().get_mini() {
+        sys::set_dark_titlebar(ui.window(), ui.global::<Theme>().get_dark());
+    }
+    #[cfg(not(windows))]
+    let _ = ui;
+}
+
 /// После переключения режима ограничения Slint и события Windows применяются не сразу.
 /// Повторно согласуем стиль, геометрию и захват мыши после применения этих изменений.
 pub(super) fn after_window_mode_change(ui: &AppWindow) {
@@ -120,8 +140,7 @@ pub(super) const SUPPORT_CHAT: &str =
     "https://yandex.ru/chat?context=%7B%22entrypoint%22%3A%22web_desktop%22%7D#/user/ee219503-b69b-9484-405b-6877a510e13c";
 
 pub(super) fn quit() {
-    #[cfg(windows)]
-    crate::tray::remove();
+    crate::platform::cleanup_tray();
     let _ = slint::quit_event_loop();
 }
 
@@ -197,6 +216,8 @@ pub(super) fn reveal(ui: &AppWindow) {
         return;
     }
     finish_reveal(ui.as_weak(), first, 0);
+    #[cfg(target_os = "linux")]
+    crate::tray::refresh();
 }
 
 /// Режим работы: анимации в интерфейсе и размер кэша глифов Skia.
@@ -220,6 +241,7 @@ pub(super) fn finish_reveal(weak: slint::Weak<AppWindow>, first: bool, tries: u3
     if first {
         apply_ui_scale(&ui);
         sys::prepare(ui.window());
+        sync_decorations(&ui);
         sys::set_glass(ui.window(), ui.global::<App>().get_glass(), ui.global::<Theme>().get_dark());
         keep_on_screen(ui.window());
     }
@@ -598,7 +620,7 @@ pub(super) fn install_smtc(ui: &AppWindow, player: &Player) {
     });
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(super) fn install_tray(ui: &AppWindow, player: &Player) {
     let weak = ui.as_weak();
     let p = player.clone();
@@ -610,10 +632,19 @@ pub(super) fn install_tray(ui: &AppWindow, player: &Player) {
                 Event::Toggle => {
                     if !sys::is_shown(ui.window()) {
                         reveal(&ui);
-                    } else if sys::is_minimized(ui.window()) {
-                        sys::raise(ui.window());
                     } else {
-                        ui.window().set_minimized(true);
+                        #[cfg(windows)]
+                        if sys::is_minimized(ui.window()) {
+                            sys::raise(ui.window());
+                        } else {
+                            ui.window().set_minimized(true);
+                        }
+                        #[cfg(target_os = "linux")]
+                        {
+                            sys::hide(ui.window());
+                            sys::trim_memory();
+                            crate::tray::refresh();
+                        }
                     }
                 }
                 Event::Show => reveal(&ui),
@@ -631,7 +662,12 @@ pub(super) fn install_tray(ui: &AppWindow, player: &Player) {
             let weak = ui.as_weak();
             let p = player.clone();
             move || {
-                let minimized = weak.upgrade().is_none_or(|ui| !sys::is_shown(ui.window()) || sys::is_minimized(ui.window()));
+                let minimized = weak.upgrade().is_none_or(|ui| {
+                    #[cfg(windows)]
+                    { !sys::is_shown(ui.window()) || sys::is_minimized(ui.window()) }
+                    #[cfg(not(windows))]
+                    { !sys::is_shown(ui.window()) }
+                });
                 let s = p.state();
                 crate::tray::MenuState {
                     minimized,

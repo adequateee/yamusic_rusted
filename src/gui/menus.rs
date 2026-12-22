@@ -1,6 +1,23 @@
 //! Контекстные меню треков, списков, карточек и исполнителей.
 
 use super::*;
+use crate::api::Named;
+
+/// Исполнители трека, к которым можно перейти: у UGC-треков Яндекса id пустой, их пропускаем,
+/// а для VK-треков id всегда пустой и переход идёт через поиск исполнителя в Яндексе по имени.
+fn menu_artists(t: &Track) -> Vec<&Named> {
+    fn push<'a>(list: &'a [Named], allow_empty_id: bool, out: &mut Vec<&'a Named>) {
+        for a in list {
+            if (allow_empty_id && !a.name.trim().is_empty()) || !a.id.is_empty() {
+                out.push(a);
+            }
+            push(&a.decomposed, allow_empty_id, out);
+        }
+    }
+    let mut out = Vec::new();
+    push(&t.artist_list, crate::vk_api::is_vk_track(&t.id), &mut out);
+    out
+}
 
 impl Ctx {
     pub(super) fn menu_entry(&self, id: &str, text: &str, icon: Image, submenu: bool) -> MenuEntry {
@@ -13,14 +30,15 @@ impl Ctx {
     /// Исполнители играющего трека под заголовком волны; одного открывает сразу.
     pub(super) fn open_current_artists(self: &Rc<Self>, x: f32, y: f32) {
         let Some(t) = self.player.state().track else { return };
-        if t.artist_list.len() < 2 {
-            if let Some(a) = t.artist_list.first() {
-                self.open_artist(a);
-            }
+        let artists = menu_artists(&t);
+        if artists.is_empty() {
             return;
         }
-        let items = t
-            .artist_list
+        if artists.len() < 2 {
+            self.open_artist(artists[0]);
+            return;
+        }
+        let items = artists
             .iter()
             .enumerate()
             .map(|(i, a)| MenuEntry { id: format!("go-artist:{i}").into(), text: a.name.as_str().into(), ..Default::default() })
@@ -67,7 +85,7 @@ impl Ctx {
         if !is_vk && t.album_id.is_some() {
             items.push(self.menu_entry("album", "Перейти к альбому", icons.get_m_album(), false));
         }
-        if !t.artist_list.is_empty() || !t.artists.is_empty() {
+        if !menu_artists(&t).is_empty() || (is_vk && !t.artists.is_empty()) {
             items.push(self.menu_entry("artist", "Перейти к исполнителю", icons.get_m_artist(), false));
         }
         // Заголовок по типу (`track-modal.*-title`): глава, выпуск или трек.
@@ -111,7 +129,7 @@ impl Ctx {
         if !is_vk && t.album_id.is_some() {
             items.push(self.menu_entry("album", "Перейти к альбому", icons.get_m_album(), false));
         }
-        if !t.artist_list.is_empty() || !t.artists.is_empty() {
+        if !menu_artists(&t).is_empty() || (is_vk && !t.artists.is_empty()) {
             items.push(self.menu_entry("artist", "Перейти к исполнителю", icons.get_m_artist(), false));
         }
         self.st.borrow_mut().menu_track = Some(t);
@@ -395,7 +413,7 @@ impl Ctx {
             _ => {}
         }
         if let Some(idx) = id.strip_prefix("go-artist:").and_then(|s| s.parse::<usize>().ok()) {
-            let artist = self.st.borrow().menu_track.as_ref().and_then(|t| t.artist_list.get(idx)).cloned();
+            let artist = self.st.borrow().menu_track.as_ref().and_then(|t| menu_artists(t).get(idx).copied().cloned());
             if let Some(a) = artist {
                 self.open_artist(&a);
             }
@@ -524,6 +542,7 @@ impl Ctx {
                 let api = net.api.clone();
                 let flac = self.st.borrow().cfg.download_flac;
                 self.toast(format!("Скачиваем «{}»", t.title));
+                self.warn_no_plus();
                 std::thread::spawn(move || {
                     match save_track(&api, &dir, &t, Naming::Plain, flac, &AtomicBool::new(false)) {
                         Ok(p) => {
@@ -560,7 +579,7 @@ impl Ctx {
                     None => format!("track/{}", t.id),
                 };
                 let mut msg = format!("<a href=\"{}\">{}</a>", escape_html(&track_link(&t)), escape_html(&t.title));
-                if let Some(a) = t.artist_list.first() {
+                if let Some(a) = t.artist_list.first().filter(|a| !a.id.is_empty()) {
                     msg += &format!(" — <a href=\"https://music.yandex.ru/artist/{}\">{}</a>", escape_html(&a.id), escape_html(&a.name));
                 }
                 sys::copy_text(&iframe_code(&frame, 614, 244, &msg));
@@ -573,9 +592,9 @@ impl Ctx {
                 }
             }
             "artist" => {
-                if let Some(a) = t.artist_list.first() {
+                if let Some(a) = menu_artists(&t).first() {
                     self.open_artist(a);
-                } else if !t.artists.is_empty() {
+                } else if crate::vk_api::is_vk_track(&t.id) && !t.artists.is_empty() {
                     self.open_yandex_artist_by_name(&t.artists);
                 }
             }
@@ -714,4 +733,37 @@ impl Ctx {
         });
     }
 
+}
+
+#[cfg(test)]
+#[test]
+fn menu_artists_skips_empty_ids() {
+    let ugc = yamusic_core::api::parse_track(&serde_json::json!({
+        "id": "1",
+        "title": "UGC",
+        "artists": [{"name": "Local"}]
+    }))
+    .unwrap();
+    assert!(menu_artists(&ugc).is_empty());
+
+    let mixed = yamusic_core::api::parse_track(&serde_json::json!({
+        "id": "2",
+        "title": "Mix",
+        "artists": [{"name": "Local"}, {"id": 42, "name": "Real"}]
+    }))
+    .unwrap();
+    assert_eq!(menu_artists(&mixed).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["42"]);
+
+    let vk = Track::external(
+        "vk:1_2".into(),
+        "VK".into(),
+        "Artist".into(),
+        vec![Named { id: String::new(), name: "Artist".into(), cover: None, cutout: None, decomposed: Vec::new(), various: false }],
+        180_000,
+        None,
+        false,
+        false,
+        String::new(),
+    );
+    assert_eq!(menu_artists(&vk).iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["Artist"]);
 }

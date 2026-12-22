@@ -590,6 +590,13 @@ export component SettingsPage inherits Rectangle {
                     clicked => { App.setting("glass-gradient"); }
                 }
                 SettingItem {
+                    title: T.t("Системная рамка окна");
+                    desc: T.t("Оформление окна как в системе");
+                    toggle: true;
+                    on: App.system-frame;
+                    clicked => { App.setting("system-frame"); }
+                }
+                SettingItem {
                     title: T.t("Движение волны");
                     desc: T.t("Пятно «Моей волны» плавно вращается и дышит. Нагружает процессор");
                     toggle: true;

@@ -152,7 +152,11 @@ impl Ctx {
             self.st.borrow_mut().track_id = Some(t.id.clone());
             app.set_title(t.title.clone().into());
             app.set_artists(t.artists.clone().into());
-            let names: Vec<SharedString> = t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect();
+            let names: Vec<SharedString> = if !crate::vk_api::is_vk_track(&t.id) && t.artist_list.iter().all(|a| a.id.is_empty()) {
+                Vec::new()
+            } else {
+                t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect()
+            };
             app.set_artist_list(ModelRc::from(Rc::new(VecModel::from(names))));
             let longest = t.artists.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("");
             app.set_artists_longest(longest.into());
@@ -524,20 +528,43 @@ impl Ctx {
         }
     }
 
+    /// Предупредить один раз за сессию, если нет подписки Яндекс Плюс.
+    pub(super) fn warn_no_plus(self: &Rc<Self>) {
+        let s = self.player.state();
+        if s.status == Status::Ready && !s.has_plus && !self.st.borrow().plus_warned {
+            self.st.borrow_mut().plus_warned = true;
+            self.toast("Нет активной подписки Яндекс Плюс — сервер отдаёт рекламу вместо треков");
+        }
+    }
+
+    /// Предупредить об отсутствии Плюса, только если сейчас играет Яндекс, а не VK.
+    pub(super) fn warn_no_plus_if_yandex(self: &Rc<Self>) {
+        let s = self.player.state();
+        let is_vk = s.source == Source::VkMix
+            || matches!(&s.source, Source::List { id, .. } if id.starts_with("vk:") || id.starts_with("vk-sec-"))
+            || s.track.as_ref().is_some_and(|t| crate::vk_api::is_vk_track(&t.id));
+        if !is_vk {
+            self.warn_no_plus();
+        }
+    }
+
     pub(super) fn play_tracks(self: &Rc<Self>, tracks: Vec<Track>, start: usize, kind: ListKind, id: &str, title: &str) {
         if tracks.is_empty() {
-            return;
-        }
-        let playing = self.player.state();
-        let same_playlist = matches!(&playing.source, Source::List { kind: ListKind::Playlist, id: current, .. } if current == id);
-        if playing.track.as_ref().map(|t| t.id.as_str()) == tracks.get(start).map(|t| t.id.as_str())
-            && (kind != ListKind::Playlist || same_playlist) {
-            self.player.send(Cmd::PlayPause);
             return;
         }
         let is_vk = id.starts_with("vk:")
             || id.starts_with("vk-sec-")
             || tracks.get(start).or_else(|| tracks.first()).is_some_and(|t| crate::vk_api::is_vk_track(&t.id));
+        let playing = self.player.state();
+        let same_playlist = matches!(&playing.source, Source::List { kind: ListKind::Playlist, id: current, .. } if current == id);
+        if playing.track.as_ref().map(|t| t.id.as_str()) == tracks.get(start).map(|t| t.id.as_str())
+            && (kind != ListKind::Playlist || same_playlist) {
+            self.player.send(Cmd::PlayPause);
+            if playing.paused && !is_vk {
+                self.warn_no_plus();
+            }
+            return;
+        }
         let after = if is_vk {
             After::Wave(Source::VkMix)
         } else {
@@ -753,6 +780,9 @@ impl Ctx {
         let Some(list_key) = self.st.borrow().list_key.clone() else { return };
         self.st.borrow_mut().download = Some(ListDownload { list_key: ListDownload::key(&net.uid, &list_key), uid: net.uid.clone(), stop: stop.clone() });
         self.toast(format!("Скачиваем {}", tracks_word(tracks.len() as u64)));
+        if tracks.iter().any(|t| !crate::vk_api::is_vk_track(&t.id)) {
+            self.warn_no_plus();
+        }
         let api = net.api.clone();
         let dir = music_dir(&self.st.borrow().cfg).join(folder);
         let flac = self.st.borrow().cfg.download_flac;

@@ -40,7 +40,7 @@ pub(super) fn open_target(target: &str, title: &str) {
             "collection" => Key::VkCollection,
             _ => return,
         },
-        "artist" => Key::Artist(arg.into()),
+        "artist" if !arg.is_empty() => Key::Artist(arg.into()),
         "likes" => Key::Likes,
         "history" => Key::History,
         "playlists" => Key::Playlists,
@@ -152,7 +152,7 @@ pub(super) fn menu_action(n: i32) {
                 }
             }
         }
-        7 => open_artists(&t.artist_list),
+        7 => open_artists(&t.artist_list, is_vk),
         8 => player.send(Cmd::DislikeTrack(t, None)),
         _ => {}
     }
@@ -239,7 +239,7 @@ pub(super) fn action(b: usize, n: i32) {
                     });
                 }
             }
-            (5, Entity::Album(_)) if block.artists.len() > 1 => open_artists(&block.artists),
+            (5, Entity::Album(_)) if block.artists.iter().filter(|a| !a.id.is_empty()).count() > 1 => open_artists(&block.artists, false),
             (5, _) => {
                 if let Some(key) = block.more.clone() {
                     s.open(key);
@@ -328,8 +328,12 @@ pub(super) fn action(b: usize, n: i32) {
                         .map(|h| h.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))
                         .unwrap_or_default()
                 });
+                let has_yandex = tracks.iter().any(|t| !crate::vk_api::is_vk_track(&t.id));
                 let (folder, naming) = list_dir(artist.as_deref(), &d.title);
                 crate::download::start(s.api.clone(), s.vk.clone(), &folder, naming, tracks);
+                if has_yandex {
+                    crate::warn_no_plus(&s.player.state());
+                }
             }
             (3, Entity::Artist(id)) => sys::share(&format!("https://music.yandex.ru/artist/{id}")),
             (3, Entity::Album(id)) => sys::share(&format!("https://music.yandex.ru/album/{id}")),

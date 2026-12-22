@@ -6,7 +6,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_CLOAKED,
-    DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, SetProcessWorkingSetSize};
@@ -54,6 +54,12 @@ pub fn prepare(w: &slint::Window) {
 
 const WND_SUBCLASS_ID: usize = 2;
 static IN_DPI_CHANGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static OWN_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Переключить перехват неклиентской области: при системной рамке отдаём её Windows.
+pub fn set_own_frame(own: bool) {
+    OWN_FRAME.store(own, std::sync::atomic::Ordering::Relaxed);
+}
 
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
@@ -80,7 +86,7 @@ unsafe extern "system" fn wnd_proc(
             IN_DPI_CHANGE.store(false, Ordering::Release);
             return res;
         }
-        WM_NCCALCSIZE if wparam != 0 => {
+        WM_NCCALCSIZE if wparam != 0 && OWN_FRAME.load(std::sync::atomic::Ordering::Relaxed) => {
             if IsZoomed(hwnd) != 0 {
                 use windows_sys::Win32::Graphics::Gdi::{
                     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -94,8 +100,8 @@ unsafe extern "system" fn wnd_proc(
             }
             return 0;
         }
-        WM_NCACTIVATE => return 1,
-        WM_NCPAINT => return 0,
+        WM_NCACTIVATE if OWN_FRAME.load(std::sync::atomic::Ordering::Relaxed) => return 1,
+        WM_NCPAINT if OWN_FRAME.load(std::sync::atomic::Ordering::Relaxed) => return 0,
         _ => {}
     }
     DefSubclassProc(hwnd, msg, wparam, lparam)
@@ -415,6 +421,8 @@ fn set_icon(hwnd: isize) {
         let small = app_icon(GetSystemMetrics(SM_CXSMICON));
         SendMessageW(h(hwnd), WM_SETICON, ICON_BIG as usize, big as isize);
         SendMessageW(h(hwnd), WM_SETICON, ICON_SMALL as usize, small as isize);
+        SetClassLongPtrW(h(hwnd), GCLP_HICON, big as isize);
+        SetClassLongPtrW(h(hwnd), GCLP_HICONSM, small as isize);
     }
 }
 
@@ -441,9 +449,25 @@ fn round_corners(hwnd: isize) {
     }
 }
 
+/// Тёмный системный заголовок окна на Windows 10 и 11.
+pub fn set_dark_titlebar(w: &slint::Window, dark: bool) {
+    let hwnd = handle(w);
+    if hwnd == 0 {
+        return;
+    }
+    let on: i32 = i32::from(dark);
+    unsafe {
+        DwmSetWindowAttribute(
+            h(hwnd),
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            &on as *const _ as *const c_void,
+            std::mem::size_of_val(&on) as u32,
+        );
+    }
+}
+
 /// Прозрачное размытое стекло (Acrylic) на Windows 11 через DWM.
 pub fn set_glass(w: &slint::Window, on: bool, dark: bool) {
-    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
     const DWMSBT_NONE: i32 = 1;
     const DWMSBT_TRANSIENTWINDOW: i32 = 3; // Acrylic
@@ -452,6 +476,7 @@ pub fn set_glass(w: &slint::Window, on: bool, dark: bool) {
     if hwnd == 0 {
         return;
     }
+    let own_frame = OWN_FRAME.load(std::sync::atomic::Ordering::Relaxed);
     let margins = if on {
         MARGINS {
             cxLeftWidth: -1,
@@ -470,26 +495,28 @@ pub fn set_glass(w: &slint::Window, on: bool, dark: bool) {
     let dark_val: i32 = if dark { 1 } else { 0 };
     let backdrop: i32 = if on { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_NONE };
     unsafe {
-        // Убираем WS_CAPTION и WS_SYSMENU, чтобы DWM не рисовал системные кнопки [—][□][X]
-        // поверх прозрачного окна при DwmExtendFrameIntoClientArea(-1).
-        let style = GetWindowLongPtrW(h(hwnd), GWL_STYLE);
-        let clean = style & !((WS_CAPTION | WS_SYSMENU) as isize);
-        if clean != style {
-            SetWindowLongPtrW(h(hwnd), GWL_STYLE, clean);
-            SetWindowPos(
-                h(hwnd),
-                null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
+        // При своей рамке убираем WS_CAPTION и WS_SYSMENU, чтобы DWM не рисовал системные кнопки
+        // [—][□][X] поверх прозрачного окна при DwmExtendFrameIntoClientArea(-1).
+        if own_frame {
+            let style = GetWindowLongPtrW(h(hwnd), GWL_STYLE);
+            let clean = style & !((WS_CAPTION | WS_SYSMENU) as isize);
+            if clean != style {
+                SetWindowLongPtrW(h(hwnd), GWL_STYLE, clean);
+                SetWindowPos(
+                    h(hwnd),
+                    null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
         }
         let _ = DwmExtendFrameIntoClientArea(h(hwnd), &margins);
         let _ = DwmSetWindowAttribute(
             h(hwnd),
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
             &dark_val as *const _ as *const c_void,
             std::mem::size_of_val(&dark_val) as u32,
         );

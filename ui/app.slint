@@ -74,7 +74,10 @@ component ResizeEdge inherits TouchArea {
 
 export component AppWindow inherits Window {
     title: App.app-name;
-    no-frame: true;
+    // Своя рамка по умолчанию. «Системная рамка» — оформление окружения на Linux
+    // или стандартное окно Windows. В мини-плеере рамка всегда своя.
+    property <bool> own-frame: !App.system-frame || App.mini;
+    no-frame: own-frame;
     always-on-top: App.mini;
     preferred-width: 1280px;
     preferred-height: 800px;
@@ -359,7 +362,7 @@ export component AppWindow inherits Window {
     }
 
     // Перетаскивание окна за полосу заголовка.
-    if !App.mini: TouchArea {
+    if own-frame && !App.mini: TouchArea {
         x: App.fullscreen ? 0 : content.x;
         y: 0;
         width: parent.width - self.x - 4 * 46px;
@@ -372,7 +375,7 @@ export component AppWindow inherits Window {
         double-clicked => { App.toggle-maximize(); }
     }
 
-    if !App.mini: HorizontalLayout {
+    if own-frame && !App.mini: HorizontalLayout {
         x: parent.width - 4 * 46px;
         y: 0;
         width: 4 * 46px;
@@ -382,14 +385,20 @@ export component AppWindow inherits Window {
         CaptionButton { kind: 1; maximized: App.maximized; clicked => { App.toggle-maximize(); } }
         CaptionButton { kind: 2; clicked => { App.close(); } }
     }
+    if !own-frame && !App.mini: CaptionButton {
+        x: parent.width - 46px;
+        y: 0;
+        kind: 3;
+        clicked => { App.toggle-mini(); }
+    }
 
-    if !App.mini && !App.maximized: ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px - 4 * 46px; height: 4px; }
-    if !App.mini && !App.maximized: ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
-    if !App.mini && !App.maximized: ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
-    if !App.mini && !App.maximized: ResizeEdge { dir: 2; x: parent.width - 4px; y: 32px; width: 4px; height: parent.height - 40px; }
-    if !App.mini && !App.maximized: ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
-    if !App.mini && !App.maximized: ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
-    if !App.mini && !App.maximized: ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
+    if own-frame && !App.mini && !App.maximized: ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px - 4 * 46px; height: 4px; }
+    if own-frame && !App.mini && !App.maximized: ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
+    if own-frame && !App.mini && !App.maximized: ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
+    if own-frame && !App.mini && !App.maximized: ResizeEdge { dir: 2; x: parent.width - 4px; y: 32px; width: 4px; height: parent.height - 40px; }
+    if own-frame && !App.mini && !App.maximized: ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
+    if own-frame && !App.mini && !App.maximized: ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
+    if own-frame && !App.mini && !App.maximized: ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
 
     // Уведомление, как BaseNotification: полупрозрачная плашка, обложка 40 и текст.
     if !App.mini && App.toast != "": Rectangle {

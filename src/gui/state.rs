@@ -27,6 +27,7 @@ pub(super) struct State {
     pub(super) uid: String,
     /// Пока пользователь ничего не включил, плеер показывается пустым — как в официальном приложении.
     pub(super) started: bool,
+    pub(super) plus_warned: bool,
     pub(super) wheel: Vec<crate::api::WheelItem>,
     pub(super) liked_albums: std::collections::HashSet<String>,
     pub(super) liked_playlists: std::collections::HashSet<String>,

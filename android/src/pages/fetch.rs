@@ -288,7 +288,7 @@ pub(super) fn fetch(api: Option<&Api>, vk: Option<&VkApi>, uid: &str, key: &Key)
                 liked,
                 bg,
                 cards: vec![avatar],
-                more: a.artist_list.first().map(|ar| Key::Artist(ar.id.clone())),
+                more: a.artist_list.iter().find(|ar| !ar.id.is_empty()).map(|ar| Key::Artist(ar.id.clone())),
                 artists: a.artist_list.clone(),
                 ..Block::new(ALBUM_HEAD, &a.title)
             };

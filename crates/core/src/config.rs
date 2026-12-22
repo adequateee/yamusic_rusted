@@ -58,6 +58,8 @@ pub struct Config {
     pub hide_nav_nonmusic: bool,
     /// smooth — все анимации, lite — без анимаций и с урезанными кэшами.
     pub mode: String,
+    /// Рамка оконного окружения: на Linux — как у KDE, на Windows — стандартное окно. Иначе своя.
+    pub system_frame: bool,
     /// Куда скачивать треки. Пусто — Музыка\Яндекс Музыка.
     pub download_dir: String,
     /// Скачивать FLAC, если он есть у трека.
@@ -145,6 +147,7 @@ impl Default for Config {
             hide_nav_concerts: false,
             hide_nav_nonmusic: false,
             mode: "smooth".into(),
+            system_frame: false,
             download_dir: String::new(),
             download_flac: false,
             log_volume: false,

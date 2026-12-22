@@ -17,7 +17,9 @@ mod yandex_id;
 
 pub use platform::{discord, secret, sys, update};
 #[cfg(windows)]
-pub use platform::{smtc, thumbbar, tray};
+pub use platform::{smtc, thumbbar};
+#[cfg(any(windows, target_os = "linux"))]
+pub use platform::tray;
 #[cfg(target_os = "linux")]
 pub use platform::mpris;
 
@@ -53,7 +55,6 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::set_xdg_app_id("yamusic_rusted")?;
     update::cleanup();
     sys::refresh_autostart();
-    // Без трея на Linux спрятанное окно было бы не вернуть.
-    let start_hidden = cfg!(windows) && std::env::args().any(|a| a == "--tray");
+    let start_hidden = std::env::args().any(|a| a == "--tray");
     gui::run(start_hidden)
 }

@@ -231,7 +231,7 @@ component Poster inherits Rectangle {
         }
         if App.track-explicit: ExplicitMark { y: 0; size: 24px; ink: #ffffff80; }
     }
-    ArtistLinks {
+    if App.artist-list.length > 0: ArtistLinks {
         y: 448px;
         width: min(self.content-width, parent.width);
         x: (parent.width - self.width) / 2;
@@ -241,6 +241,18 @@ component Poster inherits Rectangle {
         ink: #ffffff80;
         ink-hover: #ffffffe6;
         clicked(i) => { App.open-current-artist(i); }
+    }
+    if App.artist-list.length == 0: Label {
+        y: 448px;
+        width: min(self.preferred-width, parent.width);
+        x: (parent.width - self.width) / 2;
+        height: 24px;
+        text: App.artists;
+        overflow: elide;
+        vertical-alignment: center;
+        font-size: Theme.font-size-label-l;
+        font-weight: 500;
+        color: #ffffff80;
     }
 
     // Прогресс под обложкой, время слева и справа при наведении.
@@ -335,19 +347,26 @@ component LyricRow inherits Rectangle {
     // Прозрачность через цвет текста: opacity на элементе с детьми рисуется отдельным
     // слоем во всю область отрисовки, и в программном Skia каждая строка стоит кадр.
     property <float> alpha: shade;
-    animate alpha { duration: App.motion && !clickable ? 180ms : 0ms; }
-    label := Label {
-        cache-rendering-hint: root.in-view;
-        transform-scale: root.active ? 1.06 : 1.0;
+    animate alpha { duration: App.motion ? 300ms : 0ms; easing: ease-out; }
+    property <float> grow: active ? 1 : 0;
+    animate grow { duration: App.motion ? 300ms : 0ms; easing: ease-out; }
+    Rectangle {
         x: parent.width * 0.1;
         width: parent.width * 0.8;
-        text: root.text;
-        wrap: word-wrap;
-        horizontal-alignment: center;
-        font-family: "YS Music Headline";
-        font-size: root.font-size;
-        font-weight: 700;
-        color: #e6e6e6.with-alpha(root.alpha * root.fade);
+        height: label.preferred-height;
+        transform-scale: 1 + root.grow * 0.2;
+        label := Label {
+            // Масштабируем кэш снаружи, чтобы промежуточные размеры не создавали новые глифы.
+            cache-rendering-hint: App.motion && root.grow > 0 && root.grow < 1;
+            width: parent.width;
+            text: root.text;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            font-family: "YS Music Headline";
+            font-size: root.font-size;
+            font-weight: 700;
+            color: #e6e6e6.with-alpha(root.alpha * root.fade);
+        }
     }
     TouchArea {
         enabled: root.clickable;

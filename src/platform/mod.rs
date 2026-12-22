@@ -11,7 +11,8 @@ pub mod smtc;
 pub mod sys;
 #[cfg(windows)]
 pub mod thumbbar;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(target_os = "linux", path = "tray_linux.rs")]
 pub mod tray;
 pub mod update;
 
@@ -98,10 +99,17 @@ pub fn init_process() {
 }
 
 /// Убрать значок из трея перед выходом.
-#[allow(dead_code)]
 pub fn cleanup_tray() {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     tray::remove();
+}
+
+/// Зарегистрирован ли значок в системном трее.
+pub fn tray_active() -> bool {
+    #[cfg(any(windows, target_os = "linux"))]
+    { tray::active() }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    { false }
 }
 
 /// Подписаться на команды системного медиаплеера (SMTC на Windows, MPRIS на Linux).

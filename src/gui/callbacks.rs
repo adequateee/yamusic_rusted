@@ -153,7 +153,7 @@ pub(super) fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(data) = c.list() else { return };
             let Data::List(l) = &*data else { return };
-            let artist = l.album.as_ref().and_then(|a| a.artist_list.get(i.max(0) as usize)).cloned();
+            let artist = l.album.as_ref().and_then(|a| a.artist_list.get(i.max(0) as usize)).filter(|a| !a.id.is_empty()).cloned();
             if let Some(a) = artist {
                 c.open_artist(&a);
             }
@@ -182,8 +182,11 @@ pub(super) fn register_extra(app: &App) {
     });
     app.on_open_current_artist(|i| {
         with_ctx(|c| {
-            if let Some(a) = c.player.state().track.and_then(|t| t.artist_list.get(i.max(0) as usize).cloned()) {
-                c.open_artist(&a);
+            if let Some(t) = c.player.state().track {
+                let is_vk = crate::vk_api::is_vk_track(&t.id);
+                if let Some(a) = t.artist_list.get(i.max(0) as usize).filter(|a| is_vk || !a.id.is_empty()) {
+                    c.open_artist(a);
+                }
             }
         })
     });
@@ -500,7 +503,8 @@ pub(super) fn register_extra(app: &App) {
     app.on_row_open_artist(|block, i, j| {
         with_ctx(|c| {
             let Some(t) = c.row_track(&block, i.max(0) as usize) else { return };
-            if let Some(a) = t.artist_list.get(j.max(0) as usize) {
+            let is_vk = crate::vk_api::is_vk_track(&t.id);
+            if let Some(a) = t.artist_list.get(j.max(0) as usize).filter(|a| is_vk || !a.id.is_empty()) {
                 c.open_artist(a);
             }
         })

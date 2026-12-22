@@ -251,7 +251,11 @@ impl Ctx {
             best: t.best,
             available: true,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
-                t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect::<Vec<_>>(),
+                if !crate::vk_api::is_vk_track(&t.id) && t.artist_list.iter().all(|a| a.id.is_empty()) {
+                    Vec::new()
+                } else {
+                    t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect::<Vec<_>>()
+                },
             ))),
             shift: 0,
             num: 0,
@@ -267,6 +271,7 @@ impl Ctx {
         self.player.send(Cmd::Resume);
         self.st.borrow_mut().track_id = None;
         self.sync_player();
+        self.warn_no_plus_if_yandex();
     }
 
 
@@ -384,6 +389,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_wave_motion(cfg.wave_motion);
     app.set_glass(cfg!(windows) && cfg.glass);
     app.set_glass_gradient(cfg.glass_gradient);
+    app.set_system_frame(cfg.system_frame);
     app.set_crossfade(cfg.crossfade_secs > 0);
     app.set_crossfade_secs(cfg.crossfade_len() as i32);
     app.set_hidden_blocks(landing_ui::hidden_titles(&cfg).into());
@@ -414,6 +420,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             dark,
             uid: String::new(),
             started: false,
+            plus_warned: false,
             wheel: Vec::new(),
             liked_albums: Default::default(),
             liked_playlists: Default::default(),
@@ -515,7 +522,11 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         if on_vk_wave && (!started || (!st.playing && st.source != Source::VkMix)) {
             with_ctx(|c| c.vk_play_mix());
         } else if started {
+            let paused = st.paused;
             p.send(Cmd::PlayPause);
+            if paused {
+                with_ctx(|c| c.warn_no_plus_if_yandex());
+            }
         } else {
             with_ctx(|c| c.start());
         }
@@ -792,6 +803,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             w.set_maximized(false);
             #[cfg(windows)]
             {
+                sys::set_own_frame(true);
                 sys::set_mini_mode(w, true);
                 sys::set_glass(w, app.get_glass(), ui.global::<Theme>().get_dark());
             }
@@ -800,6 +812,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 if was_max {
                     ww.set_maximized(false);
                 }
+                ww.set_decorations(false);
                 ww.set_min_inner_size(Some(LogicalSize::new(320.0, 88.0)));
             });
             w.set_size(slint::LogicalSize::new(400.0, 88.0));
@@ -830,33 +843,55 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             }
             #[cfg(windows)]
             {
+                sys::set_own_frame(!app.get_system_frame());
                 sys::set_mini_mode(w, false);
                 sys::set_glass(w, app.get_glass(), ui.global::<Theme>().get_dark());
             }
-            w.with_winit_window(|ww| ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0))));
-            match pl.normal.take() {
-                Some((pos, size, max)) => {
-                    w.set_size(if max { pl.restored.get().unwrap_or(size) } else { size });
-                    if let Some(pos) = pos {
-                        w.set_position(pos);
-                        // Оконный менеджер X11 может сдвинуть окно, пока применяет новый размер.
-                        #[cfg(target_os = "linux")]
-                        {
-                            let weak = weak.clone();
-                            Timer::single_shot(Duration::from_millis(150), move || {
-                                let Some(ui) = weak.upgrade() else { return };
-                                if !ui.global::<App>().get_mini() && window_pos(ui.window()) != Some(pos) {
-                                    ui.window().set_position(pos);
-                                }
-                            });
+            w.with_winit_window(|ww| {
+                ww.set_decorations(app.get_system_frame());
+                ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0)));
+            });
+            sync_titlebar(&ui);
+            let (target, pos, max) = match pl.normal.take() {
+                Some((pos, size, max)) => (if max { pl.restored.get().unwrap_or(size) } else { size }, pos, max),
+                None => (slint::LogicalSize::new(1280.0, 800.0).to_physical(w.scale_factor()), None, false),
+            };
+            w.set_size(target);
+            if let Some(pos) = pos {
+                w.set_position(pos);
+                // Оконный менеджер X11 может сдвинуть окно, пока применяет новый размер.
+                #[cfg(target_os = "linux")]
+                {
+                    let weak = weak.clone();
+                    Timer::single_shot(Duration::from_millis(150), move || {
+                        let Some(ui) = weak.upgrade() else { return };
+                        if !ui.global::<App>().get_mini() && window_pos(ui.window()) != Some(pos) {
+                            ui.window().set_position(pos);
                         }
-                    }
-                    if max {
-                        w.set_maximized(true);
-                        app.set_maximized(true);
-                    }
+                    });
                 }
-                None => w.set_size(slint::LogicalSize::new(1280.0, 800.0)),
+            }
+            if max {
+                w.set_maximized(true);
+                app.set_maximized(true);
+            }
+            // Смена рамки и ответ композитора приходят уже после запроса и оставляют
+            // обычное окно размером с плашку. Повторяем сохранённый размер, когда это уляжется.
+            #[cfg(target_os = "linux")]
+            if !max {
+                let weak = weak.clone();
+                Timer::single_shot(Duration::from_millis(150), move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    let w = ui.window();
+                    if ui.global::<App>().get_mini() || window_maximized(w) {
+                        return;
+                    }
+                    let cur = w.size();
+                    let k = w.scale_factor();
+                    if cur.width as f32 + 32.0 * k < target.width as f32 || cur.height as f32 + 32.0 * k < target.height as f32 {
+                        w.set_size(target);
+                    }
+                });
             }
         }
         after_window_mode_change(&ui);
@@ -894,30 +929,31 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             sys::minimize(ui.window());
         }
     });
-    // Как у оригинала на Windows: пока играет трек, окно прячется в трей, иначе приложение закрывается.
-    // На Linux трея пока нет, там закрытие всегда выход.
-    #[cfg(windows)]
+    // Пока играет трек и трей доступен, окно прячется в трей, иначе приложение закрывается.
     {
         let weak = ui.as_weak();
         let p = player.clone();
         app.on_close(move || {
-            if p.state().playing {
+            if p.state().playing && crate::platform::tray_active() {
                 if let Some(ui) = weak.upgrade() {
                     if sys::created(ui.window()) {
                         sys::hide(ui.window());
                         sys::trim_memory();
+                        #[cfg(target_os = "linux")]
+                        crate::tray::refresh();
                         return;
                     }
                 }
             }
             quit();
         });
+        #[cfg(any(windows, target_os = "linux"))]
         install_tray(&ui, &player);
-        install_smtc(&ui, &player);
     }
+    #[cfg(windows)]
+    install_smtc(&ui, &player);
     #[cfg(not(windows))]
     {
-        app.on_close(quit);
         let weak = ui.as_weak();
         sys::on_wake(move || {
             let _ = weak.upgrade_in_event_loop(|ui| reveal(&ui));
@@ -1083,7 +1119,11 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     });
 
     let tick = Timer::default();
-    tick.start(TimerMode::Repeated, Duration::from_millis(250), || with_ctx(|c| c.sync_player()));
+    tick.start(TimerMode::Repeated, Duration::from_millis(250), || {
+        with_ctx(|c| c.sync_player());
+        #[cfg(target_os = "linux")]
+        crate::tray::refresh();
+    });
     // Строки текста переключаются точнее, чем раз в 250 мс.
     let lyric_tick = Timer::default();
     lyric_tick.start(TimerMode::Repeated, Duration::from_millis(50), || {
@@ -1113,6 +1153,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             c.st.borrow_mut().dark = dark;
             let ui = c.ui();
             ui.global::<Theme>().set_dark(c.effective_dark(ui.global::<App>().get_page()));
+            sync_titlebar(&ui);
         })
     });
 
@@ -1135,7 +1176,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         });
     });
 
-    if !start_hidden {
+    if !start_hidden || !crate::platform::tray_active() {
         reveal(&ui);
     }
     slint::run_event_loop_until_quit()?;
