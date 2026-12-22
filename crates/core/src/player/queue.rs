@@ -35,6 +35,8 @@ pub(super) struct QueueState {
     /// Сколько треков в начале очереди вернулось туда по «назад»: пропуск в волне их не сбрасывает.
     pub returned: usize,
     pub history: Vec<Track>,
+    /// Сколько последних записей истории относится к текущему проходу списка.
+    pub list_history: usize,
     pub current: Option<Track>,
     pub repeat: Repeat,
     pub shuffle: bool,
@@ -45,6 +47,7 @@ impl QueueState {
         self.queue.clear();
         self.returned = 0;
         self.history.clear();
+        self.list_history = 0;
         self.current = None;
         self.list = None;
         self.source = Source::Wave;
@@ -68,8 +71,10 @@ impl QueueState {
     }
 
     pub fn trim_history(&mut self) {
-        if self.history.len() > 50 {
-            let n = self.history.len() - 50;
+        // Пока играет список, Ynison нужны все позиции текущего прохода.
+        let limit = if self.list.is_some() { self.list_history.max(50) } else { 50 };
+        if self.history.len() > limit {
+            let n = self.history.len() - limit;
             self.history.drain(..n);
         }
     }
@@ -77,6 +82,7 @@ impl QueueState {
     pub fn push_current_to_history(&mut self) {
         if let Some(cur) = self.current.take() {
             self.history.push(cur);
+            self.list_history += 1;
             self.trim_history();
         }
     }
@@ -97,7 +103,12 @@ impl QueueState {
         }
     }
 
-    pub fn prepare_play_list(&mut self, tracks: Vec<Track>, start: usize, after: After) {
+    pub fn prepare_play_list(&mut self, mut tracks: Vec<Track>, start: usize, after: After) {
+        self.list_history = 0;
+        self.trim_history();
+        for (i, t) in tracks.iter_mut().enumerate() {
+            t.queue_index = i;
+        }
         let start = start.min(tracks.len() - 1);
         let mut order: Vec<Track> = tracks.clone();
         order.rotate_left(start);
@@ -110,9 +121,25 @@ impl QueueState {
         self.list = Some(ListPlay { deferred: VecDeque::new(), all: tracks, after });
     }
 
+    /// В Ynison порядок уже выбран. Повторно перемешивать список при восстановлении нельзя.
+    pub fn restore_list(&mut self, mut tracks: Vec<Track>, index: usize, order: Option<Vec<usize>>) {
+        for (i, t) in tracks.iter_mut().enumerate() {
+            t.queue_index = i;
+        }
+        let order = order.unwrap_or_else(|| (0..tracks.len()).collect());
+        let Some(pos) = order.iter().position(|&i| i == index) else { return };
+        self.history.extend(order[..pos].iter().map(|&i| tracks[i].clone()));
+        self.list_history = self.history.len();
+        self.queue.extend(order[pos..].iter().map(|&i| tracks[i].clone()));
+        self.list = Some(ListPlay { deferred: VecDeque::new(), all: tracks, after: After::Loop });
+    }
+
     pub fn enqueue(&mut self, tracks: Vec<Track>, next: bool) {
         let allow = crate::api::allow_explicit();
-        let tracks: Vec<Track> = tracks.into_iter().filter(|t| allow || !t.explicit).collect();
+        let mut tracks: Vec<Track> = tracks.into_iter().filter(|t| allow || !t.explicit).collect();
+        for t in &mut tracks {
+            t.queue_index = usize::MAX;
+        }
         if next {
             let added = tracks.len();
             for t in tracks.into_iter().rev() {
@@ -127,18 +154,20 @@ impl QueueState {
     }
 
     pub fn set_shuffle(&mut self, on: bool) -> bool {
+        if self.shuffle == on {
+            return false;
+        }
         self.shuffle = on;
         if self.list.is_none() {
             return false;
         }
         self.returned = 0;
-        let allow = crate::api::allow_explicit();
         let mut v: Vec<Track> = self.queue.drain(..).collect();
         if on {
             shuffle(&mut v);
-        } else if let (Some(l), Some(cur)) = (&self.list, &self.current) {
-            let i = l.all.iter().position(|t| t.id == cur.id).map(|i| i + 1).unwrap_or(0);
-            v = l.all[i.min(l.all.len())..].iter().filter(|t| allow || !t.explicit).cloned().collect();
+        } else {
+            // Сохраняем несыгранные дубликаты и ручные добавления.
+            v.sort_by_key(|t| t.queue_index);
         }
         self.queue.extend(v);
         true
@@ -152,7 +181,9 @@ impl QueueState {
         self.returned = self.returned.saturating_sub(i);
         if let Some(cur) = self.current.take() {
             self.history.push(cur);
+            self.list_history += 1;
         }
+        self.list_history += skipped.len();
         self.history.extend(skipped);
         self.trim_history();
         true
@@ -216,6 +247,8 @@ impl QueueState {
         }
         let mut wave_after = None;
         if self.queue.is_empty() && self.list.is_some() && !blocked_list {
+            self.list_history = 0;
+            self.trim_history();
             match (&self.list, self.repeat) {
                 (Some(l), Repeat::All) => {
                     let mut all = l.all.clone();
@@ -262,6 +295,7 @@ impl QueueState {
             self.history.retain(|t| !t.explicit);
         }
         let p = self.history.pop()?;
+        self.list_history = self.list_history.saturating_sub(1);
         if let Some(c) = self.current.take() {
             self.queue.push_front(c);
             self.returned += 1;

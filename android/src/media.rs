@@ -131,11 +131,13 @@ fn register() -> bool {
             &[
                 NativeMethod { name: "action".into(), sig: "(I)V".into(), fn_ptr: on_action as *mut c_void },
                 NativeMethod { name: "seek".into(), sig: "(J)V".into(), fn_ptr: on_seek as *mut c_void },
+                NativeMethod { name: "volume".into(), sig: "(II)V".into(), fn_ptr: on_volume as *mut c_void },
             ],
         )?;
         let global = env.new_global_ref(&class)?;
         let _ = CLASS.set(global);
         env.call_static_method(&class, "markNativeReady", "()V", &[])?;
+        let _ = env.call_static_method(&class, "readVolume", "(Landroid/content/Context;)V", &[JValue::Object(activity)]);
         Ok(())
     })
     .is_some()
@@ -205,5 +207,11 @@ extern "system" fn on_action(_env: JNIEnv, _class: JClass, code: jint) {
 extern "system" fn on_seek(_env: JNIEnv, _class: JClass, ms: jlong) {
     if let Some(p) = PLAYER.get() {
         p.send(Cmd::Seek(ms.max(0) as f32 / 1000.0));
+    }
+}
+
+extern "system" fn on_volume(_env: JNIEnv, _class: JClass, level: jint, max: jint) {
+    if let Some(p) = PLAYER.get() {
+        p.send(Cmd::SystemVolume(level, max));
     }
 }

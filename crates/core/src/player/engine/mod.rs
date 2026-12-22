@@ -6,6 +6,7 @@ mod output;
 mod progress;
 mod reactions;
 mod stems;
+mod ynison;
 #[cfg(test)]
 mod tests;
 
@@ -35,9 +36,7 @@ use super::wave_session::{fetch_resume, Feedback, WaveTracker};
 use super::{Audio, Cmd, Job, Likes, Loudness, Msg, Notify, PrefetchKey, Reaction, ReactionOwner, Repeat, Shared, Source, Status};
 
 use reactions::ReactionWrite;
-
-/// Как часто записывать позицию играющего трека в Ynison.
-const YNISON_EVERY: Duration = Duration::from_secs(60);
+use ynison::Ynison;
 
 /// Пауза перед повтором входа после сетевой ошибки: 2, 5, 10, 20, 30 с, дальше раз в минуту.
 fn account_retry_delay(attempt: u32) -> Duration {
@@ -112,8 +111,7 @@ pub(super) struct Engine {
     /// Места в выпусках, записанные за этот запуск: свежее, чем `streamProgress` в треках.
     progress: HashMap<String, f32>,
     progress_at: Instant,
-    ynison_due: Option<Instant>,
-    ynison_at: Instant,
+    ynison: Ynison,
     account_retry: Option<(Instant, u32)>,
     gen: u64,
     loaded: bool,
@@ -193,8 +191,7 @@ impl Engine {
             resume_at: None,
             progress: HashMap::new(),
             progress_at: Instant::now(),
-            ynison_due: None,
-            ynison_at: Instant::now(),
+            ynison: Ynison::default(),
             account_retry: None,
             gen: 0,
             loaded: false,
@@ -217,10 +214,14 @@ impl Engine {
 
     pub(super) fn run(mut self, rx: Receiver<Msg>) {
         loop {
-            match rx.recv_timeout(Duration::from_millis(200)) {
+            match rx.recv_timeout(self.ynison.timeout()) {
                 Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(msg) => {
+                    let leave = matches!(msg, Msg::Cmd(Cmd::Leave(_)));
                     self.handle(msg);
+                    if leave {
+                        break;
+                    }
                     self.sync();
                     (self.notify)();
                 }
@@ -249,6 +250,14 @@ impl Engine {
     }
 
     pub(super) fn end_current(&mut self, fb: Option<&'static str>, defer: bool, reason: &'static str) {
+        if self.loaded && self.ynison.session.is_some() && !self.is_vk_playback() {
+            if let Some(mut p) = self.playback() {
+                if reason == "finish" {
+                    p.progress_ms = p.duration_ms;
+                }
+                self.ynison.last_playback = Some(p);
+            }
+        }
         self.save_progress(reason == "finish");
         let pos = self.pos();
         let sent = self.play_sent();
@@ -270,6 +279,9 @@ impl Engine {
     }
 
     fn reset(&mut self) {
+        self.ynison.reset();
+        self.paused = true;
+        self.resume_at = None;
         self.stop_audio();
         self.release_output();
         self.cancel_analysis();
@@ -351,10 +363,8 @@ impl Engine {
         self.check_output();
         self.check_broken();
         self.check_stall();
+        self.tick_ynison();
         let playing = self.loaded && !self.paused;
-        if self.ynison_due.is_some_and(|at| Instant::now() >= at) || (playing && self.ynison_at.elapsed() >= YNISON_EVERY) {
-            self.publish();
-        }
         if playing && self.progress_at.elapsed() >= progress::PROGRESS_EVERY {
             self.save_progress(false);
         }
@@ -416,10 +426,10 @@ impl Engine {
         if self.q.repeat == Repeat::One && self.current_buf.is_some() {
             self.end_current(None, true, "finish");
             if self.replay() {
+                self.publish_status();
                 if let Some(t) = self.q.current.clone() {
                     self.wave.begin_listen(&self.q.source, &self.uid, &t, self.loaded && !self.paused, true);
                 }
-                self.publish_soon();
                 return;
             }
         }
@@ -455,14 +465,7 @@ impl Engine {
         let Ok(src) = Decoded::open(reader) else { return false };
         self.cancel_playback();
         let src = self.source(src, Some(ctrl.clone()), Duration::ZERO);
-        let vol = self.gain();
-        let Some((out, sink)) = &mut self.audio else { return false };
-        if out.broken() {
-            self.drop_audio();
-            return false;
-        }
-        *sink = out.sink();
-        sink.set_volume(vol);
+        let Some(sink) = self.track_sink() else { return false };
         sink.append(src);
         sink.play();
         self.playback_ctrl = Some(ctrl);
@@ -472,6 +475,28 @@ impl Engine {
     pub(super) fn handle(&mut self, msg: Msg) {
         match msg {
             Msg::Cmd(c) => self.cmd(c),
+            Msg::Remote { request, .. } if request != self.ynison.remote_request || self.ynison.session.is_none() => {}
+            Msg::Remote { paused, res, .. } => {
+                self.ynison.remote_pending = false;
+                if let Ok(Some(r)) = res {
+                    self.paused = paused;
+                    self.apply_resume(r);
+                } else {
+                    self.lose_ynison();
+                }
+            }
+            Msg::TransferOut => self.lose_ynison(),
+            Msg::Claimed { res, done } => {
+                match res {
+                    Ok(Some(r)) => {
+                        self.paused = false;
+                        self.apply_resume(r);
+                        self.ynison.remote_load = None;
+                    }
+                    _ => self.resume(),
+                }
+                done(Ok(()));
+            }
             Msg::Seek { seconds, track_generation, request } => {
                 if self.gen == track_generation && self.sh().seek_request == request {
                     self.cmd(Cmd::Seek(seconds));
@@ -495,9 +520,9 @@ impl Engine {
                     self.feedback("radioStarted", None, None);
                     if let Some(api) = self.api.clone() {
                         let tx = self.tx.clone();
-                        let (resume_api, resume_tx) = (api.clone(), tx.clone());
+                        let (resume_api, resume_tx, track_gen) = (api.clone(), tx.clone(), self.gen);
                         thread::spawn(move || {
-                            let _ = resume_tx.send(Msg::Resume { gen, res: fetch_resume(&resume_api) });
+                            let _ = resume_tx.send(Msg::Resume { account_gen: gen, track_gen, res: fetch_resume(&resume_api) });
                         });
                         let uid = acc.uid;
                         thread::spawn(move || {
@@ -522,7 +547,7 @@ impl Engine {
                 }
             },
             Msg::PlaySent => self.sh().plays_sent += 1,
-            Msg::Resume { gen, .. } if gen != self.account_gen => {}
+            Msg::Resume { account_gen, track_gen, .. } if account_gen != self.account_gen || track_gen != self.gen => {}
             Msg::Resume { res, .. } => {
                 let idle_for_wave = self.q.source != Source::VkMix
                     && self.q.list.is_none()
@@ -648,7 +673,66 @@ impl Engine {
         }
     }
 
+    pub(super) fn pause(&mut self) {
+        self.save_progress(false);
+        self.paused = true;
+        if let Some(l) = &mut self.wave.listen {
+            l.stop();
+            l.pause = true;
+        }
+        self.release_output();
+    }
+
+    pub(super) fn seek_to(&mut self, sec: f32) -> bool {
+        if !self.loaded || !sec.is_finite() {
+            return false;
+        }
+        let target = sec.max(0.0);
+        if let Some(l) = &mut self.wave.listen {
+            l.seek = true;
+        }
+        self.drop_fading();
+        if target <= 1.0 {
+            if let Some(t) = self.q.current.as_ref().filter(|t| t.remember_position) {
+                self.progress.insert(t.id.clone(), 0.0);
+            }
+        }
+        if self.audio.is_some() {
+            if let Err(e) = self.seek_sink(Duration::from_secs_f32(target)) {
+                log(format!("seek: {e:?}"));
+                return false;
+            }
+            if self.audio.is_none() {
+                self.held_pos = Some(target);
+            }
+        } else if self.held_pos.is_some() {
+            self.held_pos = Some(target);
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub(super) fn cmd(&mut self, c: Cmd) {
+        if matches!(
+            c,
+            Cmd::PlayList { .. }
+                | Cmd::Next
+                | Cmd::Prev
+                | Cmd::Jump(_)
+                | Cmd::Wave(_)
+                | Cmd::VkMix
+                | Cmd::TuneWave(_)
+                | Cmd::Seek(_)
+                | Cmd::Resume
+                | Cmd::PlayPause
+                | Cmd::Pause
+                | Cmd::Shuffle(_)
+                | Cmd::Enqueue { .. }
+                | Cmd::Repeat(_)
+        ) {
+            self.ynison.cancel_remote();
+        }
         match c {
             Cmd::Login(token) => {
                 self.account_gen += 1;
@@ -714,28 +798,13 @@ impl Engine {
                 }
             }
             Cmd::Resume => self.resume(),
-            Cmd::Leave(done) => {
-                if let Some(job) = self.progress_job(false) {
-                    job();
-                }
-                if let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) {
-                    if let Err(e) = crate::api::ynison::publish(&api.token(), &crate::api::ynison::device_id(), &now) {
-                        log(format!("ynison: {e}"));
-                    }
-                }
-                let _ = done.send(());
-            }
+            Cmd::Leave(done) => self.leave(done),
+            Cmd::TransferDevice(target, done) => self.transfer_device(target, done),
             Cmd::PlayPause if self.paused => self.resume(),
             Cmd::Pause if self.paused => {}
             Cmd::PlayPause | Cmd::Pause => {
-                self.save_progress(false);
-                self.paused = true;
-                if let Some(l) = &mut self.wave.listen {
-                    l.stop();
-                    l.pause = true;
-                }
-                self.release_output();
-                self.publish_soon();
+                self.pause();
+                self.publish_status();
             }
             Cmd::Next => {
                 self.errors_in_row = 0;
@@ -748,32 +817,28 @@ impl Engine {
                 self.prev();
             }
             Cmd::Seek(sec) => {
-                if let Some(l) = &mut self.wave.listen {
-                    l.seek = true;
+                if self.seek_to(sec) {
+                    self.ynison.seek_due = Some(Instant::now() + Duration::from_millis(200));
                 }
-                self.drop_fading();
-                if self.loaded {
-                    let target = sec.max(0.0);
-                    if target <= 1.0 {
-                        if let Some(t) = self.q.current.as_ref().filter(|t| t.remember_position) {
-                            self.progress.insert(t.id.clone(), 0.0);
-                        }
-                    }
-                    if self.audio.is_some() {
-                        if let Err(e) = self.seek_sink(Duration::from_secs_f32(target)) {
-                            log(format!("seek: {e:?}"));
-                        } else if self.audio.is_none() {
-                            self.held_pos = Some(target);
-                        }
-                    } else if self.held_pos.is_some() {
-                        self.held_pos = Some(target);
-                    }
+            }
+            #[cfg(any(target_os = "android", test))]
+            Cmd::SystemVolume(level, max) => {
+                if max <= 0 {
+                    return;
                 }
-                self.publish_soon();
+                let v = level.clamp(0, max) as f32 / max as f32;
+                if self.ynison.system_volume != Some(v) {
+                    self.ynison.system_volume = Some(v);
+                    self.ynison.volume_due = Some(Instant::now() + Duration::from_millis(250));
+                }
             }
             Cmd::Volume(v) => {
-                self.volume = v.clamp(0.0, 1.0);
-                self.apply_volume();
+                let v = v.clamp(0.0, 1.0);
+                if v.is_finite() && v != self.volume {
+                    self.volume = v;
+                    self.apply_volume();
+                    self.ynison.volume_due = Some(Instant::now() + Duration::from_millis(250));
+                }
             }
             Cmd::Loudness(l) => {
                 self.loudness = l;
@@ -826,7 +891,13 @@ impl Engine {
                 }
                 self.errors_in_row = 0;
                 self.end_current(Some("skip"), true, "other_track");
+                let vk_list = matches!(&source, Source::List { id, .. } if id.starts_with("vk_") || id.starts_with("vk:"))
+                    || tracks.get(start.min(tracks.len() - 1)).is_some_and(|t| crate::vk_api::is_vk_track(&t.id));
+                if vk_list {
+                    self.stop_ynison_for_vk();
+                }
                 self.clear_queue();
+                self.q.push_current_to_history();
                 self.q.prepare_play_list(tracks, start, after);
                 self.set_source(source);
                 self.advance(End::Skip);
@@ -844,9 +915,18 @@ impl Engine {
                     self.wave.flush_feedback(self.api.clone(), &self.bg);
                 }
             }
-            Cmd::Repeat(r) => self.q.repeat = r,
+            Cmd::Repeat(r) => {
+                if r != self.q.repeat {
+                    self.q.repeat = r;
+                    self.publish_queue();
+                }
+            }
             Cmd::Enqueue { tracks, next } => {
+                if tracks.is_empty() {
+                    return;
+                }
                 self.q.enqueue(tracks, next);
+                self.publish_queue();
                 if next {
                     self.prefetch = None;
                     if self.loaded {
@@ -858,6 +938,7 @@ impl Engine {
             Cmd::Crossfade(over) => self.crossfade = over,
             Cmd::Shuffle(on) => {
                 if self.q.set_shuffle(on) {
+                    self.publish_queue();
                     self.prefetch = None;
                     if self.loaded {
                         self.prefetch_next();

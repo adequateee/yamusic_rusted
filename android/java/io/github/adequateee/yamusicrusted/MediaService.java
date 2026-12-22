@@ -33,6 +33,10 @@ public class MediaService extends Service {
 
     static native void seek(long ms);
 
+    static native void volume(int level, int max);
+
+    private static int lastLevel = -1, lastMax;
+
     private static final String CHANNEL = "playback";
     private static final int ID = 1;
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -47,6 +51,44 @@ public class MediaService extends Service {
     private static AudioFocusRequest focus;
     private static boolean resumeOnGain;
     private static BroadcastReceiver noisy;
+
+    private static void safeVolume(int level, int max) {
+        if (!nativeReady) {
+            return;
+        }
+        try {
+            volume(level, max);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    // Кнопки меняют громкость STREAM_MUSIC и при погашенном экране.
+    public static void readVolume(Context ctx) {
+        if (ctx == null) {
+            return;
+        }
+        AudioManager am = ctx.getApplicationContext().getSystemService(AudioManager.class);
+        if (am == null) {
+            return;
+        }
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int level = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        if (max > 0 && (level != lastLevel || max != lastMax)) {
+            lastLevel = level;
+            lastMax = max;
+            safeVolume(level, max);
+        }
+    }
+
+    private static final Runnable watchVolume = new Runnable() {
+        public void run() {
+            if (app == null) {
+                return;
+            }
+            readVolume(app);
+            main.postDelayed(this, playing ? 400 : 1500);
+        }
+    };
 
     /** Вызывается из Rust после register_native_methods и установки PLAYER. */
     public static void markNativeReady() {
@@ -120,6 +162,7 @@ public class MediaService extends Service {
     public static void hide() {
         main.post(new Runnable() {
             public void run() {
+                main.removeCallbacks(watchVolume);
                 if (running != null) {
                     running.stopForeground(STOP_FOREGROUND_REMOVE);
                     running.stopSelf();
@@ -147,6 +190,8 @@ public class MediaService extends Service {
         app = ctx;
         if (session == null) {
             session = new MediaSession(ctx, "yamusic_rusted");
+            main.removeCallbacks(watchVolume);
+            main.post(watchVolume);
             session.setCallback(new MediaSession.Callback() {
                 public void onPlay() { safeAction(PLAY); }
                 public void onPause() { safeAction(PAUSE); }
@@ -362,6 +407,7 @@ public class MediaService extends Service {
     // Окно Slint поднимается раз на процесс, поэтому смахнутое приложение закрываем целиком.
     @Override
     public void onTaskRemoved(Intent root) {
+        main.removeCallbacks(watchVolume);
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) {
             nm.cancel(ID);
@@ -378,6 +424,7 @@ public class MediaService extends Service {
 
     @Override
     public void onDestroy() {
+        main.removeCallbacks(watchVolume);
         if (running == this) {
             running = null;
         }

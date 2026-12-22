@@ -139,6 +139,9 @@ pub enum Cmd {
     Prev,
     Seek(f32),
     Volume(f32),
+    /// Уровень мультимедиа на телефоне. Звук уже регулирует сама система.
+    #[cfg(any(target_os = "android", test))]
+    SystemVolume(i32, i32),
     Loudness(Loudness),
     LikeTrack(Track, Option<LikeCompleted>),
     Dislike(Option<LikeCompleted>),
@@ -161,6 +164,9 @@ pub enum Cmd {
     Crossfade(Duration),
     /// Приложение закрывается: записать в Ynison, где остановились, и ответить.
     Leave(Sender<()>),
+    /// Перевести воспроизведение на другое устройство (`Some(id)`) или забрать на это (`None`).
+    #[allow(dead_code)]
+    TransferDevice(Option<String>, Box<dyn FnOnce(Res<()>) + Send>),
     /// Добавить/обновить клиент VK Музыки в движке (не трогая Яндекс-сессию).
     Vk(Option<crate::vk_api::VkApi>),
     /// Скачать ONNX Runtime и модель BS-RoFormer-SW.
@@ -250,7 +256,10 @@ enum Msg {
         track_id: String,
         res: Result<(Arc<crate::audio::stems::StemBuffers>, StemProvider), String>,
     },
-    Resume { gen: u64, res: Res<Option<Resume>> },
+    Resume { account_gen: u64, track_gen: u64, res: Res<Option<Resume>> },
+    Remote { request: u64, paused: bool, res: Res<Option<Resume>> },
+    TransferOut,
+    Claimed { res: Res<Option<Resume>>, done: Box<dyn FnOnce(Res<()>) + Send> },
     PlaySent,
     Shutdown,
 }

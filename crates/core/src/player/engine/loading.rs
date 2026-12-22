@@ -8,7 +8,7 @@ use crate::api::{Api, Res, StreamUrl, Track};
 use crate::audio::decode::Decoded;
 use crate::audio::stream::Buf;
 use crate::config::log;
-use crate::player::{Audio, Cmd, Msg, PrefetchKey};
+use crate::player::{Audio, Msg, PrefetchKey};
 
 use super::Engine;
 
@@ -45,11 +45,15 @@ impl Engine {
     pub(super) fn start_current(&mut self) {
         self.gen += 1;
         self.loaded = false;
+        self.ynison.seek_due = None;
         self.cancel_analysis();
         self.clear_track_stems();
         self.wave.listen = None;
         self.current_buf = None;
         let Some(t) = self.q.current.clone() else { return };
+        if crate::vk_api::is_vk_track(&t.id) {
+            self.stop_ynison_for_vk();
+        }
         self.wave.begin_listen(&self.q.source, &self.uid, &t, false, false);
         self.feedback("trackStarted", Some(&t), None);
         {
@@ -116,7 +120,7 @@ impl Engine {
         let Some(t) = self.q.current.clone() else { return };
         let (sr, ch) = (rodio::Source::sample_rate(&src), rodio::Source::channels(&src));
         let paused = self.paused;
-        let resume = self.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos);
+        let resume = self.resume_at.take().filter(|(id, _)| *id == t.id).map(|(_, pos)| pos);
         let initial_pos = resume.or_else(|| self.progress_of(&t));
         let no_output = |this: &mut Self, buf: Arc<Buf>, format: String| {
             this.current_buf = Some(buf);
@@ -136,23 +140,17 @@ impl Engine {
             let fade_in = std::mem::take(&mut self.fade_in);
             self.cancel_playback();
             let src = self.source(src, Some(ctrl.clone()), fade_in);
-            let vol = self.gain();
-            if let Some((out, sink)) = &mut self.audio {
-                if out.broken() {
-                    self.drop_audio();
-                    no_output(self, buf, format);
-                    return;
-                }
-                *sink = out.sink();
-                sink.set_volume(vol);
-                sink.append(src);
-                if paused {
-                    sink.pause()
-                } else {
-                    sink.play()
-                }
-                self.playback_ctrl = Some(ctrl);
+            let Some(sink) = self.track_sink() else {
+                no_output(self, buf, format);
+                return;
+            };
+            sink.append(src);
+            if paused {
+                sink.pause();
+            } else {
+                sink.play();
             }
+            self.playback_ctrl = Some(ctrl);
             self.held_pos = None;
         } else {
             self.fade_in = std::time::Duration::ZERO;
@@ -170,11 +168,14 @@ impl Engine {
         self.wave.remember_wave(&self.q.source, &self.uid, &t, &self.bg);
         self.progress_at = Instant::now();
         if self.audio.is_some() {
-            if let Some(pos) = initial_pos {
-                self.cmd(Cmd::Seek(pos));
+            if let Some(pos) = initial_pos.filter(|&p| p > 0.0) {
+                self.seek_to(pos);
             }
         }
-        self.publish_soon();
+        let remote = self.ynison.remote_load.take() == Some(self.gen);
+        if !remote || self.ynison.session.is_none() {
+            self.publish_start();
+        }
         self.prefetch_next();
     }
 

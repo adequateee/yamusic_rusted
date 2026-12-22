@@ -1,18 +1,16 @@
 //! Очередь и волна: переходы между треками, подгрузка волны, позиция в Ynison и продолжение.
 
-use std::time::{Duration, Instant};
-
 use crate::api::{Batch, Track};
-use crate::config::log;
 use crate::player::wave_session::Resume;
 use crate::player::{After, Cmd, Msg, Reaction, Source, Status};
 
-use super::{Engine, End};
 use super::output::NO_OUTPUT;
+use super::{End, Engine, Repeat};
 
 impl Engine {
     pub(super) fn start_wave(&mut self, src: Source, fetch: bool) {
         self.end_current(Some("skip"), true, "other_track");
+        self.stop_ynison_for_vk();
         self.clear_queue();
         self.q.list = None;
         self.set_source(src);
@@ -35,6 +33,7 @@ impl Engine {
             }
         }
         self.end_current(Some("skip"), true, "other_track");
+        self.stop_ynison_for_vk();
         self.clear_queue();
         self.q.list = None;
         self.paused = false;
@@ -154,6 +153,9 @@ impl Engine {
         self.wave.clone_pending = false;
         if !b.session.is_empty() {
             let changed = b.session != self.wave.session;
+            if changed || !b.seeds.is_empty() {
+                self.wave.seeds = b.seeds;
+            }
             self.wave.session = b.session;
             if std::mem::take(&mut self.wave.radio_started_pending) {
                 self.feedback("radioStarted", None, None);
@@ -174,6 +176,7 @@ impl Engine {
             self.play_from_queue();
         } else if self.loaded {
             self.prefetch_next();
+            self.publish_queue();
         }
     }
 
@@ -187,6 +190,10 @@ impl Engine {
             End::Dislike => ("dislike", "dislike"),
             End::Restart => ("skip", "other_track"),
         };
+        let loops = self.q.list.as_ref().is_some_and(|l| matches!(l.after, After::Loop) || self.q.repeat == Repeat::All);
+        if self.q.queue.is_empty() && !loops {
+            self.publish_end(matches!(end, End::Finished));
+        }
         self.end_current(Some(kind), true, reason);
         self.q.push_current_to_history();
         self.stop_audio();
@@ -200,7 +207,11 @@ impl Engine {
         if !self.q.is_wave() || self.wave.session.is_empty() {
             return;
         }
+        let before = self.q.queue.len();
         self.q.retain_wave_refresh();
+        if self.q.queue.len() != before {
+            self.publish_queue();
+        }
         if let Some((key, _)) = &self.prefetch {
             if !self.q.queue.iter().any(|t| key.matches(&t.id)) {
                 self.prefetch = None;
@@ -216,6 +227,9 @@ impl Engine {
         self.q.apply_explicit_filter(allow, wave, skip_current);
         self.prefetch = None;
         if skip_current {
+            if self.q.queue.is_empty() {
+                self.publish_end(false);
+            }
             self.end_current(Some("skip"), true, "skip");
             self.q.push_current_to_history();
             self.stop_audio();
@@ -228,6 +242,8 @@ impl Engine {
         }
         if skip_current {
             self.play_from_queue();
+        } else {
+            self.publish_queue();
         }
         if wave {
             self.fetch_batch();
@@ -235,8 +251,19 @@ impl Engine {
     }
 
     pub(super) fn resume(&mut self) {
+        let was_paused = self.paused;
+        self.play();
+        if was_paused && self.loaded && !self.paused {
+            if self.ynison.session.is_none() {
+                self.publish_start();
+            } else {
+                self.publish_status();
+            }
+        }
+    }
+
+    pub(super) fn play(&mut self) {
         self.paused = false;
-        self.publish_soon();
         if let Some(pos) = self.held_pos.filter(|_| self.loaded && self.audio.is_none()) {
             if !self.restore_at(pos) {
                 self.paused = true;
@@ -315,44 +342,31 @@ impl Engine {
         }
     }
 
-    pub(super) fn publish_soon(&mut self) {
-        self.ynison_due = Some(Instant::now() + Duration::from_secs(1));
-    }
-
-    pub(super) fn publish(&mut self) {
-        self.ynison_due = None;
-        self.ynison_at = Instant::now();
-        let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) else { return };
-        let _ = self.bg.send(Box::new(move || {
-            if let Err(e) = crate::api::ynison::publish(&api.token(), &crate::api::ynison::device_id(), &now) {
-                log(format!("ynison: {e}"));
-            }
-        }));
-    }
-
-    pub(super) fn ynison_now(&self) -> Option<crate::api::ynison::Now> {
-        let current = self.q.current.as_ref()?;
-        let position = if self.loaded {
-            self.pos()
-        } else {
-            self.resume_at.as_ref().filter(|(id, _)| id == &current.id).map_or(0.0, |(_, seconds)| *seconds)
-        };
-        self.wave.ynison_now(&self.q, &self.uid, position, self.paused)
-    }
-
     pub(super) fn apply_resume(&mut self, r: Resume) {
         let Some(track) = r.tracks.get(r.index).cloned() else { return };
-        self.resume_at = Some((track.id.clone(), r.position));
-        if r.source.station().is_some() {
-            if r.source != self.q.source {
-                self.set_source(r.source);
-                self.feedback("radioStarted", None, None);
-            }
-            self.q.queue.push_back(track);
-            self.play_from_queue();
+        if !crate::api::allow_explicit() && track.explicit {
             self.fetch_batch();
+            return;
+        }
+        self.end_current(Some("skip"), true, "other_track");
+        self.stop_audio();
+        self.clear_queue();
+        self.q.reset();
+        self.ynison.last_playback = None;
+        self.q.repeat = r.repeat;
+        self.q.shuffle = r.order.is_some();
+        self.set_source(r.source);
+        self.resume_at = Some((track.id.clone(), r.position));
+        self.ynison.remote_load = Some(self.gen + 1);
+        if self.q.is_wave() {
+            self.feedback("radioStarted", None, None);
+            self.q.queue.push_back(track);
         } else {
-            self.cmd(Cmd::PlayList { source: r.source, tracks: r.tracks, start: r.index, after: After::Loop });
+            self.q.restore_list(r.tracks, r.index, r.order);
+        }
+        self.play_from_queue();
+        if self.q.is_wave() {
+            self.fetch_batch();
         }
         self.sh().resumed = true;
     }

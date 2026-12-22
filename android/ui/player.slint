@@ -1,7 +1,7 @@
 // Полный плеер, как в мобильном клиенте: обложка или текст, кнопки, исполнитель, похожие
 // треки, плейлисты, таймер и звук. Координаты в dp сняты с оригинала на экране 411 dp.
 
-import { Now, Row, IconButton, SkipIcon, CollapseIcon, Cover, TrackRow, T } from "common.slint";
+import { Now, Row, IconButton, SkipIcon, DeviceIcon, CollapseIcon, Cover, TrackRow, T } from "common.slint";
 
 /// Кнопка 72×48 под плеером: повтор, текст, таймер, звук.
 component PillButton inherits Rectangle {
@@ -179,6 +179,7 @@ export component Player inherits Rectangle {
     callback open-pick();
     callback open-timer();
     callback open-quality();
+    callback open-devices();
 
     // Ширина обложки и низ обложки: от него отсчитано всё, что ниже.
     property <length> side: 28px;
@@ -966,15 +967,27 @@ export component Player inherits Rectangle {
         }
     }
     Text {
-        x: 56px;
+        x: 96px;
         y: root.header-y + 15px;
-        width: max(0px, root.width - 112px);
+        width: max(0px, root.width - 192px);
         text: Now.source;
         color: #ffffffe6;
         font-size: 14px;
         font-weight: 500;
         horizontal-alignment: center;
         overflow: elide;
+    }
+    Rectangle {
+        x: root.width - 96px;
+        y: root.header-y;
+        width: 48px;
+        height: 48px;
+        border-radius: 24px;
+        background: dev-ta.pressed ? #ffffff24 : transparent;
+        DeviceIcon { }
+        dev-ta := TouchArea {
+            clicked => { root.open-devices(); }
+        }
     }
     IconButton {
         x: root.width - 47.8px;
