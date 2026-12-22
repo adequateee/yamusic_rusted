@@ -114,58 +114,65 @@ impl Engine {
 
     pub(super) fn play_loaded(&mut self, (buf, src, ctrl, format): Audio) {
         let Some(t) = self.q.current.clone() else { return };
+        let (sr, ch) = (rodio::Source::sample_rate(&src), rodio::Source::channels(&src));
+        let paused = self.paused;
+        let resume = self.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos);
+        let initial_pos = resume.or_else(|| self.progress_of(&t));
         let no_output = |this: &mut Self, buf: Arc<Buf>, format: String| {
             this.current_buf = Some(buf);
             this.sh().format = format;
             this.fade_in = std::time::Duration::ZERO;
             this.loaded = true;
-            let resume = this.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos);
-            this.held_pos = Some(resume.or_else(|| this.progress_of(&t)).unwrap_or(0.0));
+            this.held_pos = Some(initial_pos.unwrap_or(0.0));
             this.paused = true;
             this.sh().loading = false;
             this.error(super::output::NO_OUTPUT);
         };
-        if !self.ensure_audio() {
-            no_output(self, buf, format);
-            return;
-        }
-        let (sr, ch) = (rodio::Source::sample_rate(&src), rodio::Source::channels(&src));
-        let fade_in = std::mem::take(&mut self.fade_in);
-        self.cancel_playback();
-        let src = self.source(src, Some(ctrl.clone()), fade_in);
-        let vol = self.gain();
-        let paused = self.paused;
-        if let Some((out, sink)) = &mut self.audio {
-            if out.broken() {
-                self.drop_audio();
+        if !paused || self.audio.is_some() {
+            if !self.ensure_audio() {
                 no_output(self, buf, format);
                 return;
             }
-            *sink = out.sink();
-            sink.set_volume(vol);
-            sink.append(src);
-            if paused {
-                sink.pause()
-            } else {
-                sink.play()
+            let fade_in = std::mem::take(&mut self.fade_in);
+            self.cancel_playback();
+            let src = self.source(src, Some(ctrl.clone()), fade_in);
+            let vol = self.gain();
+            if let Some((out, sink)) = &mut self.audio {
+                if out.broken() {
+                    self.drop_audio();
+                    no_output(self, buf, format);
+                    return;
+                }
+                *sink = out.sink();
+                sink.set_volume(vol);
+                sink.append(src);
+                if paused {
+                    sink.pause()
+                } else {
+                    sink.play()
+                }
+                self.playback_ctrl = Some(ctrl);
             }
-            self.playback_ctrl = Some(ctrl);
+            self.held_pos = None;
+        } else {
+            self.fade_in = std::time::Duration::ZERO;
+            self.held_pos = Some(initial_pos.unwrap_or(0.0));
         }
         let buf_for_analysis = buf.clone();
         self.current_buf = Some(buf);
         self.sh().format = format;
         self.start_analysis(t.id.clone(), buf_for_analysis, sr, ch);
         self.loaded = true;
-        self.held_pos = None;
         self.sh().loading = false;
         if let Some(l) = self.wave.listen.as_mut().filter(|_| !paused) {
             l.go();
         }
         self.wave.remember_wave(&self.q.source, &self.uid, &t, &self.bg);
         self.progress_at = Instant::now();
-        let resume = self.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos);
-        if let Some(pos) = resume.or_else(|| self.progress_of(&t)) {
-            self.cmd(Cmd::Seek(pos));
+        if self.audio.is_some() {
+            if let Some(pos) = initial_pos {
+                self.cmd(Cmd::Seek(pos));
+            }
         }
         self.publish_soon();
         self.prefetch_next();
@@ -182,6 +189,7 @@ impl Engine {
             self.play_from_queue();
         } else {
             self.sh().loading = false;
+            self.release_output();
         }
     }
 }

@@ -401,4 +401,13 @@ impl Engine {
         self.loaded = false;
         self.held_pos = None;
     }
+
+    /// Закрыть звуковую карту на паузе/остановке, чтобы не держать устройство и не мешать сну.
+    /// Позицию играющего трека запоминаем в `held_pos`: `resume()` восстановит её (включая стемы).
+    pub(super) fn release_output(&mut self) {
+        if self.loaded && self.audio.is_some() {
+            self.held_pos = Some(self.pos());
+        }
+        self.drop_audio();
+    }
 }

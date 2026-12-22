@@ -103,6 +103,21 @@ impl Output {
     }
 }
 
+/// С этого модуля пик закругляется: −1 дБ. Ниже сэмпл идёт как есть, громкость записи не падает.
+const PEAK_KNEE: f32 = 0.8912509;
+
+/// Громкая запись уже сидит на полной шкале, а sinc на таких пиках даёт выброс выше 1.
+/// Перевод в i16 (`s * 32768`) прижимает всё, что вышло за шкалу, к одному краю: на бочке
+/// и шипящих это плоский срез. Гладкая кривая оставляет производную = 1 в колене и не доходит до ±1.
+fn hold_peak(sample: f32) -> f32 {
+    let magnitude = sample.abs();
+    if magnitude <= PEAK_KNEE {
+        return sample;
+    }
+    let rise = (1.0 - PEAK_KNEE) * ((magnitude - PEAK_KNEE) / (1.0 - PEAK_KNEE)).tanh();
+    (PEAK_KNEE + rise).copysign(sample)
+}
+
 fn build<T: SizedSample + FromSample<f32>>(
     dev: &cpal::Device,
     cfg: &StreamConfig,
@@ -112,7 +127,7 @@ fn build<T: SizedSample + FromSample<f32>>(
     let broken = broken.clone();
     dev.build_output_stream::<T, _, _>(
         cfg,
-        move |data, _| data.iter_mut().for_each(|d| *d = T::from_sample(mixer.next().unwrap_or(0.0))),
+        move |data, _| data.iter_mut().for_each(|d| *d = T::from_sample(hold_peak(mixer.next().unwrap_or(0.0)))),
         // ALSA на POLLERR зовёт сюда без паузы, пока поток жив (#82): пишем только первую ошибку.
         move |e| {
             if !broken.swap(true, Ordering::Relaxed) {
@@ -210,4 +225,53 @@ fn device_rate_is_stereo_i16_not_the_cd_rate_cpal_would_pick() {
 
     let only_cd = [rate(2, 44_100, SampleFormat::F32)];
     assert!(pick_output_config(only_cd, 48_000).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn peak_hold_rounds_overs_instead_of_sitting_on_the_i16_rail() {
+    assert_eq!(hold_peak(0.5), 0.5);
+    assert_eq!(hold_peak(-0.5), -0.5);
+    assert_eq!(hold_peak(PEAK_KNEE), PEAK_KNEE);
+    let full = hold_peak(1.0);
+    let over = hold_peak(1.2);
+    assert!(full < 1.0 && over < 1.0 && over > full, "{full} {over}");
+    let sample = |s: f32| (hold_peak(s) * 32768.0) as i16;
+    assert!(sample(1.0) < sample(1.2));
+    assert_eq!(sample(-1.2), -sample(1.2));
+}
+
+/// Сколько потоков воспроизведения PipeWire держит за этим процессом.
+#[cfg(test)]
+pub(crate) fn our_playback_streams() -> Option<usize> {
+    let out = std::process::Command::new("pw-dump").output().ok()?;
+    let nodes: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let pid = std::process::id().to_string();
+    Some(
+        nodes
+            .as_array()?
+            .iter()
+            .filter(|node| {
+                let props = &node["info"]["props"];
+                props["application.process.id"].as_str() == Some(pid.as_str())
+                    || props["application.process.id"].as_u64() == Some(std::process::id() as u64)
+            })
+            .count(),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn dropping_the_output_releases_the_device() {
+    use rodio::cpal::traits::HostTrait;
+    let Some(dev) = cpal::default_host().default_output_device() else { return };
+    let Some(before) = our_playback_streams() else { return };
+    let Ok(out) = Output::open(&dev) else { return };
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let during = our_playback_streams().expect("pw-dump");
+    drop(out);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let after = our_playback_streams().expect("pw-dump");
+    assert!(during > before, "выход не открылся: было {before}, стало {during}");
+    assert_eq!(after, before, "после закрытия поток PipeWire остался: {after}");
 }

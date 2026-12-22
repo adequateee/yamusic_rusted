@@ -271,6 +271,7 @@ impl Engine {
 
     fn reset(&mut self) {
         self.stop_audio();
+        self.release_output();
         self.cancel_analysis();
         self.clear_track_stems();
         self.gen += 1;
@@ -733,18 +734,7 @@ impl Engine {
                     l.stop();
                     l.pause = true;
                 }
-                self.drop_fading();
-                #[cfg(target_os = "android")]
-                {
-                    if self.loaded {
-                        self.held_pos = Some(self.pos());
-                    }
-                    self.drop_audio();
-                }
-                #[cfg(not(target_os = "android"))]
-                if let Some(sink) = self.live_sink() {
-                    sink.pause();
-                }
+                self.release_output();
                 self.publish_soon();
             }
             Cmd::Next => {
