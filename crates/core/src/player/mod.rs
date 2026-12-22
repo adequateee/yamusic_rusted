@@ -149,6 +149,8 @@ pub enum Cmd {
     DislikeTrack(Track, Option<LikeCompleted>),
     Wave(Source),
     VkMix,
+    /// Плавно переключиться на другую волну (Моя волна ↔ VK Микс) после текущего трека.
+    QueueWave(Source),
     /// Заново начать «Мою волну» с настройками (seeds `setting…`).
     TuneWave(Vec<String>),
     PlayList { source: Source, tracks: Vec<Track>, start: usize, after: After },

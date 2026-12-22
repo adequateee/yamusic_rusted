@@ -272,6 +272,9 @@ impl WaveTracker {
     }
 
     pub fn send_feedback(&mut self, source: &Source, api: Option<Api>, bg: &Sender<Job>, fb: Feedback<'_>) {
+        if fb.track.is_some_and(|t| crate::vk_api::is_vk_track(&t.id)) {
+            return;
+        }
         let Some(station) = source.station().map(String::from) else { return };
         let Some(api) = api else { return };
         let (kind, played) = (fb.kind, fb.played);
@@ -434,8 +437,13 @@ impl WaveTracker {
     }
 
     pub fn rotor_queue(history: &[Track], current: Option<&Track>) -> Vec<String> {
-        let mut q: Vec<String> = history.last().filter(|t| !t.batch_id.is_empty()).map(|t| t.full_id()).into_iter().collect();
-        if let Some(c) = current {
+        let mut q: Vec<String> = history
+            .last()
+            .filter(|t| !t.batch_id.is_empty() && !crate::vk_api::is_vk_track(&t.id))
+            .map(|t| t.full_id())
+            .into_iter()
+            .collect();
+        if let Some(c) = current.filter(|t| !crate::vk_api::is_vk_track(&t.id)) {
             q.push(c.full_id());
         }
         q

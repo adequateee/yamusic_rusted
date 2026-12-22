@@ -449,6 +449,95 @@ fn pause_releases_the_playback_stream() {
     assert_eq!(after, before, "после паузы поток PipeWire остался: {after}");
 }
 
+fn vk_track(id: &str) -> Track {
+    let mut t = ym_track("1");
+    t.id = format!("vk:{id}");
+    t.title = format!("VK {id}");
+    t
+}
+
+fn ym_track(id: &str) -> Track {
+    crate::api::parse_track(&serde_json::json!({"id": id, "title": format!("YM {id}")})).unwrap()
+}
+
+#[test]
+fn vk_mix_empty_batch_resets_offset_and_schedules_retry() {
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    engine.set_source(Source::VkMix);
+    engine.vk = Some(crate::vk_api::VkApi::local_server("http://127.0.0.1:1/".into()));
+    engine.vk_mix_offset = 25;
+
+    // При offset > 0 пустой ответ сбрасывает offset и сразу запускает повторный запрос.
+    engine.on_vk_mix(Vec::new(), false);
+    assert_eq!(engine.vk_mix_offset, 0);
+    assert!(engine.wave.fetching);
+    assert!(engine.wave.retry_at.is_none());
+
+    // При offset == 0 пустой ответ планирует отложенный ретрай, чтобы микс не умирал навсегда.
+    engine.wave.fetching = false;
+    engine.on_vk_mix(Vec::new(), false);
+    assert!(engine.wave.retry_at.is_some());
+}
+
+#[test]
+fn vk_mix_prefetches_next_batch_before_queue_runs_dry() {
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    engine.set_source(Source::VkMix);
+    engine.vk = Some(crate::vk_api::VkApi::local_server("http://127.0.0.1:1/".into()));
+    for i in 1..=4 {
+        engine.q.queue.push_back(vk_track(&format!("1_{i}")));
+    }
+
+    engine.play_from_queue();
+    // После извлечения первого трека в очереди осталось 3 трека -> движок должен заранее подгрузить следующую пачку.
+    assert_eq!(engine.q.queue.len(), 3);
+    assert!(engine.wave.fetching);
+}
+
+#[test]
+fn vk_mix_play_fetches_without_yandex_login() {
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    engine.set_source(Source::VkMix);
+    engine.vk = Some(crate::vk_api::VkApi::local_server("http://127.0.0.1:1/".into()));
+    assert_eq!(engine.sh().status, Status::LoggedOut);
+
+    engine.play();
+    assert!(engine.wave.fetching);
+}
+
+#[test]
+fn queue_wave_keeps_current_track_and_replaces_tail() {
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    engine.api = Some(Api::local_server("http://127.0.0.1:1".into()));
+    engine.vk = Some(crate::vk_api::VkApi::local_server("http://127.0.0.1:1/".into()));
+
+    // Яндекс-волна играет: переходим на VK Микс после текущего трека.
+    engine.set_source(Source::Wave);
+    engine.q.current = Some(ym_track("10"));
+    engine.q.queue.push_back(ym_track("11"));
+    engine.q.queue.push_back(ym_track("12"));
+    engine.vk_mix_offset = 50;
+
+    engine.cmd(Cmd::QueueWave(Source::VkMix));
+    assert_eq!(engine.q.current.as_ref().map(|t| t.id.as_str()), Some("10"));
+    assert!(engine.q.queue.is_empty());
+    assert_eq!(engine.q.source, Source::VkMix);
+    assert_eq!(engine.vk_mix_offset, 0);
+    assert!(engine.wave.fetching);
+
+    // Обратно: играет VK-трек, переходим на Мою волну после текущего трека.
+    engine.wave.fetching = false;
+    engine.q.current = Some(vk_track("5_6"));
+    engine.q.queue.push_back(vk_track("5_7"));
+    engine.cmd(Cmd::QueueWave(Source::Wave));
+    assert_eq!(engine.q.current.as_ref().map(|t| t.id.as_str()), Some("vk:5_6"));
+    assert!(engine.q.queue.is_empty());
+    assert_eq!(engine.q.source, Source::Wave);
+    assert!(engine.wave.fetching);
+    // VK-трек не попадает в rotor_queue для Яндекс-ротора.
+    assert!(WaveTracker::rotor_queue(&engine.q.history, engine.q.current.as_ref()).is_empty());
+}
+
 /// Сетевой тест: ссылка на поток → скачивание → декодирование (без токена — 30-сек превью).
 #[test]
 #[ignore]

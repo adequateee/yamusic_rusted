@@ -722,6 +722,7 @@ impl Engine {
                 | Cmd::Jump(_)
                 | Cmd::Wave(_)
                 | Cmd::VkMix
+                | Cmd::QueueWave(_)
                 | Cmd::TuneWave(_)
                 | Cmd::Seek(_)
                 | Cmd::Resume
@@ -870,6 +871,10 @@ impl Engine {
             Cmd::VkMix => {
                 self.errors_in_row = 0;
                 self.start_vk_mix();
+            }
+            Cmd::QueueWave(src) => {
+                self.errors_in_row = 0;
+                self.queue_wave(src);
             }
             Cmd::TuneWave(settings) => {
                 self.errors_in_row = 0;

@@ -35,6 +35,8 @@ pub struct VkApi {
     token: String,
     is_web: bool,
     pub uid: String,
+    #[cfg(test)]
+    base_url: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -63,7 +65,22 @@ impl VkApi {
             .user_agent(ua)
             .build()
             .expect("vk stream http client");
-        VkApi { http, stream_http, token: tok.to_string(), is_web, uid: uid.to_string() }
+        VkApi {
+            http,
+            stream_http,
+            token: tok.to_string(),
+            is_web,
+            uid: uid.to_string(),
+            #[cfg(test)]
+            base_url: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn local_server(base: String) -> Self {
+        let mut api = Self::new("test_tok", "android", "1");
+        api.base_url = Some(base);
+        api
     }
 
     pub fn uid(&self) -> &str {
@@ -291,28 +308,30 @@ impl VkApi {
     /// «VK Микс» — аналог «Моей волны» в VK Music; при сбое метода падает на `audio.getRecommendations`.
     pub fn stream_mix_page(&self, count: usize, offset: usize) -> Res<Vec<Track>> {
         let c = count.to_string();
-        if offset == 0 {
-            if let Ok(val) = self.call::<serde_json::Value>(
-                "audio.getStreamMixAudios",
-                &[("mix_id", "common"), ("count", c.as_str())],
-            ) {
-                let arr = val
-                    .as_array()
-                    .or_else(|| val.get("items").and_then(|v| v.as_array()))
-                    .cloned()
-                    .unwrap_or_default();
-                let tracks: Vec<Track> = arr
-                    .into_iter()
-                    .filter_map(|v| serde_json::from_value::<VkAudio>(v).ok())
-                    .filter(|a| !is_restricted(&a.content_restricted))
-                    .map(into_track)
-                    .collect();
-                if !tracks.is_empty() {
-                    return Ok(tracks);
-                }
+        if let Ok(val) = self.call::<serde_json::Value>(
+            "audio.getStreamMixAudios",
+            &[("mix_id", "common"), ("count", c.as_str())],
+        ) {
+            let arr = val
+                .as_array()
+                .or_else(|| val.get("items").and_then(|v| v.as_array()))
+                .cloned()
+                .unwrap_or_default();
+            let tracks: Vec<Track> = arr
+                .into_iter()
+                .filter_map(|v| serde_json::from_value::<VkAudio>(v).ok())
+                .filter(|a| !is_restricted(&a.content_restricted))
+                .map(into_track)
+                .collect();
+            if !tracks.is_empty() {
+                return Ok(tracks);
             }
         }
-        self.recommendations_page(count, offset)
+        let tracks = self.recommendations_page(count, offset)?;
+        if tracks.is_empty() && offset > 0 {
+            return self.recommendations_page(count, 0);
+        }
+        Ok(tracks)
     }
 
     /// Секции «Обзора» VK Музыки для стартового экрана поиска: `catalog.getAudio` + `catalog.getSection`,
@@ -596,7 +615,11 @@ impl VkApi {
         form.extend_from_slice(params);
         form.push(("access_token", &self.token));
         form.push(("v", VK_API_V));
-        let url = format!("{VK_API_BASE}{method}");
+        #[cfg(test)]
+        let base = self.base_url.as_deref().unwrap_or(VK_API_BASE);
+        #[cfg(not(test))]
+        let base = VK_API_BASE;
+        let url = format!("{base}{method}");
         let req = self.http.post(&url);
         let req = if self.is_web {
             req.header("Origin", "https://vk.ru").header("Referer", "https://vk.ru/")
@@ -776,5 +799,87 @@ mod tests {
         assert_eq!(secs[1].title, "Новогоднее настроение");
         assert_eq!(secs[1].cards.len(), 2);
         assert_eq!(secs[1].cards[0].target, "playlist:vk_-20001:50:abc");
+    }
+
+    #[test]
+    fn stream_mix_page_uses_stream_mix_even_when_offset_nonzero_and_falls_back_to_zero() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let base = format!("http://{}/", server.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for step in 0..4 {
+                let (mut client, _) = server.accept().unwrap();
+                let mut reader = BufReader::new(&client);
+                let mut req_line = String::new();
+                reader.read_line(&mut req_line).unwrap();
+                let method = req_line
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim_start_matches('/')
+                    .to_string();
+                let mut content_len = 0usize;
+                loop {
+                    let mut hdr = String::new();
+                    if reader.read_line(&mut hdr).unwrap() == 0 || hdr == "\r\n" {
+                        break;
+                    }
+                    if let Some((k, v)) = hdr.split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut body_bytes = vec![0u8; content_len];
+                if content_len > 0 {
+                    reader.read_exact(&mut body_bytes).unwrap();
+                }
+                let form = String::from_utf8_lossy(&body_bytes).to_string();
+                seen.push((method.clone(), form));
+                let resp = match step {
+                    // Первый вызов (offset=25): getStreamMixAudios возвращает треки.
+                    0 => serde_json::json!({
+                        "response": [{"id": 101, "owner_id": 1, "artist": "A", "title": "Mix", "duration": 120}]
+                    }),
+                    // Второй вызов (offset=50): getStreamMixAudios пустой -> падаем на getRecommendations(offset=50).
+                    1 => serde_json::json!({"response": []}),
+                    // getRecommendations(offset=50) пустой -> ретрай с offset=0.
+                    2 => serde_json::json!({"response": {"items": []}}),
+                    // getRecommendations(offset=0) отдаёт трек.
+                    _ => serde_json::json!({
+                        "response": {"items": [{"id": 202, "owner_id": 2, "artist": "B", "title": "Rec", "duration": 130}]}
+                    }),
+                }
+                .to_string();
+                write!(
+                    client,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp.len(),
+                    resp
+                )
+                .unwrap();
+            }
+            seen
+        });
+
+        let vk = super::VkApi::local_server(base);
+        let batch1 = vk.stream_mix_page(25, 25).expect("stream_mix at offset=25");
+        assert_eq!(batch1.len(), 1);
+        assert_eq!(batch1[0].id, "vk:1_101");
+
+        let batch2 = vk.stream_mix_page(25, 50).expect("fallback to offset=0");
+        assert_eq!(batch2.len(), 1);
+        assert_eq!(batch2[0].id, "vk:2_202");
+
+        let calls = worker.join().unwrap();
+        assert_eq!(calls[0].0, "audio.getStreamMixAudios");
+        assert_eq!(calls[1].0, "audio.getStreamMixAudios");
+        assert_eq!(calls[2].0, "audio.getRecommendations");
+        assert!(calls[2].1.contains("offset=50"));
+        assert_eq!(calls[3].0, "audio.getRecommendations");
+        assert!(calls[3].1.contains("offset=0"));
     }
 }

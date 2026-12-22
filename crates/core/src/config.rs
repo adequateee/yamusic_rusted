@@ -107,6 +107,11 @@ pub struct Config {
     pub vk_pins: Vec<crate::api::Pin>,
     /// Добирать отсутствующие обложки треков VK через Яндекс Музыку / Deezer / iTunes.
     pub vk_cover_lookup: bool,
+    /// Поведение при смене режима «Яндекс ↔ VK», когда играет волна:
+    /// 0 — переключить после текущего трека, 1 — сразу, 2 — вручную.
+    pub vk_wave_switch: u8,
+    /// Показывать кнопку переключения между Моей волной и VK Миксом на экране волны.
+    pub show_wave_switch_btn: bool,
     /// Сохранять скачанные обложки на диске, чтобы не загружать их повторно.
     pub cover_disk_cache: bool,
 }
@@ -173,6 +178,8 @@ impl Default for Config {
             vk_name: None,
             vk_pins: Vec::new(),
             vk_cover_lookup: true,
+            vk_wave_switch: 0,
+            show_wave_switch_btn: true,
             cover_disk_cache: true,
         }
     }
