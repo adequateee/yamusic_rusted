@@ -31,6 +31,7 @@ pub(super) type Res<T> = Result<T, String>;
 #[derive(Clone)]
 pub struct VkApi {
     http: Client,
+    stream_http: Client,
     token: String,
     is_web: bool,
     pub uid: String,
@@ -56,7 +57,13 @@ impl VkApi {
             .gzip(true)
             .build()
             .expect("vk http client");
-        VkApi { http, token: tok.to_string(), is_web, uid: uid.to_string() }
+        let stream_http = Client::builder()
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent(ua)
+            .build()
+            .expect("vk stream http client");
+        VkApi { http, stream_http, token: tok.to_string(), is_web, uid: uid.to_string() }
     }
 
     pub fn uid(&self) -> &str {
@@ -484,10 +491,9 @@ impl VkApi {
             return Ok(written);
         }
         let mut resp = self
-            .http
+            .stream_http
             .get(&url)
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
-            .timeout(Duration::from_secs(600))
             .send()
             .map_err(|e| format!("VK аудио: {e}"))?;
         if !resp.status().is_success() {
@@ -541,10 +547,9 @@ impl VkApi {
         }
 
         let resp = self
-            .http
+            .stream_http
             .get(&url)
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
-            .timeout(Duration::from_secs(300))
             .send()
             .map_err(|e| format!("VK аудио: {e}"))?;
         if !resp.status().is_success() {
@@ -556,10 +561,9 @@ impl VkApi {
         let buf = Buf::download(resp, move |from| {
             let send = |u: &str| -> Res<reqwest::blocking::Response> {
                 let mut req = vk
-                    .http
+                    .stream_http
                     .get(u)
-                    .header(reqwest::header::ACCEPT_ENCODING, "identity")
-                    .timeout(Duration::from_secs(300));
+                    .header(reqwest::header::ACCEPT_ENCODING, "identity");
                 if from > 0 {
                     req = req.header("Range", format!("bytes={from}-"));
                 }
