@@ -15,9 +15,12 @@ use super::Engine;
 pub(super) fn load_track(api: Option<&Api>, vk: Option<&crate::vk_api::VkApi>, t: &Track, quality: u8) -> Res<Audio> {
     if crate::vk_api::is_vk_track(&t.id) {
         let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
-        let (buf, format) = vk.open_track(&t.id)?;
+        let (buf, bitrate_kbps, fallback_format) = vk.open_track(&t.id, t.duration_ms)?;
         let (reader, ctrl) = buf.controlled_reader();
         let dec = Decoded::open(reader).map_err(|e| format!("не удалось декодировать: {e}"))?;
+        let codec = dec.codec_label().unwrap_or(fallback_format);
+        let kbps = bitrate_kbps.load(std::sync::atomic::Ordering::Acquire);
+        let format = if kbps > 0 { format!("{codec} {kbps}") } else { codec.to_string() };
         return Ok((buf, dec, ctrl, format));
     }
     let api = api.ok_or_else(|| "Войдите в Яндекс Музыку".to_string())?;

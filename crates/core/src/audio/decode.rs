@@ -57,6 +57,7 @@ impl<R: Read + Seek + Send + Sync> MediaSource for Input<R> {
 pub struct Decoded {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn symphonia::core::codecs::Decoder>,
+    codec: symphonia::core::codecs::CodecType,
     track: u32,
     time_base: Option<symphonia::core::units::TimeBase>,
     spec: SignalSpec,
@@ -93,14 +94,29 @@ impl Decoded {
         let decoder = symphonia::default::get_codecs()
             .make(&track.codec_params, &DecoderOptions::default())
             .map_err(|e| format!("кодек: {e}"))?;
+        let codec = track.codec_params.codec;
         let track = track.id;
         // Заготовка до первого пакета: у SampleBuffer каналов не может быть ноль.
         let spec = SignalSpec::new(44100, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
-        let mut d = Decoded { format, decoder, track, time_base, spec, buffer: SampleBuffer::new(0, spec), at: 0, total };
+        let mut d = Decoded { format, decoder, codec, track, time_base, spec, buffer: SampleBuffer::new(0, spec), at: 0, total };
         if !d.decode_next() {
             return Err("в треке нет звука".into());
         }
         Ok(d)
+    }
+
+    /// Реальное название кодека потока по заголовку, определённому symphonia.
+    pub fn codec_label(&self) -> Option<&'static str> {
+        use symphonia::core::codecs::*;
+        match self.codec {
+            CODEC_TYPE_MP3 => Some("MP3"),
+            CODEC_TYPE_AAC => Some("AAC"),
+            CODEC_TYPE_FLAC => Some("FLAC"),
+            CODEC_TYPE_OPUS => Some("OPUS"),
+            CODEC_TYPE_VORBIS => Some("OGG"),
+            CODEC_TYPE_ALAC => Some("ALAC"),
+            _ => None,
+        }
     }
 
     /// Следующий пакет своей дорожки в буфер. `false` — трек кончился или оборвался.
@@ -209,8 +225,8 @@ fn declared_flac_requires_a_flac_audio_track() {
     let mp3 = include_bytes!("../../tests/fixtures/silence.mp3");
     let flac = include_bytes!("../../tests/fixtures/native.flac");
     let mp4 = include_bytes!("../../tests/fixtures/flac24.m4a");
-    assert!(Decoded::open_stream(Cursor::new(&mp4[..]), true).is_ok());
-    assert!(Decoded::open_stream(Cursor::new(&mp3[..]), false).is_ok());
-    assert!(Decoded::open_stream(Cursor::new(&flac[..]), true).is_ok());
+    assert_eq!(Decoded::open_stream(Cursor::new(&mp4[..]), true).unwrap().codec_label(), Some("FLAC"));
+    assert_eq!(Decoded::open_stream(Cursor::new(&mp3[..]), false).unwrap().codec_label(), Some("MP3"));
+    assert_eq!(Decoded::open_stream(Cursor::new(&flac[..]), true).unwrap().codec_label(), Some("FLAC"));
     assert!(Decoded::open_stream(Cursor::new(&mp3[..]), true).is_err());
 }

@@ -11,7 +11,7 @@ use std::time::Duration;
 use reqwest::blocking::Client;
 use serde::Deserialize;
 
-use self::hls::{stream_hls, stream_hls_to, FileHlsSink};
+use self::hls::{snap_bitrate, stream_hls, stream_hls_to, FileHlsSink};
 use self::types::{
     into_playlist, into_track, parse_catalog_sections, parse_vk_lyrics, vk_playlist_card, VkApiErr, VkAudio, VkList,
     VkLyrics, VkPlaylist, VkResp, VkUserObj,
@@ -501,7 +501,7 @@ impl VkApi {
         let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         if url.contains(".m3u8") {
             let mut sink = FileHlsSink { file: &mut file, stop, written: 0 };
-            stream_hls_to(&self.http, &url, &mut sink)?;
+            stream_hls_to(&self.http, &url, &mut sink, None)?;
             if stop.load(Ordering::Relaxed) {
                 return Err(crate::api::STOPPED.into());
             }
@@ -555,14 +555,21 @@ impl VkApi {
     }
 
     /// Запрашивает свежую ссылку воспроизведения и открывает поток (MP3 либо HLS `.m3u8`).
-    pub fn open_track(&self, track_id: &str) -> Res<(Arc<Buf>, String)> {
+    /// Возвращает буфер, атомарную оценку битрейта (кбит/с, если удалось определить) и запасное имя формата.
+    pub fn open_track(
+        &self,
+        track_id: &str,
+        duration_ms: u64,
+    ) -> Res<(Arc<Buf>, Arc<std::sync::atomic::AtomicU32>, &'static str)> {
         let url = self.track_url(track_id)?;
+        let bitrate_kbps = Arc::new(std::sync::atomic::AtomicU32::new(0));
 
         if url.contains(".m3u8") {
             let http = self.http.clone();
             let u = url.clone();
-            let buf = Buf::produce(None, move |sink| stream_hls(&http, &u, sink))?;
-            return Ok((buf, "AAC".into()));
+            let br = bitrate_kbps.clone();
+            let buf = Buf::produce(None, move |sink| stream_hls(&http, &u, sink, Some(br)))?;
+            return Ok((buf, bitrate_kbps, "AAC"));
         }
 
         let resp = self
@@ -573,6 +580,12 @@ impl VkApi {
             .map_err(|e| format!("VK аудио: {e}"))?;
         if !resp.status().is_success() {
             return Err(format!("VK аудио: HTTP {}", resp.status()));
+        }
+        if let Some(len) = resp.content_length().filter(|_| duration_ms > 0) {
+            let raw = (len.saturating_mul(8) / duration_ms) as u32;
+            if (32..=512).contains(&raw) {
+                bitrate_kbps.store(snap_bitrate(raw), std::sync::atomic::Ordering::Release);
+            }
         }
         let vk = self.clone();
         let tid = track_id.to_string();
@@ -607,7 +620,7 @@ impl VkApi {
                 }
             }
         })?;
-        Ok((buf, "MP3".into()))
+        Ok((buf, bitrate_kbps, "MP3"))
     }
 
     fn call<T: for<'de> Deserialize<'de>>(&self, method: &str, params: &[(&str, &str)]) -> Res<T> {
@@ -881,5 +894,24 @@ mod tests {
         assert!(calls[2].1.contains("offset=50"));
         assert_eq!(calls[3].0, "audio.getRecommendations");
         assert!(calls[3].1.contains("offset=0"));
+    }
+
+    #[test]
+    fn select_best_hls_variant_picks_highest_bandwidth() {
+        let master = "\
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\"
+low/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=320000,CODECS=\"mp4a.40.2\"
+high/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=192000,CODECS=\"mp4a.40.2\"
+mid/index.m3u8
+";
+        let (uri, kbps) = super::hls::select_best_hls_variant(master).expect("variant");
+        assert_eq!(uri, "high/index.m3u8");
+        assert_eq!(kbps, Some(320));
+        assert_eq!(super::hls::snap_bitrate(318), 320);
+        assert_eq!(super::hls::snap_bitrate(195), 192);
+        assert_eq!(super::hls::snap_bitrate(240), 240);
     }
 }

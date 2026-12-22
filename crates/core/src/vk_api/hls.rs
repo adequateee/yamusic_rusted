@@ -43,23 +43,87 @@ impl HlsSink for FileHlsSink<'_> {
 
 /// Скачивает HLS `.m3u8` (мастер или медиа), расшифровывает AES-128 при наличии `#EXT-X-KEY`
 /// и вынимает элементарный аудиопоток из MPEG-TS сегментов прямо во время воспроизведения.
-pub(super) fn stream_hls(http: &Client, url: &str, sink: &mut crate::audio::stream::ProduceSink<'_>) -> Res<()> {
-    stream_hls_to(http, url, sink)
+pub(super) fn stream_hls(
+    http: &Client,
+    url: &str,
+    sink: &mut crate::audio::stream::ProduceSink<'_>,
+    bitrate_kbps: Option<std::sync::Arc<std::sync::atomic::AtomicU32>>,
+) -> Res<()> {
+    stream_hls_to(http, url, sink, bitrate_kbps.as_deref())
 }
 
-pub(super) fn stream_hls_to(http: &Client, url: &str, sink: &mut impl HlsSink) -> Res<()> {
+/// Выбирает вариант потока с максимальным `BANDWIDTH` из мастер-плейлиста `#EXT-X-STREAM-INF`.
+pub(super) fn select_best_hls_variant(body: &str) -> Option<(String, Option<u32>)> {
+    let mut best: Option<(u64, String)> = None;
+    let mut pending_bw: Option<u64> = None;
+    let mut first_uri: Option<String> = None;
+    for raw in body.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(attrs) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            let bw = extract_attr(attrs, "BANDWIDTH")
+                .or_else(|| extract_attr(attrs, "AVERAGE-BANDWIDTH"))
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            pending_bw = Some(bw);
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if first_uri.is_none() {
+            first_uri = Some(line.to_string());
+        }
+        if let Some(bw) = pending_bw.take() {
+            if best.as_ref().is_none_or(|(best_bw, _)| bw > *best_bw) {
+                best = Some((bw, line.to_string()));
+            }
+        }
+    }
+    if let Some((bw, uri)) = best {
+        let kbps = (bw >= 32_000).then(|| snap_bitrate((bw / 1000) as u32));
+        return Some((uri, kbps));
+    }
+    first_uri.map(|uri| (uri, None))
+}
+
+/// Округляет оценку битрейта к стандартной ступени (64..384 kbps), если отклонение не выше 6%.
+pub(super) fn snap_bitrate(raw_kbps: u32) -> u32 {
+    const STANDARD: [u32; 9] = [64, 96, 128, 160, 192, 224, 256, 320, 384];
+    for std_bw in STANDARD {
+        if raw_kbps.abs_diff(std_bw) * 100 <= std_bw * 6 {
+            return std_bw;
+        }
+    }
+    raw_kbps
+}
+
+pub(super) fn stream_hls_to(
+    http: &Client,
+    url: &str,
+    sink: &mut impl HlsSink,
+    bitrate_kbps: Option<&std::sync::atomic::AtomicU32>,
+) -> Res<()> {
+    use std::sync::atomic::Ordering;
+
     let mut cur_url = url.to_string();
     let mut body = fetch_text(http, &cur_url)?;
-    // Если отдали мастер-плейлист, переходим к первому варианту потока.
+    // Если отдали мастер-плейлист, выбираем вариант с максимальным BANDWIDTH.
     if body.contains("#EXT-X-STREAM-INF") {
-        if let Some(next_rel) = body.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')) {
-            cur_url = resolve_url(&cur_url, next_rel);
+        if let Some((next_rel, bw_kbps)) = select_best_hls_variant(&body) {
+            if let (Some(slot), Some(kbps)) = (bitrate_kbps, bw_kbps) {
+                slot.store(kbps, Ordering::Release);
+            }
+            cur_url = resolve_url(&cur_url, &next_rel);
             body = fetch_text(http, &cur_url)?;
         }
     }
 
     let mut media_seq: u64 = 0;
     let mut seg_idx: u64 = 0;
+    let mut seg_dur: Option<f64> = None;
     let mut key: Option<([u8; 16], Option<[u8; 16]>)> = None;
 
     for raw_line in body.lines() {
@@ -72,6 +136,10 @@ pub(super) fn stream_hls_to(http: &Client, url: &str, sink: &mut impl HlsSink) -
         }
         if let Some(seq) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
             media_seq = seq.trim().parse().unwrap_or(0);
+            continue;
+        }
+        if let Some(extinf) = line.strip_prefix("#EXTINF:") {
+            seg_dur = extinf.split(',').next().and_then(|s| s.trim().parse::<f64>().ok());
             continue;
         }
         if let Some(attrs) = line.strip_prefix("#EXT-X-KEY:") {
@@ -88,18 +156,23 @@ pub(super) fn stream_hls_to(http: &Client, url: &str, sink: &mut impl HlsSink) -
         if line.starts_with('#') {
             continue;
         }
+        let dur = seg_dur.take();
         let seg_url = resolve_url(&cur_url, line);
         let mut seg = fetch_bytes(http, &seg_url)?;
         if let Some((k, explicit_iv)) = key {
             let iv = explicit_iv.unwrap_or_else(|| media_seq.wrapping_add(seg_idx).to_be_bytes_16());
             seg = decrypt_aes128(&k, &iv, &mut seg)?;
         }
-        if seg.first() == Some(&0x47) {
-            let audio = demux_mpegts_audio(&seg);
-            sink.push(&audio)?;
-        } else {
-            sink.push(&seg)?;
+        let payload = if seg.first() == Some(&0x47) { demux_mpegts_audio(&seg) } else { seg };
+        if let (Some(slot), Some(secs)) = (bitrate_kbps, dur) {
+            if secs >= 1.0 && !payload.is_empty() && slot.load(Ordering::Relaxed) == 0 {
+                let raw = ((payload.len() as f64 * 8.0) / (secs * 1000.0)).round() as u32;
+                if (32..=512).contains(&raw) {
+                    slot.store(snap_bitrate(raw), Ordering::Release);
+                }
+            }
         }
+        sink.push(&payload)?;
         seg_idx += 1;
     }
     Ok(())
