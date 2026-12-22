@@ -142,7 +142,10 @@ component Poster inherits Rectangle {
                 y: 16px;
                 icon: Icons.queue-m;
                 ink: App.fs-mode == 1 ? #ffffff : #ffffff80;
-                clicked => { App.fs-mode = App.fs-mode == 1 ? 0 : 1; }
+                clicked => {
+                    App.kinetic-settings-open = false;
+                    App.fs-mode = App.fs-mode == 1 ? 0 : 1;
+                }
             }
             RoundButton { x: 116px; y: 178px; size: 44px; icon: Icons.prev-small; icon-size: 20px; enabled: App.can-prev; clicked => { App.prev(); } }
             Rectangle {
@@ -193,9 +196,12 @@ component Poster inherits Rectangle {
                 x: 168px;
                 y: 320px;
                 icon: Icons.lyrics-m;
-                enabled: App.has-track;
+                enabled: App.has-track && !App.nonmusic;
                 ink: App.fs-mode == 2 ? #ffffff : #ffffff80;
-                clicked => { App.fs-mode = App.fs-mode == 2 ? 0 : 2; }
+                clicked => {
+                    App.kinetic-settings-open = false;
+                    App.fs-mode = App.fs-mode == 2 ? 0 : 2;
+                }
             }
             RoundButton { x: 320px; y: 320px; icon: App.liked ? Icons.liked-m : Icons.like-m; clicked => { App.like(); } }
         }
@@ -657,7 +663,11 @@ export component FullscreenPlayer inherits Rectangle {
             source: App.cover;
             TouchArea {
                 mouse-cursor: MouseCursor.pointer;
-                clicked => { App.lyrics-kinetic-full = false; }
+                clicked => {
+                    if App.lyrics-kinetic-full {
+                        App.toggle-lyrics-kinetic-full();
+                    }
+                }
             }
         }
         Label {
@@ -697,6 +707,11 @@ export component FullscreenPlayer inherits Rectangle {
                 clicked => { App.play-pause(); }
             }
         }
+    }
+
+    // Перехват кликов мимо открытой панели настроек кинетики (под верхней панелью кнопок).
+    if App.fs-mode == 2 && App.lyrics-kinetic && App.kinetic-settings-open: TouchArea {
+        clicked => { App.kinetic-settings-open = false; }
     }
 
     // Переключатель «Лента | Кинетика» и кнопка полной сцены слева от кнопки закрытия.
@@ -791,15 +806,11 @@ export component FullscreenPlayer inherits Rectangle {
             }
             full-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
-                clicked => { App.lyrics-kinetic-full = !App.lyrics-kinetic-full; }
+                clicked => { App.toggle-lyrics-kinetic-full(); }
             }
         }
     }
 
-    // Затемнённый перехват кликов мимо открытой панели настроек кинетики.
-    if App.fs-mode == 2 && App.lyrics-kinetic && App.kinetic-settings-open: TouchArea {
-        clicked => { App.kinetic-settings-open = false; }
-    }
     if App.fs-mode == 2 && App.lyrics-kinetic && App.kinetic-settings-open: KineticSettingsPanel {
         x: root.width - self.width - 32px;
         y: 100px;
@@ -905,7 +916,10 @@ export component FullscreenPlayer inherits Rectangle {
         Icon { source: Icons.arrow-down; size: 24px; colorize: #ffffff; }
         close-ta := TouchArea {
             mouse-cursor: MouseCursor.pointer;
-            clicked => { App.fullscreen = false; }
+            clicked => {
+                App.kinetic-settings-open = false;
+                App.fullscreen = false;
+            }
         }
     }
 }

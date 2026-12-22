@@ -3,7 +3,7 @@
 
 use rodio::source::SeekError;
 use rodio::Source;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +13,8 @@ pub struct AudioMeter {
     energy_bits: AtomicU32,
     bass_bits: AtomicU32,
     beat_bits: AtomicU32,
+    /// Поколение активного источника: не даёт старому потоку (при кроссфейде) перебивать новый.
+    active_gen: AtomicU64,
 }
 
 impl AudioMeter {
@@ -21,9 +23,14 @@ impl AudioMeter {
     }
 
     pub fn reset(&self) {
+        self.active_gen.fetch_add(1, Ordering::AcqRel);
         self.energy_bits.store(0, Ordering::Relaxed);
         self.bass_bits.store(0, Ordering::Relaxed);
         self.beat_bits.store(0, Ordering::Relaxed);
+    }
+
+    fn next_gen(&self) -> u64 {
+        self.active_gen.fetch_add(1, Ordering::AcqRel) + 1
     }
 
     /// Текущие `(energy, bass, beat)` в диапазоне `0.0..=1.0`.
@@ -35,7 +42,10 @@ impl AudioMeter {
         )
     }
 
-    fn store(&self, energy: f32, bass: f32, beat: f32) {
+    fn store_if_active(&self, gen: u64, energy: f32, bass: f32, beat: f32) {
+        if self.active_gen.load(Ordering::Acquire) != gen {
+            return;
+        }
         self.energy_bits.store(energy.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.bass_bits.store(bass.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.beat_bits.store(beat.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
@@ -46,6 +56,7 @@ impl AudioMeter {
 pub struct MeterSource<S> {
     inner: S,
     meter: Arc<AudioMeter>,
+    gen: u64,
     channels: usize,
     ch_idx: usize,
     frame_sum: f32,
@@ -74,9 +85,11 @@ impl<S: Source<Item = f32>> MeterSource<S> {
         let lp_alpha = (dt / (rc + dt)).clamp(0.001, 0.5);
         // Окно ~12 мс (на 44.1 кГц ~512 кадров).
         let win_size = ((rate * 0.012) as usize).clamp(128, 2048);
+        let gen = meter.next_gen();
         Self {
             inner,
             meter,
+            gen,
             channels,
             ch_idx: 0,
             frame_sum: 0.0,
@@ -133,7 +146,7 @@ impl<S: Source<Item = f32>> MeterSource<S> {
                 self.beat_env * 0.80
             };
 
-            self.meter.store(self.energy_env, self.bass_env, self.beat_env);
+            self.meter.store_if_active(self.gen, self.energy_env, self.bass_env, self.beat_env);
         }
     }
 }
@@ -234,5 +247,18 @@ mod tests {
         let (e_hi, b_hi, _) = meter2.snapshot();
         assert!(e_hi > 0.4);
         assert!(b_hi < b_low * 0.25, "ФНЧ должен ослаблять 4 кГц: low={b_low}, high={b_hi}");
+    }
+
+    #[test]
+    fn newer_meter_source_supersedes_older_during_crossfade() {
+        let meter = Arc::new(AudioMeter::new());
+        let mut old = MeterSource::new(Sine { freq: 60.0, rate: 44_100, amp: 0.9, n: 0, total: 44_100 }, meter.clone());
+        let new = MeterSource::new(Sine { freq: 60.0, rate: 44_100, amp: 0.0, n: 0, total: 44_100 }, meter.clone());
+        for _ in new {}
+        // Старый затухающий поток (кроссфейд) больше не должен перебивать новый метр.
+        for _ in &mut old {}
+        let (e, b, _) = meter.snapshot();
+        assert_eq!(e, 0.0);
+        assert_eq!(b, 0.0);
     }
 }

@@ -114,15 +114,17 @@ fn score_candidate(e: &LrcEntry, target_artist: &str, target_title: &str, dur_se
     let tt = norm(&e.track_name);
     let ta = norm(&e.artist_name);
     let title_ok = !target_title.is_empty()
+        && !tt.is_empty()
         && (tt == target_title || tt.contains(target_title) || target_title.contains(&tt));
     if !title_ok {
         return None;
     }
     let artist_ok = target_artist.is_empty()
-        || ta == target_artist
-        || ta.contains(target_artist)
-        || target_artist.contains(&ta)
-        || target_artist.split(' ').any(|w| w.chars().count() >= 3 && ta.contains(w));
+        || (!ta.is_empty()
+            && (ta == target_artist
+                || ta.contains(target_artist)
+                || target_artist.contains(&ta)
+                || target_artist.split(' ').any(|w| w.chars().count() >= 3 && ta.contains(w))));
     if !artist_ok {
         return None;
     }
@@ -172,6 +174,7 @@ fn fetch_from(base: &str, artist: &str, title: &str, duration_ms: u64) -> Option
         return None;
     }
     let http = client();
+    let mut plain_from_get: Option<Lyrics> = None;
     // 1. Точный запрос `/api/get` — самый быстрый и точный при известной длительности.
     if !first_a.is_empty() && duration_ms >= 10_000 {
         let dur_str = ((duration_ms + 500) / 1000).to_string();
@@ -190,6 +193,7 @@ fn fetch_from(base: &str, artist: &str, title: &str, duration_ms: u64) -> Option
                         if !l.synced.is_empty() {
                             return Some(l);
                         }
+                        plain_from_get = Some(l);
                     }
                 }
             }
@@ -197,12 +201,18 @@ fn fetch_from(base: &str, artist: &str, title: &str, duration_ms: u64) -> Option
     }
     // 2. Поиск `/api/search` по артисту + названию с ранжированием (отдаём приоритет syncedLyrics).
     let q = if first_a.is_empty() { clean_t.clone() } else { format!("{first_a} {clean_t}") };
-    let resp = http.get(format!("{base}/search")).query(&[("q", q.as_str())]).send().ok()?;
-    if !resp.status().is_success() {
-        return None;
+    let search_res = http
+        .get(format!("{base}/search"))
+        .query(&[("q", q.as_str())])
+        .send()
+        .ok()
+        .filter(|r| r.status().is_success())
+        .and_then(|r| r.json::<Vec<LrcEntry>>().ok())
+        .and_then(|entries| pick_best(&entries, artist, title, duration_ms));
+    match search_res {
+        Some(l) if !l.synced.is_empty() => Some(l),
+        other => plain_from_get.or(other),
     }
-    let entries: Vec<LrcEntry> = resp.json().ok()?;
-    pick_best(&entries, artist, title, duration_ms)
 }
 
 #[cfg(test)]
@@ -247,5 +257,26 @@ mod tests {
     fn clean_title_strips_parenthetical_tags() {
         assert_eq!(clean_title("Song Name (feat. Someone) [Remaster]"), "Song Name");
         assert_eq!(clean_title("(Intro)"), "(Intro)");
+    }
+
+    #[test]
+    fn score_candidate_rejects_empty_normalized_title_or_artist() {
+        let empty_title = LrcEntry {
+            track_name: "???".into(),
+            artist_name: "The Weeknd".into(),
+            duration: 200.0,
+            instrumental: false,
+            synced_lyrics: Some("[00:01.00] Line".into()),
+            plain_lyrics: None,
+        };
+        let empty_artist = LrcEntry {
+            track_name: "Starboy".into(),
+            artist_name: "---".into(),
+            duration: 200.0,
+            instrumental: false,
+            synced_lyrics: Some("[00:01.00] Line".into()),
+            plain_lyrics: None,
+        };
+        assert!(pick_best(&[empty_title, empty_artist], "The Weeknd", "Starboy", 200_000).is_none());
     }
 }

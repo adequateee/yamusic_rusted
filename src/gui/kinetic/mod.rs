@@ -155,6 +155,11 @@ impl KineticEngine {
         self.dirty_layout = true;
     }
 
+    /// Мгновенно привязывает интерполированные часы к следующей позиции (при сдвиге смещения или перемотке).
+    pub(super) fn snap_clock(&mut self) {
+        self.clock_ready = false;
+    }
+
     /// Проверка лимита FPS (`0` = Авто/VSync до 240 Гц, `1` = 120 Гц, `2` = 60 Гц).
     pub(super) fn should_render_now(&self, fps_mode: u8) -> bool {
         let min_dt = match fps_mode {
@@ -740,5 +745,22 @@ mod tests {
         let tokens = tokenize_line("и вот мы снова на бите в ночи под светом ярких фар летим вперёд");
         assert!(tokens.len() <= 8);
         assert!(!tokens.is_empty());
+    }
+
+    #[test]
+    fn snap_clock_applies_small_offset_nudge_immediately() {
+        let lines = vec![
+            SyncLine { from: 2.0, to: Some(5.0), text: "Первая строка".into() },
+            SyncLine { from: 5.0, to: Some(8.0), text: "Вторая строка".into() },
+        ];
+        let cfg = KineticConfig::default();
+        let mut eng = KineticEngine::new();
+        let _ = eng.step(4.95, 1.0 / 60.0, true, true, false, &lines, (0.2, 0.2, 0.0), &cfg);
+        assert_eq!(eng.current_idx, Some(0));
+
+        // Без snap_clock сдвиг +0.1 с сгладился бы (28%) и не переключил строку сразу.
+        eng.snap_clock();
+        let _ = eng.step(5.05, 1.0 / 60.0, true, true, false, &lines, (0.2, 0.2, 0.0), &cfg);
+        assert_eq!(eng.current_idx, Some(1));
     }
 }

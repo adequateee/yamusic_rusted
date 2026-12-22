@@ -105,6 +105,7 @@ pub(super) struct State {
     pub(super) lyric_target: i32,
     pub(super) lyrics_wheel_timer: Option<Timer>,
     pub(super) lyrics_mouse_timer: Option<Timer>,
+    pub(super) resize_rescale_timer: Option<Timer>,
     pub(super) queue_ids: Vec<String>,
     pub(super) blob_src: Option<SharedPixelBuffer<Rgba8Pixel>>,
     pub(super) blob_requested: bool,

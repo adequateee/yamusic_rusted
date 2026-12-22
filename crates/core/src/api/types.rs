@@ -1154,6 +1154,9 @@ pub(crate) fn parse_lrc(text: &str) -> Vec<SyncLine> {
             let Some((m, sec)) = rest[..end].split_once(':') else { break };
             let Ok(m) = (if m.is_empty() { Ok(0.0) } else { m.parse::<f32>() }) else { break };
             let Ok(sec) = (if sec.is_empty() { Ok(0.0) } else { sec.parse::<f32>() }) else { break };
+            if !m.is_finite() || !sec.is_finite() || m.is_sign_negative() || sec.is_sign_negative() {
+                break;
+            }
             times.push(m * 60.0 + sec);
             s = &rest[end + 1..];
         }
@@ -1371,5 +1374,15 @@ mod tests {
         assert!(items[1].to_card().round);
         assert_eq!(items[2].to_card().target, "album:15");
         assert_eq!(items[2].to_card().kind, "podcast");
+    }
+
+    #[test]
+    fn parse_lrc_ignores_non_finite_and_negative_stamps() {
+        let lines = parse_lrc("[NaN:00] bad\n[inf:00] bad2\n[-00:05.00] neg\n[00:10.00] good\n[00:12.50] next");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "good");
+        assert_eq!(lines[0].from, 10.0);
+        assert_eq!(lines[0].to, Some(12.5));
+        assert_eq!(lines[1].text, "next");
     }
 }

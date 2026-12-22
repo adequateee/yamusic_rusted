@@ -201,13 +201,14 @@ pub(super) fn register_extra(app: &App) {
                 c.player.send(Cmd::Seek(target));
                 c.st.borrow_mut().lyrics_wheel_timer = None;
                 c.ui().global::<App>().set_lyrics_scrolled(false);
-                c.update_lyric_current(target);
+                c.after_lyric_seek(target);
             }
         })
     });
     app.on_lyrics_wheel(|| with_ctx(|c| c.lyrics_wheel()));
     app.on_lyrics_mouse(|| with_ctx(|c| c.lyrics_mouse()));
     app.on_toggle_lyrics_kinetic(|| with_ctx(|c| c.toggle_lyrics_kinetic()));
+    app.on_toggle_lyrics_kinetic_full(|| with_ctx(|c| c.toggle_lyrics_kinetic_full()));
     app.on_lyrics_offset_nudge(|delta| with_ctx(|c| c.nudge_lyrics_offset(delta)));
     app.on_lyrics_reload(|| with_ctx(|c| c.reload_lyrics()));
     app.on_kinetic_set_preset(|p| with_ctx(|c| c.kinetic_set_preset(p)));

@@ -75,6 +75,7 @@ impl Ctx {
         app.set_menu_open(false);
         app.set_eq_open(false);
         app.set_audio_info_open(false);
+        app.set_kinetic_settings_open(false);
         self.load_cover_big();
         self.sync_lyrics();
     }
@@ -204,6 +205,30 @@ impl Ctx {
         }
         if next {
             self.update_kinetic_inner(true);
+        }
+    }
+
+    /// Переключает половинную и полноширинную кинетическую сцену с немедленной перестройкой слотов.
+    pub(super) fn toggle_lyrics_kinetic_full(&self) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let next = !app.get_lyrics_kinetic_full();
+        app.set_lyrics_kinetic_full(next);
+        if app.get_lyrics_kinetic() {
+            self.update_kinetic_inner(true);
+        }
+    }
+
+    /// Синхронизирует текст и кинетику сразу после ручной перемотки (в том числе на паузе).
+    pub(super) fn after_lyric_seek(&self, pos: f32) {
+        self.st.borrow_mut().kinetic.snap_clock();
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_fullscreen() && app.get_fs_mode() == 2 {
+            self.update_lyric_current(pos);
+            if app.get_lyrics_kinetic() {
+                self.update_kinetic_inner(true);
+            }
         }
     }
 
@@ -406,6 +431,7 @@ impl Ctx {
                 ((st.lyrics_offset + delta) * 10.0).round() / 10.0
             };
             st.lyrics_offset = next.clamp(-5.0, 5.0);
+            st.kinetic.snap_clock();
             st.lyrics_offset
         };
         let label = if offset.abs() < 0.05 {
@@ -416,7 +442,7 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_lyrics_offset_label(label.into());
-        let pos = self.player.state().position;
+        let (pos, _) = self.player.playback_clock();
         self.update_lyric_current(pos);
         if app.get_lyrics_kinetic() {
             self.update_kinetic_inner(true);

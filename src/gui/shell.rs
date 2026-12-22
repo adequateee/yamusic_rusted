@@ -45,7 +45,7 @@ pub(super) fn sync_window_geometry(ui: &AppWindow) {
     let expected_h = real_phys.height as f32 / sf;
     let cur_w = ui.get_win_w();
     let cur_h = ui.get_win_h();
-    if w.size() != real_phys {
+    if w.size() != real_phys && !w.is_maximized() {
         w.set_size(real_phys);
     } else if (cur_w - expected_w).abs() > 1.0 || (cur_h - expected_h).abs() > 1.0 {
         w.dispatch_event(slint::platform::WindowEvent::Resized {

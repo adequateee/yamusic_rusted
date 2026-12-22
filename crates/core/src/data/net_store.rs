@@ -356,7 +356,8 @@ fn fetch_yandex_lyrics(api: &Api, track_id: &str) -> Res<Lyrics> {
     if let Some(l) = plain_ym {
         return Ok(l);
     }
-    Ok(Lyrics::default())
+    // Если Яндекс ответил 404 (Ok(empty)), текста действительно нет; сетевую ошибку не кэшируем как Ok(empty).
+    ym
 }
 
 fn norm_text(s: &str) -> String {

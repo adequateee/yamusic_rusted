@@ -495,6 +495,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             lyric_target: -1,
             lyrics_wheel_timer: None,
             lyrics_mouse_timer: None,
+            resize_rescale_timer: None,
             queue_ids: Vec::new(),
             blob_src: None,
             blob_requested: false,
@@ -558,6 +559,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.on_seek(|seconds| with_ctx(|c| {
         if let Some(position) = c.player.seek(seconds) {
             c.ui().global::<App>().set_position(position);
+            c.after_lyric_seek(position);
         }
     }));
     let p = player.clone();
@@ -1138,10 +1140,17 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                         }
                     }
                 }
-                #[cfg(not(windows))]
-                let _ = size;
-                Timer::single_shot(Duration::ZERO, || with_ctx(|c| apply_ui_scale(&c.ui())));
-                Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| rescale(&c.ui(), true)));
+                let non_empty = size.width > 0 && size.height > 0;
+                if non_empty {
+                    Timer::single_shot(Duration::ZERO, || with_ctx(|c| apply_ui_scale(&c.ui())));
+                    with_ctx(|c| {
+                        let t = Timer::default();
+                        t.start(TimerMode::SingleShot, Duration::from_millis(150), || {
+                            with_ctx(|c| rescale(&c.ui(), true));
+                        });
+                        c.st.borrow_mut().resize_rescale_timer = Some(t);
+                    });
+                }
                 EventResult::Propagate
             }
             _ => EventResult::Propagate,
