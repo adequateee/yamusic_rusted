@@ -164,6 +164,8 @@ impl Ctx {
         }
         if !is_vk && !likes {
             items.push(self.menu_entry("list-trailer", "Трейлер", icons.get_m_trailer(), false));
+        }
+        if !is_vk && (l.playlist.is_some() || l.album.is_some() || likes) {
             let vibe = if l.album.is_some() { "Моя волна по альбому" } else { "Моя волна по плейлисту" };
             items.push(self.menu_entry("list-vibe", vibe, icons.get_m_vibe(), false));
         }
@@ -186,6 +188,14 @@ impl Ctx {
             let poster = if app.get_list_cover().size().width > 0 { "Изменить обложку" } else { "Добавить обложку" };
             items.push(self.menu_entry("list-cover", poster, icons.get_upload(), false));
             items.push(self.menu_entry("list-delete", "Удалить плейлист", icons.get_bucket_small(), false));
+        }
+        if !is_vk && (likes || app.get_list_own()) {
+            let private = if likes { self.st.borrow().likes_private } else { l.playlist.as_ref().is_some_and(|p| p.private) };
+            items.push(MenuEntry {
+                toggle: true,
+                checked: private,
+                ..self.menu_entry("list-private", "Приватный плейлист", icons.get_m_private(), false)
+            });
         }
         // Без трека menu_playlist добавит весь открытый список.
         self.st.borrow_mut().menu_track = None;
@@ -489,14 +499,26 @@ impl Ctx {
                 "vibe" => {
                     let Some(data) = self.list() else { return };
                     let Data::List(l) = &*data else { return };
+                    let is_vk = self.st.borrow().list_key.as_deref().is_some_and(|k| k.starts_with("vk:"));
+                    if is_vk {
+                        return;
+                    }
                     let (station, header) = match (&l.playlist, &l.album) {
-                        (Some(p), _) => (format!("playlist:{}_{}", p.uid, p.kind), "Моя волна по плейлисту"),
+                        (Some(p), _) => (p.seed(), "Моя волна по плейлисту"),
                         (_, Some(a)) => (format!("album:{}", a.id), "Моя волна по альбому"),
+                        _ if l.kind == ListKind::Likes => {
+                            let uid = self.st.borrow().uid.clone();
+                            if uid.is_empty() {
+                                return;
+                            }
+                            (format!("playlist:{uid}_3"), "Моя волна по плейлисту")
+                        }
                         _ => return,
                     };
                     self.player.send(Cmd::Wave(Source::Seed { station, header: header.into(), title: l.title.clone() }));
                     self.start();
                 }
+                "private" => self.toggle_list_private(),
                 "rename" => self.ui().global::<App>().set_list_edit_request(1),
                 "describe" => self.ui().global::<App>().set_list_edit_request(2),
                 "cover" => self.list_change_cover(),
@@ -523,32 +545,53 @@ impl Ctx {
             "download" => {
                 let Some(net) = net else { return };
                 let dir = music_dir(&self.st.borrow().cfg);
+                let tid = t.id.clone();
                 if crate::vk_api::is_vk_track(&t.id) {
                     let Some(vk) = net.vk() else {
                         self.toast("Войдите в VK Музыку");
                         return;
                     };
+                    self.set_track_dl_state(&tid, 2);
                     self.toast(format!("Скачиваем «{}»", t.title));
                     std::thread::spawn(move || {
                         match save_vk_track(&vk, &dir, &t, Naming::Plain, &AtomicBool::new(false)) {
                             Ok(p) => {
-                                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.toast_saved(&p)));
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    with_ctx(|c| {
+                                        c.set_track_dl_state(&tid, 1);
+                                        c.toast_saved(&p);
+                                    })
+                                });
                             }
-                            Err(e) => net.say(format!("Не удалось скачать: {e}")),
+                            Err(e) => {
+                                let saved = saved_already(&dir, &t, Naming::Plain);
+                                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_track_dl_state(&tid, i32::from(saved))));
+                                net.say(format!("Не удалось скачать: {e}"));
+                            }
                         }
                     });
                     return;
                 }
                 let api = net.api.clone();
                 let flac = self.st.borrow().cfg.download_flac;
+                self.set_track_dl_state(&tid, 2);
                 self.toast(format!("Скачиваем «{}»", t.title));
                 self.warn_no_plus();
                 std::thread::spawn(move || {
                     match save_track(&api, &dir, &t, Naming::Plain, flac, &AtomicBool::new(false)) {
                         Ok(p) => {
-                            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.toast_saved(&p)));
+                            let _ = slint::invoke_from_event_loop(move || {
+                                with_ctx(|c| {
+                                    c.set_track_dl_state(&tid, 1);
+                                    c.toast_saved(&p);
+                                })
+                            });
                         }
-                        Err(e) => net.say(format!("Не удалось скачать: {e}")),
+                        Err(e) => {
+                            let saved = saved_already(&dir, &t, Naming::Plain);
+                            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_track_dl_state(&tid, i32::from(saved))));
+                            net.say(format!("Не удалось скачать: {e}"));
+                        }
                     }
                 });
             }
@@ -670,6 +713,66 @@ impl Ctx {
             net.add_to_playlist(&pl, l.tracks.clone(), l.title.clone());
         }
     }
+    /// Переключить приватность открытого плейлиста («Мне нравится» или своего).
+    fn toggle_list_private(self: &Rc<Self>) {
+        if self.st.borrow().list_key.as_deref().is_some_and(|k| k.starts_with("vk:")) {
+            return;
+        }
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let Some(data) = self.list() else { return };
+        let Data::List(l) = &*data else { return };
+        let likes = l.kind == ListKind::Likes;
+        let (uid, kind) = if likes {
+            (self.st.borrow().uid.clone(), "3".to_string())
+        } else if let Some(p) = l.playlist.as_ref().filter(|p| p.uid == self.st.borrow().uid) {
+            (p.uid.clone(), p.kind.clone())
+        } else {
+            return;
+        };
+        if uid.is_empty() {
+            return;
+        }
+        let ui = self.ui();
+        let items = ui.global::<App>().get_menu_items();
+        let row = (0..items.row_count()).find(|&i| items.row_data(i).is_some_and(|m| m.id == "list-private"));
+        let next = !row
+            .and_then(|i| items.row_data(i))
+            .map(|m| m.checked)
+            .unwrap_or_else(|| if likes { self.st.borrow().likes_private } else { l.playlist.as_ref().is_some_and(|p| p.private) });
+        if likes {
+            self.st.borrow_mut().likes_private = next;
+        }
+        Self::set_menu_checked(&ui, "list-private", next);
+        std::thread::spawn(move || {
+            match net.api.set_playlist_visibility(&uid, &kind, next) {
+                Ok(()) if !likes => Self::refresh_playlist(&net, &uid, &kind),
+                Ok(()) => {}
+                Err(e) => {
+                    log(format!("приватность плейлиста {uid}:{kind}: {e}"));
+                    net.say(crate::i18n::tr("Не удалось изменить настройки приватности"));
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctx(|c| {
+                            if likes {
+                                c.st.borrow_mut().likes_private = !next;
+                            }
+                            Self::set_menu_checked(&c.ui(), "list-private", !next);
+                        })
+                    });
+                }
+            }
+        });
+    }
+
+    fn set_menu_checked(ui: &super::AppWindow, id: &str, checked: bool) {
+        let items = ui.global::<App>().get_menu_items();
+        if let Some(i) = (0..items.row_count()).find(|&i| items.row_data(i).is_some_and(|m| m.id == id)) {
+            if let Some(mut m) = items.row_data(i) {
+                m.checked = checked;
+                items.set_row_data(i, m);
+            }
+        }
+    }
+
     /// «Создать плейлист» в подменю: новый плейлист с треком или всем списком и сразу ввод названия (#302).
     pub(super) fn menu_new_playlist(self: &Rc<Self>) {
         let Some(net) = self.st.borrow().net.clone() else { return };

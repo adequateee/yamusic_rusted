@@ -375,6 +375,16 @@ impl Api {
         .map(|_| ())
     }
 
+    /// Переключить видимость плейлиста (`private`/`public`); для «Мне нравится» меняется настройка аккаунта.
+    pub fn set_playlist_visibility(&self, uid: &str, kind: &str, private: bool) -> Res<()> {
+        let value = if private { "private" } else { "public" };
+        if kind == "3" {
+            return self.set_account_setting("userMusicVisibility", value);
+        }
+        self.send(self.req(Method::POST, &format!("/users/{uid}/playlists/{kind}/visibility")).form(&[("value", value)]))
+            .map(|_| ())
+    }
+
     /// Название (`name`) или описание (`description`) плейлиста.
     pub fn set_playlist_field(&self, uid: &str, kind: &str, field: &str, value: &str) -> Res<()> {
         // В строке запроса описание длиннее ~800 букв сервер отбивает с 431, в форме длина не ограничена.

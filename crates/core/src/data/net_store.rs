@@ -272,6 +272,7 @@ fn fetch_vk(api: &Api, vk: Option<&VkApi>, key: &str) -> Res<Data> {
                 likes: 0,
                 login: String::new(),
                 track_count: tracks.len() as u64,
+                private: false,
             });
             let covers = if !pl.covers.is_empty() {
                 pl.covers.clone()
@@ -559,6 +560,23 @@ impl Net {
                 me.refresh("playlists");
             }
             Err(e) => me.say(format!("Не удалось добавить в плейлист: {e}")),
+        });
+    }
+
+    /// Очистить историю поиска на сервере и в кэше стартового поиска.
+    pub fn clear_search_history(&self) {
+        let me = self.clone();
+        std::thread::spawn(move || match me.api.clear_search_history(&me.uid) {
+            Ok(()) => {
+                {
+                    let mut store = me.store.lock().unwrap();
+                    if let Some(Data::SearchLanding(l)) = store.get_mut("search-landing").and_then(Slot::edit) {
+                        l.history.clear();
+                    }
+                }
+                me.say("История удалена");
+            }
+            Err(e) => me.say(format!("Не удалось очистить историю: {e}")),
         });
     }
 

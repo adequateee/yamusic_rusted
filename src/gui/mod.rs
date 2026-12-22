@@ -261,6 +261,7 @@ impl Ctx {
             num: 0,
             date: SharedString::new(),
             soon: false,
+            dl_state: 0,
         }
     }
 
@@ -421,6 +422,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             uid: String::new(),
             started: false,
             plus_warned: false,
+            likes_private: false,
             wheel: Vec::new(),
             liked_albums: Default::default(),
             liked_playlists: Default::default(),
@@ -460,6 +462,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             results: Vec::new(),
             search_timer: None,
             chart: Vec::new(),
+            search_history: Vec::new(),
             vk_section_tracks: HashMap::new(),
             artist_key: None,
             artist_shown: None,
@@ -1194,7 +1197,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 #[test]
 fn download_cancellation_belongs_to_the_selected_list() {
-    let job = ListDownload { uid: "10".into(), list_key: "playlist:10:7".into(), stop: Arc::default() };
+    let job = ListDownload { uid: "10".into(), list_key: "playlist:10:7".into(), stop: Arc::default(), done: 3, total: 4, active_id: None };
+    assert_eq!(job.pct(), 75);
     // У плейлистов разных владельцев могут совпадать и название, и номер.
     assert!(job.stop_for("10", Some("playlist:20:7")).is_none());
     assert!(job.stop_for("10", Some("album:7")).is_none());

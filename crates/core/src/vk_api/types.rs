@@ -226,6 +226,7 @@ pub(super) fn into_playlist(p: VkPlaylist) -> Playlist {
         likes: 0,
         login: String::new(),
         track_count: p.count.unwrap_or(0),
+        private: false,
     }
 }
 

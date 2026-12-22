@@ -271,6 +271,66 @@ pub(super) fn register_extra(app: &App) {
             c.like(t);
         })
     });
+    app.on_play_search_history(|i| {
+        with_ctx(|c| {
+            let idx = i.max(0) as usize;
+            let (tracks, pos) = {
+                let st = c.st.borrow();
+                let mut tracks = Vec::new();
+                let mut pos = None;
+                for (k, entry) in st.search_history.iter().enumerate() {
+                    if let Some(t) = entry.track() {
+                        if k == idx {
+                            pos = Some(tracks.len());
+                        }
+                        tracks.push(t.clone());
+                    }
+                }
+                (tracks, pos)
+            };
+            if let Some(pos) = pos {
+                c.play_tracks(tracks, pos, ListKind::Tracks, "search-history", "История поиска");
+            }
+        })
+    });
+    app.on_like_search_history(|i| {
+        with_ctx(|c| {
+            let Some(t) = c
+                .st
+                .borrow()
+                .search_history
+                .get(i.max(0) as usize)
+                .and_then(crate::api::SearchHistoryEntry::track)
+                .cloned()
+            else {
+                return;
+            };
+            c.like(t);
+        })
+    });
+    app.on_open_search_history(|i| {
+        with_ctx(|c| {
+            let Some(card) = c
+                .st
+                .borrow()
+                .search_history
+                .get(i.max(0) as usize)
+                .map(crate::api::SearchHistoryEntry::to_card)
+            else {
+                return;
+            };
+            c.open_target(&card.target, &card.title);
+        })
+    });
+    app.on_clear_search_history(|| {
+        with_ctx(|c| {
+            if c.ui().global::<App>().get_vk_mode() {
+                c.clear_vk_search_history();
+            } else if let Some(net) = c.st.borrow().net.clone() {
+                net.clear_search_history();
+            }
+        })
+    });
 
     app.on_artist_play(|| {
         with_ctx(|c| {

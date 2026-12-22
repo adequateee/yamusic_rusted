@@ -371,7 +371,12 @@ impl Ctx {
             let liked_albums = api.liked_album_ids(&uid);
             let liked_playlists = api.liked_playlist_keys(&uid);
             let liked_artists = api.liked_artists(&uid);
-            let less_ai = api.account_settings().ok().and_then(|v| v.get("aiContentReductionEnabled").and_then(|b| b.as_bool()));
+            let settings = api.account_settings().ok();
+            let less_ai = settings.as_ref().and_then(|v| v.get("aiContentReductionEnabled").and_then(|b| b.as_bool()));
+            let likes_private = settings
+                .as_ref()
+                .and_then(|v| v.get("userMusicVisibility").and_then(|s| s.as_str()))
+                .map(|s| s == "private");
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
                     if c.st.borrow().uid != uid {
@@ -428,6 +433,9 @@ impl Ctx {
                     if let Some(on) = less_ai {
                         crate::api::LESS_AI.store(on, std::sync::atomic::Ordering::Relaxed);
                         app.set_less_ai(on);
+                    }
+                    if let Some(private) = likes_private {
+                        c.st.borrow_mut().likes_private = private;
                     }
                     match wheel {
                         Ok(w) => c.set_wheel(w),
@@ -696,6 +704,7 @@ impl Ctx {
             "chart" => self.st.borrow().chart.get(i).cloned(),
             b if b.starts_with("vk-sec-") => self.st.borrow().vk_section_tracks.get(b).and_then(|(_, ts)| ts.get(i).cloned()),
             "results" => self.st.borrow().results.get(i).cloned(),
+            "search-history" => self.st.borrow().search_history.get(i).and_then(crate::api::SearchHistoryEntry::track).cloned(),
             "history" => self.history_track(i),
             "track-card" => self.track_card_similar(i),
             "likes-preview" => {
@@ -766,6 +775,10 @@ impl Ctx {
         if tracks.is_empty() {
             return;
         }
+        if let Some(stop) = self.st.borrow().download_stop() {
+            stop.store(true, Ordering::Relaxed);
+            return;
+        }
         if self.st.borrow().download.is_some() {
             self.toast("Скачивание уже идёт");
             return;
@@ -778,25 +791,66 @@ impl Ctx {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let Some(list_key) = self.st.borrow().list_key.clone() else { return };
-        self.st.borrow_mut().download = Some(ListDownload { list_key: ListDownload::key(&net.uid, &list_key), uid: net.uid.clone(), stop: stop.clone() });
-        self.toast(format!("Скачиваем {}", tracks_word(tracks.len() as u64)));
+        let total = tracks.len();
+        self.st.borrow_mut().download = Some(ListDownload {
+            list_key: ListDownload::key(&net.uid, &list_key),
+            uid: net.uid.clone(),
+            stop: stop.clone(),
+            done: 0,
+            total,
+            active_id: None,
+        });
+        self.sync_list_download();
+        self.toast(format!("Скачиваем {}", tracks_word(total as u64)));
         if tracks.iter().any(|t| !crate::vk_api::is_vk_track(&t.id)) {
             self.warn_no_plus();
         }
         let api = net.api.clone();
         let dir = music_dir(&self.st.borrow().cfg).join(folder);
         let flac = self.st.borrow().cfg.download_flac;
+        let stop_check = stop.clone();
+        let report = move |done: usize, active: Option<String>, mark: Option<(String, i32)>| {
+            let stop_ref = stop_check.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    let same = {
+                        let mut st = c.st.borrow_mut();
+                        let same = st.download.as_ref().is_some_and(|d| Arc::ptr_eq(&d.stop, &stop_ref) && d.matches(&st.uid, st.list_key.as_deref()));
+                        if let Some(d) = st.download.as_mut().filter(|d| Arc::ptr_eq(&d.stop, &stop_ref)) {
+                            d.done = done;
+                            d.active_id = active.clone();
+                        }
+                        same
+                    };
+                    if same {
+                        c.sync_list_download();
+                        if let Some((id, state)) = mark {
+                            c.set_track_dl_state(&id, state);
+                        }
+                        if let Some(id) = active {
+                            c.set_track_dl_state(&id, 2);
+                        }
+                    }
+                })
+            });
+        };
         std::thread::spawn(move || {
-            let total = tracks.len();
-            let (mut ok, mut failed) = (0, 0);
-            for (i, t) in tracks.iter().enumerate() {
+            let (mut ok, mut failed, mut last_pct) = (0usize, 0usize, 0usize);
+            for t in &tracks {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
                 if saved_already(&dir, t, naming) {
                     ok += 1;
+                    let done = ok + failed;
+                    let pct = done * 100 / total;
+                    if pct != last_pct {
+                        last_pct = pct;
+                        report(done, None, Some((t.id.clone(), 1)));
+                    }
                     continue;
                 }
+                report(ok + failed, Some(t.id.clone()), None);
                 let res = if crate::vk_api::is_vk_track(&t.id) {
                     match &vk {
                         Some(vk) => save_vk_track(vk, &dir, t, naming, &stop),
@@ -805,17 +859,24 @@ impl Ctx {
                 } else {
                     save_track(&api, &dir, t, naming, flac, &stop)
                 };
-                match res {
-                    Ok(_) => ok += 1,
-                    Err(_) if stop.load(Ordering::Relaxed) => break,
+                let mark = match res {
+                    Ok(_) => {
+                        ok += 1;
+                        1
+                    }
+                    Err(_) if stop.load(Ordering::Relaxed) => {
+                        report(ok + failed, None, Some((t.id.clone(), 0)));
+                        break;
+                    }
                     Err(e) => {
                         failed += 1;
                         log(format!("скачивание {}: {e}", t.id));
+                        0
                     }
-                }
-                if (i + 1) % 10 == 0 && i + 1 < total {
-                    net.say(format!("Скачано {} из {total}", i + 1));
-                }
+                };
+                let done = ok + failed;
+                last_pct = done * 100 / total;
+                report(done, None, Some((t.id.clone(), mark)));
             }
             net.say(if stop.load(Ordering::Relaxed) {
                 format!("Скачивание отменено, скачано {ok} из {total}: {}", dir.display())
@@ -826,10 +887,22 @@ impl Ctx {
             });
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
-                    let mut st = c.st.borrow_mut();
-                    if st.download.as_ref().is_some_and(|d| Arc::ptr_eq(&d.stop, &stop)) {
-                        st.download = None;
+                    let (same, active) = {
+                        let mut st = c.st.borrow_mut();
+                        let same = st.download.as_ref().is_some_and(|d| Arc::ptr_eq(&d.stop, &stop) && d.matches(&st.uid, st.list_key.as_deref()));
+                        let active = if st.download.as_ref().is_some_and(|d| Arc::ptr_eq(&d.stop, &stop)) {
+                            st.download.take().and_then(|d| d.active_id)
+                        } else {
+                            None
+                        };
+                        (same, active)
+                    };
+                    if same {
+                        if let Some(id) = active {
+                            c.set_track_dl_state(&id, 0);
+                        }
                     }
+                    c.sync_list_download();
                 })
             });
         });

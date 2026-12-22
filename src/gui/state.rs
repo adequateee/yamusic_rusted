@@ -8,12 +8,23 @@ pub(super) struct ListDownload {
     pub(super) uid: String,
     pub(super) list_key: String,
     pub(super) stop: Arc<AtomicBool>,
+    pub(super) done: usize,
+    pub(super) total: usize,
+    pub(super) active_id: Option<String>,
 }
 
 impl ListDownload {
+    pub(super) fn matches(&self, uid: &str, list_key: Option<&str>) -> bool {
+        let Some(key) = list_key else { return false };
+        self.uid == uid && self.list_key == Self::key(uid, key)
+    }
+
     pub(super) fn stop_for(&self, uid: &str, list_key: Option<&str>) -> Option<&AtomicBool> {
-        let key = list_key?;
-        (self.uid == uid && self.list_key == Self::key(uid, key)).then_some(&self.stop)
+        self.matches(uid, list_key).then_some(&self.stop)
+    }
+
+    pub(super) fn pct(&self) -> i32 {
+        (self.done * 100).checked_div(self.total).map_or(0, |p| p.min(100) as i32)
     }
 
     pub(super) fn key(uid: &str, key: &str) -> String {
@@ -28,6 +39,7 @@ pub(super) struct State {
     /// Пока пользователь ничего не включил, плеер показывается пустым — как в официальном приложении.
     pub(super) started: bool,
     pub(super) plus_warned: bool,
+    pub(super) likes_private: bool,
     pub(super) wheel: Vec<crate::api::WheelItem>,
     pub(super) liked_albums: std::collections::HashSet<String>,
     pub(super) liked_playlists: std::collections::HashSet<String>,
@@ -68,6 +80,7 @@ pub(super) struct State {
     pub(super) results: Vec<Track>,
     pub(super) search_timer: Option<Timer>,
     pub(super) chart: Vec<Track>,
+    pub(super) search_history: Vec<crate::api::SearchHistoryEntry>,
     pub(super) vk_section_tracks: HashMap<String, (String, Vec<Track>)>,
     pub(super) artist_key: Option<String>,
     pub(super) artist_shown: Option<Arc<Data>>,

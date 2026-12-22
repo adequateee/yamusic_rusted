@@ -164,6 +164,7 @@ impl Ctx {
             st.net = None;
             st.started = false;
             st.plus_warned = false;
+            st.likes_private = false;
             st.uid.clear();
             st.wheel.clear();
             st.ym_pins.clear();
@@ -190,6 +191,7 @@ impl Ctx {
             st.results.clear();
             st.search_timer = None;
             st.chart.clear();
+            st.search_history.clear();
             st.vk_section_tracks.clear();
             st.artist_key = None;
             st.artist_shown = None;
@@ -258,6 +260,7 @@ impl Ctx {
         app.set_sr_artists(ModelRc::default());
         app.set_sr_albums(ModelRc::default());
         app.set_sr_playlists(ModelRc::default());
+        app.set_search_history_rows(ModelRc::default());
         app.set_vk_search_sections(ModelRc::default());
         app.set_fullscreen(false);
         app.set_menu_open(false);
@@ -385,6 +388,7 @@ impl Ctx {
             st.results_shown = None;
             st.results.clear();
             st.chart.clear();
+            st.search_history.clear();
             st.vk_section_tracks.clear();
             st.list_key = None;
             st.list_shown = None;
@@ -402,6 +406,7 @@ impl Ctx {
         app.set_search_missed(ModelRc::default());
         app.set_search_newpl(ModelRc::default());
         app.set_search_history(ModelRc::default());
+        app.set_search_history_rows(ModelRc::default());
         app.set_search_chart(ModelRc::default());
         app.set_vk_search_sections(ModelRc::default());
         app.set_playlists(ModelRc::default());

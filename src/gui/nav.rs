@@ -85,6 +85,8 @@ impl Ctx {
                         app.set_list_tab(0);
                         app.set_list_tabs(ModelRc::default());
                         app.set_list_about(ModelRc::default());
+                        app.set_list_downloading(false);
+                        app.set_list_download_pct(0);
                     }
                 }
                 self.refresh_list();
@@ -389,11 +391,13 @@ impl Ctx {
             Page::Search => {
                 st.search_shown = None;
                 st.results_shown = None;
+                st.search_history.clear();
                 st.vk_section_tracks.clear();
                 drop(st);
                 for f in [App::set_search_mixes, App::set_search_missed, App::set_search_newpl, App::set_search_history, App::set_sr_artists, App::set_sr_albums, App::set_sr_playlists] {
                     f(&app, ModelRc::default());
                 }
+                app.set_search_history_rows(ModelRc::default());
                 app.set_search_chart(ModelRc::default());
                 app.set_vk_search_sections(ModelRc::default());
                 app.set_sr_tracks(ModelRc::default());

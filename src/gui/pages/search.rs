@@ -81,10 +81,16 @@ impl Ctx {
                 app.set_search_missed(self.card_model("search-missed", &l.missed, 186.0));
                 app.set_search_newpl(self.card_model("search-newpl", &l.new_playlists, 186.0));
                 if app.get_vk_mode() {
-                    let hist = vk_history_cards(&load_vk_history());
-                    app.set_search_history(self.card_model("search-history", &hist, 186.0));
+                    let hist_cards = vk_history_cards(&load_vk_history());
+                    let hist_entries: Vec<crate::api::SearchHistoryEntry> = hist_cards.iter().cloned().map(crate::api::SearchHistoryEntry::Card).collect();
+                    app.set_search_history(self.card_model("search-history", &hist_cards, 186.0));
+                    app.set_search_history_rows(self.search_history_model(&hist_entries));
+                    self.st.borrow_mut().search_history = hist_entries;
                 } else {
-                    app.set_search_history(self.card_model("search-history", &l.history, 186.0));
+                    let history_cards: Vec<Card> = l.history.iter().map(crate::api::SearchHistoryEntry::to_card).collect();
+                    app.set_search_history(self.card_model("search-history", &history_cards, 186.0));
+                    app.set_search_history_rows(self.search_history_model(&l.history));
+                    self.st.borrow_mut().search_history = l.history.clone();
                 }
                 let tracks: Vec<Track> = l.chart.iter().map(|c| c.track.clone()).collect();
                 let rows = Rc::new(VecModel::from(
@@ -228,11 +234,72 @@ impl Ctx {
                         );
                         save_vk_history(&hist);
                         let cards = vk_history_cards(&hist);
+                        let entries: Vec<crate::api::SearchHistoryEntry> = cards.iter().cloned().map(crate::api::SearchHistoryEntry::Card).collect();
                         app.set_search_history(self.card_model("search-history", &cards, 186.0));
+                        app.set_search_history_rows(self.search_history_model(&entries));
+                        self.st.borrow_mut().search_history = entries;
                     }
                 }
             }
         }
+    }
+
+    pub(in crate::gui) fn search_history_model(self: &Rc<Self>, items: &[crate::api::SearchHistoryEntry]) -> ModelRc<SearchHistoryRow> {
+        let rows: Vec<SearchHistoryRow> = items
+            .iter()
+            .map(|entry| match entry {
+                crate::api::SearchHistoryEntry::Track(t) => SearchHistoryRow {
+                    is_track: true,
+                    track: self.track_item(t),
+                    round: false,
+                    subtitle: SharedString::new(),
+                    playlist_target: SharedString::new(),
+                    has_menu: false,
+                },
+                crate::api::SearchHistoryEntry::Card(c) => {
+                    let sub = if c.target.starts_with("artist:") {
+                        crate::i18n::tr("Исполнитель")
+                    } else if !c.subtitle.is_empty() {
+                        c.subtitle.clone()
+                    } else if c.target.starts_with("playlist:") {
+                        crate::i18n::tr("Плейлист")
+                    } else if c.target.starts_with("album:") {
+                        crate::i18n::tr(album_kind_word(&c.kind))
+                    } else {
+                        String::new()
+                    };
+                    let playlist_target = playlist_cards::card_target(&c.target, &c.kind);
+                    let has_menu = !playlist_target.is_empty() && !c.target.starts_with("artist:");
+                    SearchHistoryRow {
+                        is_track: false,
+                        track: TrackItem { title: c.title.clone().into(), explicit: c.explicit, ..Default::default() },
+                        round: c.round,
+                        subtitle: sub.into(),
+                        playlist_target,
+                        has_menu,
+                    }
+                }
+            })
+            .collect();
+        let model = Rc::new(VecModel::from(rows));
+        for (i, entry) in items.iter().enumerate() {
+            let uri = match entry {
+                crate::api::SearchHistoryEntry::Track(t) => crate::covers::track_uri(t),
+                crate::api::SearchHistoryEntry::Card(c) => c.covers.first().cloned(),
+            };
+            self.load_cover(&model, i, uri.as_deref(), 40.0, |r, img| r.track.cover = img);
+        }
+        ModelRc::from(model)
+    }
+
+    pub(in crate::gui) fn clear_vk_search_history(self: &Rc<Self>) {
+        let _ = std::fs::remove_file(vk_history_path());
+        self.st.borrow_mut().search_history.clear();
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_search_history(ModelRc::default());
+        app.set_search_history_rows(ModelRc::default());
+        self.toast("История удалена");
     }
 
     // ---------- исполнитель ----------
