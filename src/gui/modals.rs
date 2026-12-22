@@ -452,6 +452,46 @@ impl Ctx {
                 self.search_now(query);
             }
         }
+
+        // При смене режима «Яндекс ↔ VK» во время игры волны применяем выбранную стратегию.
+        let target_ready = if vk_mode { !logged_out } else { !app.get_logged_out() };
+        let (started, wave_mode) = {
+            let st = self.st.borrow();
+            (st.started, st.cfg.vk_wave_switch)
+        };
+        if target_ready && started && wave_mode < 2 {
+            let s = self.player.state();
+            let switch_to_vk = vk_mode && s.source.station().is_some();
+            let switch_to_ym = !vk_mode && s.source == Source::VkMix;
+            if switch_to_vk {
+                if wave_mode == 1 {
+                    self.vk_play_mix();
+                } else {
+                    self.player.send(Cmd::QueueWave(Source::VkMix));
+                    self.toast("После этого трека заиграет VK Микс");
+                }
+            } else if switch_to_ym {
+                if wave_mode == 1 {
+                    self.player.send(Cmd::Wave(Source::Wave));
+                    self.start();
+                } else {
+                    self.player.send(Cmd::QueueWave(Source::Wave));
+                    self.toast("После этого трека заиграет Моя волна");
+                }
+            }
+        }
+        self.sync_player();
+    }
+
+    pub(super) fn switch_wave_now(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_vk_mode() {
+            self.vk_play_mix();
+        } else {
+            self.player.send(Cmd::Wave(Source::Wave));
+            self.start();
+        }
     }
 
 
@@ -888,6 +928,13 @@ impl Ctx {
                 st.cfg.vk_cover_lookup = on;
                 st.cfg.save();
             }
+            "show-wave-switch-btn" => {
+                let on = !app.get_show_wave_switch_btn();
+                app.set_show_wave_switch_btn(on);
+                let mut st = self.st.borrow_mut();
+                st.cfg.show_wave_switch_btn = on;
+                st.cfg.save();
+            }
             "cover-disk-cache" => {
                 let on = !app.get_cover_disk_cache();
                 app.set_cover_disk_cache(on);
@@ -959,6 +1006,14 @@ impl Ctx {
                     }
                     ui.global::<Theme>().set_dark(self.effective_dark(app.get_page()));
                     sync_titlebar(&ui);
+                    return;
+                }
+                if let Some(mode) = id.strip_prefix("vk-wave-switch:").and_then(|n| n.parse::<u8>().ok()) {
+                    let mode = mode.min(2);
+                    app.set_vk_wave_switch(mode as i32);
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.vk_wave_switch = mode;
+                    st.cfg.save();
                     return;
                 }
                 let Some(secs) = id.strip_prefix("crossfade:").and_then(|n| n.parse::<u32>().ok()) else { return };

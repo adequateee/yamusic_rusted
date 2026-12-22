@@ -433,6 +433,12 @@ export global App {
     in property <string> download-dir;
     in property <bool> download-flac;
     in-out property <bool> vk-cover-lookup: true;
+    // Поведение переключения волны при смене «Яндекс ↔ VK»: 0 — после трека, 1 — сразу, 2 — вручную.
+    in-out property <int> vk-wave-switch: 0;
+    in-out property <bool> show-wave-switch-btn: true;
+    in property <bool> wave-switch-needed;
+    in property <string> wave-switch-label;
+    callback switch-wave-now();
     in-out property <bool> cover-disk-cache: true;
     in property <bool> log-volume;
     in property <bool> wave-motion;

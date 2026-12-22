@@ -118,6 +118,33 @@ impl Ctx {
         app.set_wave_context(context);
         app.set_wave_context_clickable(context && Self::wave_source_clickable(&s));
 
+        let has_track = started && s.track.is_some();
+        let cur_is_vk = s.track.as_ref().is_some_and(|t| crate::vk_api::is_vk_track(&t.id));
+        let vk_mode = app.get_vk_mode();
+        let (switch_needed, switch_label) = if !has_track {
+            (false, "")
+        } else if vk_mode {
+            if app.get_vk_logged_out() {
+                (false, "")
+            } else if s.source == Source::VkMix && !cur_is_vk {
+                (true, "Включить VK Микс сейчас")
+            } else if s.source != Source::VkMix {
+                (true, "Перейти на VK Микс")
+            } else {
+                (false, "")
+            }
+        } else if app.get_logged_out() {
+            (false, "")
+        } else if s.source.station().is_some() && cur_is_vk {
+            (true, "Включить Мою волну сейчас")
+        } else if s.source == Source::VkMix || cur_is_vk {
+            (true, "Перейти на Мою волну")
+        } else {
+            (false, "")
+        };
+        app.set_wave_switch_needed(switch_needed);
+        app.set_wave_switch_label(switch_label.into());
+
         app.set_can_prev(s.track.is_some());
         let playing_now = started && s.playing;
         self.sync_vibe(playing_now, s.track.as_ref().and_then(|t| t.color));

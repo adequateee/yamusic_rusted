@@ -294,7 +294,48 @@ fn run() -> Result<(), slint::PlatformError> {
             if next && !now.get_vk_logged_in() {
                 ui.global::<Prof>().set_vk_login_open(true);
                 profile::start_vk_qr(&ui, pl.clone());
+            } else if ui.get_started() {
+                let wave_mode = cfg_read().vk_wave_switch;
+                if wave_mode < 2 {
+                    let s = pl.state();
+                    if next && s.source.station().is_some() {
+                        if wave_mode == 1 {
+                            pl.send(Cmd::VkMix);
+                            pl.send(Cmd::Resume);
+                        } else {
+                            pl.send(Cmd::QueueWave(Source::VkMix));
+                            toast("После этого трека заиграет VK Микс");
+                        }
+                    } else if !next && s.source == Source::VkMix {
+                        if wave_mode == 1 {
+                            pl.send(Cmd::Wave(Source::Wave));
+                            pl.send(Cmd::Resume);
+                        } else {
+                            pl.send(Cmd::QueueWave(Source::Wave));
+                            toast("После этого трека заиграет Моя волна");
+                        }
+                    }
+                }
             }
+            ui.invoke_refresh();
+        });
+    }
+    {
+        let (weak, pl) = (ui.as_weak(), player.clone());
+        ui.global::<Now>().on_switch_wave_now(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let now = ui.global::<Now>();
+            if now.get_vk_mode() {
+                if !now.get_vk_logged_in() {
+                    ui.global::<Prof>().set_vk_login_open(true);
+                    profile::start_vk_qr(&ui, pl.clone());
+                    return;
+                }
+                pl.send(Cmd::VkMix);
+            } else {
+                pl.send(Cmd::Wave(Source::Wave));
+            }
+            pl.send(Cmd::Resume);
         });
     }
     {
@@ -448,7 +489,15 @@ fn logout(ui: &App, player: &Player) {
 fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     let now = ui.global::<Now>();
     let p = player.clone();
-    now.on_play_pause(move || p.send(Cmd::PlayPause));
+    now.on_play_pause(move || {
+        let s = p.state();
+        if s.source == Source::VkMix && s.track.is_none() {
+            p.send(Cmd::VkMix);
+            p.send(Cmd::Resume);
+        } else {
+            p.send(Cmd::PlayPause);
+        }
+    });
     let p = player.clone();
     now.on_next(move || p.send(Cmd::Next));
     let p = player.clone();
@@ -689,6 +738,7 @@ struct SyncCache {
     source: Option<String>,
     pill: Option<String>,
     status: Option<String>,
+    wave_switch: Option<(bool, String)>,
 }
 
 /// Состояние плеера → свойства окна и сцена волны.
@@ -808,6 +858,35 @@ fn sync(
     if c.status.as_deref() != Some(status) {
         now.set_status(status.into());
         c.status = Some(status.to_string());
+    }
+    let has_track = ui.get_started() && s.track.is_some();
+    let cur_is_vk = s.track.as_ref().is_some_and(|t| vk_api::is_vk_track(&t.id));
+    let vk_mode = now.get_vk_mode();
+    let (switch_needed, switch_label) = if !has_track {
+        (false, "")
+    } else if vk_mode {
+        if !now.get_vk_logged_in() {
+            (false, "")
+        } else if s.source == Source::VkMix && !cur_is_vk {
+            (true, "Включить VK Микс сейчас")
+        } else if s.source != Source::VkMix {
+            (true, "Перейти на VK Микс")
+        } else {
+            (false, "")
+        }
+    } else if !ui.get_yandex_logged_in() {
+        (false, "")
+    } else if s.source.station().is_some() && cur_is_vk {
+        (true, "Включить Мою волну сейчас")
+    } else if s.source == Source::VkMix || cur_is_vk {
+        (true, "Перейти на Мою волну")
+    } else {
+        (false, "")
+    };
+    if c.wave_switch.as_ref().is_none_or(|(n, l)| *n != switch_needed || l != switch_label) {
+        now.set_wave_switch_needed(switch_needed);
+        now.set_wave_switch_label(switch_label.into());
+        c.wave_switch = Some((switch_needed, switch_label.to_string()));
     }
     drop(c);
 

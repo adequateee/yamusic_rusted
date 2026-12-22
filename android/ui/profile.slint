@@ -28,6 +28,9 @@ export global Prof {
     in property <string> version;
     in property <string> update;
     in-out property <bool> vk-cover-lookup: true;
+    // Поведение при смене «Яндекс ↔ VK», когда играет волна: 0 — после трека, 1 — сразу, 2 — вручную.
+    in-out property <int> vk-wave-switch;
+    in-out property <bool> show-wave-switch-btn: true;
     in-out property <bool> cover-disk-cache: true;
     in property <bool> vk-logged-in;
     in property <string> vk-name;
@@ -701,6 +704,62 @@ component SettingsPage inherits Screen {
             on: Prof.crossfade;
             clicked => {
                 Prof.crossfade = !Prof.crossfade;
+                Prof.changed();
+            }
+        }
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 12px;
+            padding-bottom: 8px;
+            spacing: 10px;
+            Text {
+                text: "Переключение волны (Я ↔ VK)";
+                color: T.fg;
+                font-size: 17px;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                for opt[i] in ["После трека", "Сразу", "Вручную"]: Rectangle {
+                    height: 36px;
+                    horizontal-stretch: 1;
+                    border-radius: 18px;
+                    background: Prof.vk-wave-switch == i ? T.strong : T.card;
+                    Text {
+                        text: opt;
+                        color: Prof.vk-wave-switch == i ? T.bg : T.fg;
+                        font-size: 14px;
+                        font-weight: 500;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        clicked => {
+                            Prof.vk-wave-switch = i;
+                            Prof.changed();
+                        }
+                    }
+                }
+            }
+            Text {
+                text: Prof.vk-wave-switch == 0
+                    ? "Текущий трек доигрывает, а следом запускается волна выбранного сервиса"
+                    : Prof.vk-wave-switch == 1
+                        ? "Волна сразу переключается на выбранный сервис"
+                        : "Переключение режима не трогает текущее воспроизведение";
+                color: T.fg.with-alpha(0.48);
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+        }
+        SetRow {
+            icons: root.icons;
+            title: "Кнопка переключения волны";
+            text: "Показывать на экране волны кнопку быстрого перехода между Моей волной и VK Миксом";
+            kind: 1;
+            on: Prof.show-wave-switch-btn;
+            clicked => {
+                Prof.show-wave-switch-btn = !Prof.show-wave-switch-btn;
                 Prof.changed();
             }
         }

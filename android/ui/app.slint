@@ -601,6 +601,41 @@ export component App inherits Window {
                 }
             }
 
+            if root.started && Now.show-wave-switch-btn && Now.wave-switch-needed && Now.wave-switch-label != "": Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: min(wave.track-y + 68px, max(wave.header-y + 48px, wave.height - 46px));
+                width: min(parent.width - 48px, switch-row.preferred-width);
+                height: 40px;
+                border-radius: 20px;
+                background: switch-ta.pressed ? #ffffff2e : #ffffff1a;
+                border-width: 1px;
+                border-color: #ffffff1f;
+                switch-row := HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 18px;
+                    spacing: 8px;
+                    alignment: center;
+                    Image {
+                        y: 11px;
+                        width: 18px;
+                        height: 18px;
+                        source: Now.vk-mode ? root.icons.vk-mix : root.icons.tab-wave;
+                        colorize: #ffffffe6;
+                    }
+                    Text {
+                        text: Now.wave-switch-label;
+                        color: #ffffffe6;
+                        font-size: 14px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                switch-ta := TouchArea {
+                    clicked => { Now.switch-wave-now(); }
+                }
+            }
+
         }
 
         Rectangle {

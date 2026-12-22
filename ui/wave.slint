@@ -314,6 +314,43 @@ component TunePill inherits Rectangle {
     }
 }
 
+// Явная кнопка быстрого переключения между «Моей волной» и «VK Миксом» на экране волны.
+component WaveSwitchPill inherits Rectangle {
+    in property <string> text;
+    in property <bool> to-vk;
+    callback clicked;
+    width: row.preferred-width;
+    height: 40px;
+    border-radius: self.height / 2;
+    background: ta.pressed ? #ffffff33 : ta.has-hover ? #ffffff26 : #ffffff14;
+    border-width: 1px;
+    border-color: #ffffff1f;
+    animate background { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+    row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: center;
+        Icon {
+            y: 11px;
+            source: root.to-vk ? Icons.nav-vk-mix : Icons.nav-wave;
+            size: 18px;
+            colorize: #ffffffe6;
+        }
+        Label {
+            text: root.text;
+            vertical-alignment: center;
+            font-size: Theme.font-size-label-m;
+            font-weight: 500;
+            color: #ffffffe6;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 // Настройки «Моей волны»: по варианту из каждой группы, выбор сразу перезапускает волну.
 // Ширина 410, как у VibeSettings_popover; варианты по два в ряд.
 component WaveTune inherits Rectangle {
@@ -656,19 +693,31 @@ export component WavePage inherits Rectangle {
         }
     }
 
-    // Настройки «Моей волны» — только у неё самой и пока она не играет, как у оригинала.
-    tune := TunePill {
+    // Настройки «Моей волны» и кнопка быстрого переключения волны (Яндекс ↔ VK) строго под Play/Pause.
+    pills := HorizontalLayout {
+        property <bool> show-tune: !App.vk-mode && !App.wave-context && (!App.has-track || paused);
+        property <bool> show-switch: App.show-wave-switch-btn && App.wave-switch-needed && App.wave-switch-label != "";
+        width: self.preferred-width;
         x: cx - self.width / 2;
-        y: 664px + dp;
-        visible: !App.vk-mode && !App.wave-context && (!App.has-track || paused);
-        clicked => { App.open-wave-settings(); }
+        y: 660px + dp;
+        height: 40px;
+        spacing: self.show-tune && self.show-switch ? 8px : 0px;
+        alignment: center;
+        if pills.show-tune: TunePill {
+            clicked => { App.open-wave-settings(); }
+        }
+        if pills.show-switch: WaveSwitchPill {
+            text: App.wave-switch-label;
+            to-vk: App.vk-mode;
+            clicked => { App.switch-wave-now(); }
+        }
     }
     if App.wave-settings-open: TouchArea {
         clicked => { App.wave-settings-open = false; }
     }
     // Панель справа от кнопки; в узком окне прижимается к правому краю.
     if App.wave-settings-open: WaveTune {
-        x: min(tune.x + tune.width + 12px, parent.width - self.width - 16px);
-        y: clamp(tune.y + tune.height - self.height, 16px, parent.height - self.height - 16px);
+        x: min(pills.x + pills.width + 12px, parent.width - self.width - 16px);
+        y: clamp(pills.y + pills.height - self.height, 16px, parent.height - self.height - 16px);
     }
 }

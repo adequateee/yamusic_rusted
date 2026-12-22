@@ -69,6 +69,9 @@ pub fn bind(ui: &App, player: &Player) {
     p.set_updates(c.check_updates);
     p.set_vk_cover_lookup(c.vk_cover_lookup);
     crate::covers::set_enabled(c.vk_cover_lookup);
+    p.set_vk_wave_switch(c.vk_wave_switch.min(2) as i32);
+    p.set_show_wave_switch_btn(c.show_wave_switch_btn);
+    ui.global::<Now>().set_show_wave_switch_btn(c.show_wave_switch_btn);
     p.set_cover_disk_cache(c.cover_disk_cache);
     yamusic_core::data::images::set_disk_cache(c.cover_disk_cache);
     p.set_eq_on(c.eq_on);
@@ -117,6 +120,8 @@ pub fn bind(ui: &App, player: &Player) {
                 c.vk_cover_lookup = p.get_vk_cover_lookup();
                 crate::covers::set_enabled(c.vk_cover_lookup);
             }
+            c.vk_wave_switch = p.get_vk_wave_switch().clamp(0, 2) as u8;
+            c.show_wave_switch_btn = p.get_show_wave_switch_btn();
             if p.get_cover_disk_cache() != c.cover_disk_cache {
                 c.cover_disk_cache = p.get_cover_disk_cache();
                 yamusic_core::data::images::set_disk_cache(c.cover_disk_cache);
@@ -125,6 +130,7 @@ pub fn bind(ui: &App, player: &Player) {
                 }
             }
         });
+        ui.global::<Now>().set_show_wave_switch_btn(p.get_show_wave_switch_btn());
         apply_theme(&ui);
         if should_check_updates {
             check_updates(&ui);

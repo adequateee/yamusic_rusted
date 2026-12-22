@@ -383,6 +383,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_download_flac(cfg.download_flac);
     crate::covers::set_enabled(cfg.vk_cover_lookup);
     app.set_vk_cover_lookup(cfg.vk_cover_lookup);
+    app.set_vk_wave_switch(cfg.vk_wave_switch.min(2) as i32);
+    app.set_show_wave_switch_btn(cfg.show_wave_switch_btn);
     yamusic_core::data::images::set_disk_cache(cfg.cover_disk_cache);
     app.set_cover_disk_cache(cfg.cover_disk_cache);
     keys::init(&app, &cfg.hotkeys);
@@ -522,7 +524,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             })
             .unwrap_or((true, false));
         let st = p.state();
-        if on_vk_wave && (!started || (!st.playing && st.source != Source::VkMix)) {
+        if on_vk_wave && (!started || st.track.is_none() || (!st.playing && st.source != Source::VkMix)) {
             with_ctx(|c| c.vk_play_mix());
         } else if started {
             let paused = st.paused;
@@ -536,6 +538,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     });
     let p = player.clone();
     app.on_next(move || p.send(Cmd::Next));
+    app.on_switch_wave_now(|| with_ctx(|c| c.switch_wave_now()));
     let p = player.clone();
     app.on_prev(move || p.send(Cmd::Prev));
     app.on_seek(|seconds| with_ctx(|c| {

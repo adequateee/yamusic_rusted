@@ -151,6 +151,10 @@ export global Now {
     // VK Музыка и анализ аудиопотока (BPM, тональность, хромаграмма).
     in-out property <bool> vk-mode;
     in property <bool> vk-logged-in;
+    in property <bool> show-wave-switch-btn: true;
+    in property <bool> wave-switch-needed;
+    in property <string> wave-switch-label;
+    callback switch-wave-now();
     in property <string> format-label;
     in property <bool> audio-analyzing;
     in property <string> audio-format-detail;

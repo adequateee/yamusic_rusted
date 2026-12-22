@@ -677,6 +677,42 @@ export component SettingsPage inherits Rectangle {
                     clicked => { App.setting("vk-cover-lookup"); }
                 }
                 VerticalLayout {
+                    spacing: 14px;
+                    Label {
+                        height: 24px;
+                        text: T.t("Переключение волны (Я ↔ VK)");
+                        vertical-alignment: center;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    ModeOption {
+                        title: T.t("После трека");
+                        desc: T.t("Текущий трек доигрывает, а следом запускается волна выбранного сервиса");
+                        selected: App.vk-wave-switch == 0;
+                        clicked => { App.setting("vk-wave-switch:0"); }
+                    }
+                    ModeOption {
+                        title: T.t("Сразу");
+                        desc: T.t("Волна сразу переключается на выбранный сервис");
+                        selected: App.vk-wave-switch == 1;
+                        clicked => { App.setting("vk-wave-switch:1"); }
+                    }
+                    ModeOption {
+                        title: T.t("Вручную");
+                        desc: T.t("Переключение режима не трогает текущее воспроизведение");
+                        selected: App.vk-wave-switch == 2;
+                        clicked => { App.setting("vk-wave-switch:2"); }
+                    }
+                }
+                SettingItem {
+                    title: T.t("Кнопка переключения волны");
+                    desc: T.t("Показывать на экране волны кнопку быстрого перехода между Моей волной и VK Миксом");
+                    toggle: true;
+                    on: App.show-wave-switch-btn;
+                    clicked => { App.setting("show-wave-switch-btn"); }
+                }
+                VerticalLayout {
                     spacing: 8px;
                     SettingItem {
                         title: T.t("Статус в Discord");
