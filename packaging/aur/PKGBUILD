@@ -4,7 +4,7 @@
 # При новой версии: pkgver, затем `updpkgsums && makepkg --printsrcinfo > .SRCINFO`.
 
 pkgname=yamusic_rusted-bin
-pkgver=1.1.8
+pkgver=1.1.9
 pkgrel=1
 pkgdesc='Неофициальный клиент Яндекс Музыки и VK Музыки на Rust и Slint, без Electron'
 arch=('x86_64')
