@@ -286,6 +286,7 @@ pub struct Player {
     likes: Likes,
     dislikes: Likes,
     pub eq: Arc<EqParams>,
+    pub meter: Arc<crate::audio::meter::AudioMeter>,
     _guard: Arc<ShutdownGuard>,
 }
 
@@ -295,6 +296,7 @@ impl Player {
         let shared = Arc::new(Mutex::new(Shared { volume: 0.6, ..Default::default() }));
         let likes: Likes = Default::default();
         let eq: Arc<EqParams> = Default::default();
+        let meter = Arc::new(crate::audio::meter::AudioMeter::new());
         let dislikes: Likes = Default::default();
         let guard = Arc::new(ShutdownGuard(tx.clone()));
         let p = Player {
@@ -303,6 +305,7 @@ impl Player {
             likes: likes.clone(),
             dislikes: dislikes.clone(),
             eq: eq.clone(),
+            meter: meter.clone(),
             _guard: guard,
         };
         thread::Builder::new()
@@ -310,6 +313,7 @@ impl Player {
             .spawn(move || {
                 let mut engine = Engine::new(tx, shared, likes, notify, eq);
                 engine.dislikes = dislikes;
+                engine.meter = meter;
                 engine.run(rx)
             })
             .expect("audio thread");
@@ -343,6 +347,12 @@ impl Player {
 
     pub fn state(&self) -> Shared {
         self.shared.lock().unwrap().clone()
+    }
+
+    /// Быстрое чтение `(position, playing)` без клонирования очереди и метаданных (для 60 FPS анимаций).
+    pub fn playback_clock(&self) -> (f32, bool) {
+        let s = self.shared.lock().unwrap();
+        (s.position, s.playing)
     }
 
     pub fn is_liked(&self, id: &str) -> bool {

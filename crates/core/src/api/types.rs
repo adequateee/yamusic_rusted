@@ -1116,23 +1116,66 @@ pub(super) fn results<T>(v: &Value, key: &str, f: fn(&Value) -> Option<T>) -> Ve
         .unwrap_or_default()
 }
 
-/// LRC как у оригинала: берётся первая метка строки, конец строки — метка следующей.
-pub(super) fn parse_lrc(text: &str) -> Vec<SyncLine> {
-    fn stamp(line: &str) -> Option<(f32, &str)> {
-        let rest = line.trim_start().strip_prefix('[')?;
-        let end = rest.find(']')?;
-        let (m, sec) = rest[..end].split_once(':')?;
-        let m: f32 = if m.is_empty() { 0.0 } else { m.parse().ok()? };
-        let sec: f32 = if sec.is_empty() { 0.0 } else { sec.parse().ok()? };
-        Some((m * 60.0 + sec, &rest[end + 1..]))
+/// Убирает встроенные пословные теги Enhanced LRC (`<00:12.34>`), оставляя чистый текст строки.
+fn strip_inline_lrc_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        if let Some(close) = after.find('>') {
+            let tag = &after[..close];
+            let is_stamp = tag.split_once(':').is_some_and(|(m, sec)| {
+                !m.is_empty()
+                    && !sec.is_empty()
+                    && m.chars().all(|c| c.is_ascii_digit())
+                    && sec.chars().all(|c| c.is_ascii_digit() || c == '.')
+            });
+            if is_stamp {
+                rest = &after[close + 1..];
+                continue;
+            }
+        }
+        out.push('<');
+        rest = after;
     }
-    let tagged: Vec<(f32, &str)> = text.lines().filter_map(stamp).collect();
+    out.push_str(rest);
+    out
+}
+
+/// LRC: разбирает одну или несколько меток `[mm:ss.xx]` в начале строки, чистит `<mm:ss.xx>` и сортирует по времени.
+pub(crate) fn parse_lrc(text: &str) -> Vec<SyncLine> {
+    fn parse_stamp(mut s: &str) -> Option<(Vec<f32>, &str)> {
+        let mut times = Vec::new();
+        loop {
+            let trimmed = s.trim_start();
+            let Some(rest) = trimmed.strip_prefix('[') else { break };
+            let Some(end) = rest.find(']') else { break };
+            let Some((m, sec)) = rest[..end].split_once(':') else { break };
+            let Ok(m) = (if m.is_empty() { Ok(0.0) } else { m.parse::<f32>() }) else { break };
+            let Ok(sec) = (if sec.is_empty() { Ok(0.0) } else { sec.parse::<f32>() }) else { break };
+            times.push(m * 60.0 + sec);
+            s = &rest[end + 1..];
+        }
+        (!times.is_empty()).then_some((times, s))
+    }
+    let mut tagged: Vec<(f32, String, bool)> = Vec::new();
+    for line in text.lines() {
+        let Some((times, rest)) = parse_stamp(line) else { continue };
+        let cleaned = strip_inline_lrc_tags(rest);
+        let raw_empty = cleaned.is_empty();
+        let trimmed = cleaned.trim().to_string();
+        for t in times {
+            tagged.push((t, trimmed.clone(), raw_empty));
+        }
+    }
+    tagged.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out = Vec::new();
-    for (i, (from, rest)) in tagged.iter().enumerate() {
-        if rest.is_empty() {
+    for (i, (from, rest, raw_empty)) in tagged.iter().enumerate() {
+        if *raw_empty {
             continue;
         }
-        out.push(SyncLine { from: *from, to: tagged.get(i + 1).map(|n| n.0), text: rest.trim().to_string() });
+        out.push(SyncLine { from: *from, to: tagged.get(i + 1).map(|n| n.0), text: rest.clone() });
     }
     out
 }

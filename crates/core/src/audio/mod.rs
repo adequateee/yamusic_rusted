@@ -6,6 +6,7 @@ pub mod decode;
 pub mod eq;
 pub mod fade;
 pub mod flac;
+pub mod meter;
 pub mod output;
 pub mod stem_types;
 #[cfg(feature = "stems")]

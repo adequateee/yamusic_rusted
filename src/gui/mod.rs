@@ -7,6 +7,7 @@ mod callbacks;
 mod covers;
 mod fullscreen;
 mod keys;
+mod kinetic;
 mod menus;
 mod modals;
 mod nav;
@@ -51,6 +52,8 @@ struct Ctx {
     discord: Arc<crate::discord::Discord>,
     images: Images,
     tracks: Rc<VecModel<TrackItem>>,
+    kinetic_words: Rc<VecModel<KineticWord>>,
+    kinetic_prev_words: Rc<VecModel<KineticWord>>,
     st: RefCell<State>,
 }
 
@@ -325,6 +328,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     if assets.is_none() {
         log("шрифты и иконки недоступны — нет ни оригинала, ни сети, пробуем ещё в фоне");
     }
+    crate::sprites::register_kinetic_fonts();
 
     let ui = AppWindow::new()?;
     ui.global::<Theme>().set_dark(true);
@@ -356,8 +360,12 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     }
 
     let tracks = Rc::new(VecModel::<TrackItem>::default());
+    let kinetic_words = Rc::new(VecModel::<KineticWord>::default());
+    let kinetic_prev_words = Rc::new(VecModel::<KineticWord>::default());
     let app = ui.global::<App>();
     app.set_tracks(ModelRc::from(tracks.clone()));
+    app.set_kinetic_words(ModelRc::from(kinetic_words.clone()));
+    app.set_kinetic_prev_words(ModelRc::from(kinetic_prev_words.clone()));
     app.set_version(concat!("v", env!("CARGO_PKG_VERSION"), " (Kitsune)").into());
     app.set_app_name(env!("APP_NAME").into());
     app.set_theme_mode(cfg.theme.clone().into());
@@ -387,6 +395,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_show_wave_switch_btn(cfg.show_wave_switch_btn);
     yamusic_core::data::images::set_disk_cache(cfg.cover_disk_cache);
     app.set_cover_disk_cache(cfg.cover_disk_cache);
+    app.set_lyrics_kinetic(cfg.lyrics_kinetic);
     keys::init(&app, &cfg.hotkeys);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);
@@ -418,6 +427,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         discord,
         images: Images::new(lite),
         tracks,
+        kinetic_words,
+        kinetic_prev_words,
         st: RefCell::new(State {
             cfg,
             dark,
@@ -479,6 +490,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             lyrics_track: None,
             lyrics: Vec::new(),
             lyrics_static: false,
+            lyrics_offset: 0.0,
+            kinetic: kinetic::KineticEngine::new(),
             lyric_target: -1,
             lyrics_wheel_timer: None,
             lyrics_mouse_timer: None,
@@ -496,6 +509,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         }),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
+    ctx.sync_kinetic_cfg();
     app.set_vk_logged_out(ctx.st.borrow().cfg.vk_token.is_none());
     if let Some(name) = ctx.st.borrow().cfg.vk_name.clone() {
         app.set_vk_login(name.into());
@@ -993,6 +1007,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         use slint::winit_030::EventResult;
         use winit::event::{ElementState, MouseButton, WindowEvent};
         match ev {
+            WindowEvent::RedrawRequested => {
+                with_ctx(|c| c.on_redraw_kinetic());
+                EventResult::Propagate
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(_w.scale_factor() as f64);
                 let p = slint::LogicalPosition::new(p.x, p.y);
@@ -1138,6 +1156,17 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             let app = ui.global::<App>();
             if !app.get_window_hidden() && app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing() {
                 c.update_lyric_current(c.player.state().position);
+            }
+        })
+    });
+    // Страховочный тик кинетики (основной рендер идёт по VSync на RedrawRequested до 240 Гц).
+    let kinetic_tick = Timer::default();
+    kinetic_tick.start(TimerMode::Repeated, Duration::from_millis(100), || {
+        with_ctx(|c| {
+            let ui = c.ui();
+            let app = ui.global::<App>();
+            if !app.get_window_hidden() && app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_lyrics_kinetic() && !app.get_motion() {
+                c.update_kinetic();
             }
         })
     });

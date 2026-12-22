@@ -23,6 +23,7 @@ api/               клиент и модели Яндекс Музыки
   ynison.rs        синхронизация состояния, поиск устройств и перевод воспроизведения через Ynison
   ynison/          постоянная WebSocket-сессия Ynison (session.rs и тесты)
   links.rs         ссылки на music.yandex.ru и HTML-код плеера для вставки
+  lrclib.rs        автоматический фолбэк синхронных LRC-текстов через lrclib.net
   target.rs        ключи страниц: album:ID, artist:ID, playlist:UID:KIND
 vk_api/            клиент VK Музыки
   mod.rs           HTTP-вызовы, аудиозаписи, плейлисты, поиск, VK Микс и тесты
@@ -34,6 +35,7 @@ audio/             звуковой тракт и DSP
   ahead.rs         чтение и ресемплинг наперёд (rubato 5.1)
   eq.rs            10-полосный эквалайзер
   fade.rs          стерео-выровненные затухания и кроссфейд
+  meter.rs         lock-free детектор энергии, баса и ударов бита в реальном времени
   output.rs        вывод на аудиоустройство и TAP для визуализации
   analyze.rs       локальный анализ BPM, тональности (Krumhansl-Schmuckler) и хромаграммы
   stft.rs          STFT/iSTFT на realfft для разделения на стемы
@@ -93,7 +95,11 @@ gui/               связь Slint с ядром
   shell.rs         окно, масштаб, тема, glass, иконки, трей, медиапанель, обновления
   nav.rs           переходы между страницами и история
   player_ui.rs     синхронизация плеера, стемов, анализатора, очереди, EQ и скачивания
-  fullscreen.rs    полноэкранный плеер и синхронный текст
+  fullscreen.rs    полноэкранный плеер, синхронный текст и управление смещением таймингов
+  kinetic/         нативный движок кинетической типографики (VSync до 240 Гц, 6 режимов камеры)
+    mod.rs         интерполированные часы, камера, вспышки, кадр и тесты
+    layouts.rs     38 процедурных типографических композиций и подбор шрифтов
+    transitions.rs 22 стиля входа слов и ухода предыдущей строки
   menus.rs         контекстные меню
   modals.rs        авторизация (Яндекс и VK), переключение источника, настройки и профиль
   album_about.rs, keys.rs, playlist_cards.rs, scroll_memory.rs, track_about.rs, track_card.rs
@@ -101,7 +107,8 @@ gui/               связь Slint с ядром
 i18n.rs            переводы интерфейса (ru, en, uz, kk)
 sprites.rs         спрайт иконок и шрифты для Slint поверх data::assets
 yandex_id.rs       окно входа через Яндекс ID
-ui/                разметка Slint (models.slint, state.slint, theme.slint, popups.slint, stems_popup.slint, playerbar.slint и др.)
+ui/                разметка Slint (models.slint, state.slint, theme.slint, popups.slint, stems_popup.slint, kinetic.slint, kinetic_settings.slint, playerbar.slint и др.)
+assets/fonts/      встроенные OFL-шрифты кинетики с кириллицей (KineticOutline, KineticDisplay, KineticSerifOutline)
 ```
 
 ## Android: `android/src` и `android/java`

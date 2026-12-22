@@ -2,6 +2,8 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
+import { KineticLyrics } from "kinetic.slint";
+import { KineticSettingsPanel } from "kinetic_settings.slint";
 import { T, App, TrackItem } from "state.slint";
 
 component RoundButton inherits Rectangle {
@@ -191,7 +193,7 @@ component Poster inherits Rectangle {
                 x: 168px;
                 y: 320px;
                 icon: Icons.lyrics-m;
-                enabled: App.has-lyrics;
+                enabled: App.has-track;
                 ink: App.fs-mode == 2 ? #ffffff : #ffffff80;
                 clicked => { App.fs-mode = App.fs-mode == 2 ? 0 : 2; }
             }
@@ -523,13 +525,18 @@ export component FullscreenPlayer inherits Rectangle {
         ? (App.glass-gradient ? App.tint.with-alpha(0.78) : Theme.background-color-primary-enabled-content.with-alpha(0.78))
         : App.tint;
     property <bool> side: App.fs-mode != 0;
+    property <bool> kinetic-full: App.fs-mode == 2 && App.lyrics-kinetic && App.lyrics-kinetic-full;
     property <length> py: (self.height - 510px) / 2;
 
     FocusScope {
         init => { self.focus(); }
         key-pressed(e) => {
             if e.text == Key.Escape {
-                App.fullscreen = false;
+                if App.kinetic-settings-open {
+                    App.kinetic-settings-open = false;
+                } else {
+                    App.fullscreen = false;
+                }
                 return accept;
             }
             reject
@@ -542,7 +549,20 @@ export component FullscreenPlayer inherits Rectangle {
         changed mouse-y => { if App.fs-mode == 2 { App.lyrics-mouse(); } }
     }
 
+    // Кинетика рисуется на ВСЁ окно позади обложки: свечение и вспышки бесшовные,
+    // а текстовая сцена в половинном режиме смещается вправо без обрезки по середине.
+    if App.fs-mode == 2 && App.lyrics-kinetic: KineticLyrics {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        split-mode: !root.kinetic-full;
+        window-height: root.height;
+        window-width: root.width;
+    }
+
     Poster {
+        visible: !root.kinetic-full;
         x: side ? root.width / 4 - 200px : (root.width - 400px) / 2;
         y: py;
         animate x { duration: App.motion ? 800ms : 0ms; easing: ease-in-out; }
@@ -608,14 +628,270 @@ export component FullscreenPlayer inherits Rectangle {
         }
     }
 
-    // Текст песни справа от обложки, как SyncLyrics оригинала.
-    if App.fs-mode == 2: SyncLyrics {
+    // Текст песни справа от обложки: классическая лента.
+    if App.fs-mode == 2 && !App.lyrics-kinetic: SyncLyrics {
         x: root.width / 2 - 44px;
         y: 0;
         width: root.width / 2;
         height: root.height * 0.91;
         window-height: root.height;
         window-width: root.width;
+    }
+
+    // Компактная плашка текущего трека внизу слева, когда кинетика развёрнута на всё окно.
+    if root.kinetic-full: Rectangle {
+        x: 32px;
+        y: root.height - 84px;
+        width: min(360px, root.width - 340px);
+        height: 56px;
+        border-radius: 28px;
+        background: #00000059;
+        border-width: 1px;
+        border-color: #ffffff1f;
+        Cover {
+            x: 8px;
+            y: 8px;
+            width: 40px;
+            height: 40px;
+            radius: 20px;
+            source: App.cover;
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.lyrics-kinetic-full = false; }
+            }
+        }
+        Label {
+            x: 58px;
+            y: 10px;
+            width: parent.width - 110px;
+            text: App.title;
+            overflow: elide;
+            font-size: Theme.font-size-label-m;
+            font-weight: 600;
+            color: #ffffff;
+        }
+        Label {
+            x: 58px;
+            y: 29px;
+            width: parent.width - 110px;
+            text: App.artists;
+            overflow: elide;
+            font-size: Theme.font-size-label-s;
+            font-weight: 500;
+            color: #ffffff80;
+        }
+        Rectangle {
+            x: parent.width - 46px;
+            y: 10px;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: mini-play-ta.has-hover ? #ffffff33 : #ffffff1a;
+            Icon {
+                source: App.playing ? Icons.pause-filled-xs : Icons.play-filled-xs;
+                size: 20px;
+                colorize: #ffffff;
+            }
+            mini-play-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.play-pause(); }
+            }
+        }
+    }
+
+    // Переключатель «Лента | Кинетика» и кнопка полной сцены слева от кнопки закрытия.
+    if App.fs-mode == 2: HorizontalLayout {
+        width: self.preferred-width;
+        x: root.width - 93px - 12px - self.width;
+        y: 51px;
+        height: 36px;
+        spacing: 8px;
+        Rectangle {
+            width: mode-row.preferred-width + 8px;
+            height: 36px;
+            border-radius: 18px;
+            background: #ffffff14;
+            border-width: 1px;
+            border-color: #ffffff1f;
+            mode-row := HorizontalLayout {
+                x: 4px;
+                y: 4px;
+                height: 28px;
+                spacing: 4px;
+                Rectangle {
+                    width: tape-lbl.preferred-width + 20px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: !App.lyrics-kinetic ? #ffffff2e : (tape-ta.has-hover ? #ffffff18 : transparent);
+                    tape-lbl := Text {
+                        text: T.t("Лента");
+                        font-size: Theme.font-size-label-s;
+                        font-weight: !App.lyrics-kinetic ? 600 : 500;
+                        color: !App.lyrics-kinetic ? #ffffff : #ffffff99;
+                    }
+                    tape-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            if App.lyrics-kinetic {
+                                App.toggle-lyrics-kinetic();
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    width: kin-lbl.preferred-width + 20px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: App.lyrics-kinetic ? #ffffff2e : (kin-ta.has-hover ? #ffffff18 : transparent);
+                    kin-lbl := Text {
+                        text: T.t("Кинетика");
+                        font-size: Theme.font-size-label-s;
+                        font-weight: App.lyrics-kinetic ? 600 : 500;
+                        color: App.lyrics-kinetic ? #ffffff : #ffffff99;
+                    }
+                    kin-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            if !App.lyrics-kinetic {
+                                App.toggle-lyrics-kinetic();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if App.lyrics-kinetic: Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: App.kinetic-settings-open ? #ffffff33 : (kset-ta.has-hover ? #ffffff26 : #ffffff14);
+            border-width: 1px;
+            border-color: #ffffff1f;
+            Icon {
+                source: Icons.settings;
+                size: 18px;
+                colorize: App.kinetic-settings-open ? #ffffff : #ffffffb3;
+            }
+            kset-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.kinetic-settings-open = !App.kinetic-settings-open; }
+            }
+        }
+        if App.lyrics-kinetic: Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: App.lyrics-kinetic-full ? #ffffff33 : (full-ta.has-hover ? #ffffff26 : #ffffff14);
+            border-width: 1px;
+            border-color: #ffffff1f;
+            Icon {
+                source: Icons.fullscreen;
+                size: 18px;
+                colorize: App.lyrics-kinetic-full ? #ffffff : #ffffffb3;
+            }
+            full-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.lyrics-kinetic-full = !App.lyrics-kinetic-full; }
+            }
+        }
+    }
+
+    // Затемнённый перехват кликов мимо открытой панели настроек кинетики.
+    if App.fs-mode == 2 && App.lyrics-kinetic && App.kinetic-settings-open: TouchArea {
+        clicked => { App.kinetic-settings-open = false; }
+    }
+    if App.fs-mode == 2 && App.lyrics-kinetic && App.kinetic-settings-open: KineticSettingsPanel {
+        x: root.width - self.width - 32px;
+        y: 100px;
+        height: min(640px, root.height - 178px);
+    }
+
+    // Компактная панель смещения тайминга и перезагрузки текста внизу справа.
+    if App.fs-mode == 2 && !App.lyrics-loading: HorizontalLayout {
+        width: self.preferred-width;
+        x: root.width - 36px - self.width;
+        y: root.height - 62px;
+        height: 32px;
+        spacing: 6px;
+        if App.lyrics-synced: Rectangle {
+            width: off-row.preferred-width + 8px;
+            height: 32px;
+            border-radius: 16px;
+            background: #0000004d;
+            border-width: 1px;
+            border-color: #ffffff1a;
+            off-row := HorizontalLayout {
+                x: 4px;
+                y: 2px;
+                height: 28px;
+                spacing: 2px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: minus-ta.has-hover ? #ffffff22 : transparent;
+                    Text {
+                        text: "-";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: #ffffffcc;
+                    }
+                    minus-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { App.lyrics-offset-nudge(-0.1); }
+                    }
+                }
+                Rectangle {
+                    width: off-lbl.preferred-width + 12px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: rst-ta.has-hover ? #ffffff1a : transparent;
+                    off-lbl := Text {
+                        text: App.lyrics-offset-label;
+                        font-size: Theme.font-size-label-s;
+                        font-weight: 500;
+                        color: #ffffffb3;
+                    }
+                    rst-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { App.lyrics-offset-nudge(0.0); }
+                    }
+                }
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: plus-ta.has-hover ? #ffffff22 : transparent;
+                    Text {
+                        text: "+";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: #ffffffcc;
+                    }
+                    plus-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { App.lyrics-offset-nudge(0.1); }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: rel-ta.has-hover ? #ffffff29 : #0000004d;
+            border-width: 1px;
+            border-color: #ffffff1a;
+            Icon {
+                source: Icons.repeat-small;
+                size: 16px;
+                colorize: #ffffffcc;
+            }
+            rel-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.lyrics-reload(); }
+            }
+        }
     }
 
     Rectangle {

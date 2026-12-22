@@ -99,6 +99,9 @@ pub(super) struct State {
     pub(super) lyrics: Vec<crate::api::SyncLine>,
     /// Текст без меток времени: все строки видны, прокрутка свободная.
     pub(super) lyrics_static: bool,
+    /// Пользовательское смещение синхронных субтитров для текущего трека, секунды.
+    pub(super) lyrics_offset: f32,
+    pub(super) kinetic: kinetic::KineticEngine,
     pub(super) lyric_target: i32,
     pub(super) lyrics_wheel_timer: Option<Timer>,
     pub(super) lyrics_mouse_timer: Option<Timer>,

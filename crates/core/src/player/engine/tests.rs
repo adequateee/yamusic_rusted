@@ -219,6 +219,7 @@ fn seek_keeps_latest_position_until_audio_acknowledges_it() {
         likes: e.likes.clone(),
         dislikes: e.dislikes.clone(),
         eq: e.eq.clone(),
+        meter: e.meter.clone(),
         _guard: Arc::new(ShutdownGuard(tx)),
     };
     e.loaded = true;

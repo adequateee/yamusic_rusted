@@ -1,8 +1,8 @@
 // Общее состояние интерфейса (глобал App) и переводы (T).
 // Rust пишет сюда данные и подписывается на колбэки.
 
-import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, SearchHistoryRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem } from "models.slint";
-export { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, SearchHistoryRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem }
+import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, SearchHistoryRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, KineticWord, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem } from "models.slint";
+export { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, SearchHistoryRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, KineticWord, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem }
 
 // Перевод: русская строка → строка выбранного языка (словари оригинала, см. src/i18n.rs).
 // Чтение `lang` внутри t() привязывает текст к языку: при смене он пересчитывается.
@@ -262,6 +262,56 @@ export global App {
     in property <bool> lyrics-upper;
     callback lyrics-wheel();
     callback lyrics-mouse();
+    // Кинетический режим текста песен, полноширинная сцена, смещение таймингов, настройки и пульс звука.
+    in-out property <bool> lyrics-kinetic;
+    in-out property <bool> lyrics-kinetic-full;
+    in-out property <bool> kinetic-settings-open;
+    in property <bool> lyrics-synced;
+    in property <string> lyrics-offset-label: "0.0 с";
+    in property <[KineticWord]> kinetic-words;
+    in property <[KineticWord]> kinetic-prev-words;
+    in property <string> kinetic-next-line;
+    in property <string> kinetic-adlib;
+    in property <string> kinetic-ghost-text;
+    in property <float> kinetic-ghost-alpha;
+    in property <float> kinetic-ghost-offset;
+    in property <int> kinetic-ghost-font: 1;
+    in property <bool> kinetic-running;
+    in property <float> kinetic-cam-x;
+    in property <float> kinetic-cam-y;
+    in property <float> kinetic-cam-scale: 1;
+    in property <float> kinetic-cam-rot;
+    in property <float> audio-beat;
+    in property <float> audio-energy;
+    in property <float> kinetic-flash;
+    in property <string> kinetic-active-badge;
+    in property <int> kinetic-preset;
+    in property <int> kinetic-layout-mode: -1;
+    in property <string> kinetic-layout-label: "Авто (все 38)";
+    in property <int> kinetic-transition-mode: -1;
+    in property <string> kinetic-transition-label: "Микс (все 22)";
+    in property <int> kinetic-camera-mode;
+    in property <float> kinetic-camera-amount: 1;
+    in property <float> kinetic-reactivity: 1;
+    in property <int> kinetic-font-style: 6;
+    in property <bool> kinetic-outline-accents: true;
+    in property <int> kinetic-palette;
+    in property <float> kinetic-font-scale: 1;
+    in property <float> kinetic-speed: 1;
+    in property <bool> kinetic-glow: true;
+    in property <bool> kinetic-flashes: true;
+    in property <bool> kinetic-show-next: true;
+    in property <int> kinetic-fps-mode;
+    callback toggle-lyrics-kinetic();
+    callback lyrics-offset-nudge(float);
+    callback lyrics-reload();
+    callback kinetic-set-preset(int);
+    callback kinetic-step-layout(int);
+    callback kinetic-step-transition(int);
+    callback kinetic-set-int(string, int);
+    callback kinetic-set-float(string, float);
+    callback kinetic-set-bool(string, bool);
+    callback kinetic-reset-settings();
 
     // Всплывающие окна: меню трека и громкость.
     in-out property <bool> menu-open;

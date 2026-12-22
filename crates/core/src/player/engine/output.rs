@@ -9,6 +9,7 @@ use crate::audio::ahead::Ahead;
 use crate::audio::decode::Decoded;
 use crate::audio::eq::Eq;
 use crate::audio::fade::Fade;
+use crate::audio::meter::MeterSource;
 use crate::audio::output::Output;
 use crate::audio::stream::ReaderControl;
 use crate::config::log;
@@ -122,6 +123,7 @@ impl Engine {
         self.cancel_fading();
         self.audio = None;
         self.fading = None;
+        self.meter.reset();
     }
 
     pub(super) fn live_sink(&mut self) -> Option<&Sink> {
@@ -213,7 +215,8 @@ impl Engine {
         self.fade_out = Arc::default();
         let rate = self.audio.as_ref().map_or_else(|| src.sample_rate(), |(out, _)| out.sample_rate());
         let eq = Eq::new(src, self.eq.clone());
-        Fade::new(Ahead::new_with_ahead(eq, rate, control, ahead), fade_in, self.fade_out.clone())
+        let fade = Fade::new(Ahead::new_with_ahead(eq, rate, control, ahead), fade_in, self.fade_out.clone());
+        MeterSource::new(fade, self.meter.clone())
     }
 
     pub(super) fn crossfade_due(&self) -> bool {
@@ -423,6 +426,7 @@ impl Engine {
         }
         self.loaded = false;
         self.held_pos = None;
+        self.meter.reset();
     }
 
     /// Закрыть звуковую карту на паузе/остановке, чтобы не держать устройство и не мешать сну.

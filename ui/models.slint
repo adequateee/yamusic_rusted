@@ -182,6 +182,20 @@ export struct LyricLine {
     time: float,
 }
 
+export struct KineticWord {
+    text: string,
+    x: float,
+    y: float,
+    rot: float,
+    scale: float,
+    alpha: float,
+    hot: float,
+    role: int,
+    font: int,
+    // Декор: 0 — нет, 1 — цветная плашка-маркер, 2 — контурная рамка, 3 — акцентное подчёркивание.
+    deco: int,
+}
+
 export struct MenuEntry {
     id: string,
     text: string,

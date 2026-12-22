@@ -192,17 +192,31 @@ pub(super) fn register_extra(app: &App) {
     });
     app.on_seek_lyric(|i| {
         with_ctx(|c| {
-            let t = c.st.borrow().lyrics.get(i.max(0) as usize).map(|l| l.from);
+            let (t, offset) = {
+                let st = c.st.borrow();
+                (st.lyrics.get(i.max(0) as usize).map(|l| l.from), st.lyrics_offset)
+            };
             if let Some(t) = t.filter(|t| *t >= 0.0) {
-                c.player.send(Cmd::Seek(t + 0.01));
+                let target = (t - offset + 0.01).max(0.0);
+                c.player.send(Cmd::Seek(target));
                 c.st.borrow_mut().lyrics_wheel_timer = None;
                 c.ui().global::<App>().set_lyrics_scrolled(false);
-                c.update_lyric_current(t + 0.01);
+                c.update_lyric_current(target);
             }
         })
     });
     app.on_lyrics_wheel(|| with_ctx(|c| c.lyrics_wheel()));
     app.on_lyrics_mouse(|| with_ctx(|c| c.lyrics_mouse()));
+    app.on_toggle_lyrics_kinetic(|| with_ctx(|c| c.toggle_lyrics_kinetic()));
+    app.on_lyrics_offset_nudge(|delta| with_ctx(|c| c.nudge_lyrics_offset(delta)));
+    app.on_lyrics_reload(|| with_ctx(|c| c.reload_lyrics()));
+    app.on_kinetic_set_preset(|p| with_ctx(|c| c.kinetic_set_preset(p)));
+    app.on_kinetic_step_layout(|d| with_ctx(|c| c.kinetic_step_layout(d)));
+    app.on_kinetic_step_transition(|d| with_ctx(|c| c.kinetic_step_transition(d)));
+    app.on_kinetic_set_int(|k, v| with_ctx(|c| c.kinetic_set_int(k.as_str(), v)));
+    app.on_kinetic_set_float(|k, v| with_ctx(|c| c.kinetic_set_float(k.as_str(), v)));
+    app.on_kinetic_set_bool(|k, v| with_ctx(|c| c.kinetic_set_bool(k.as_str(), v)));
+    app.on_kinetic_reset_settings(|| with_ctx(|c| c.kinetic_reset_settings()));
 
     app.on_search_edited(|text| {
         with_ctx(|c| {

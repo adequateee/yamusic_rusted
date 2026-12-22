@@ -195,7 +195,7 @@ fn fetch(api: &Api, vk: Option<&VkApi>, uid: &str, key: &str) -> Res<Data> {
             }))
         }
         "playlists" => api.playlists(uid).map(Data::Playlists),
-        "lyrics" => api.lyrics(arg).map(Data::Lyrics),
+        "lyrics" => fetch_yandex_lyrics(api, arg).map(Data::Lyrics),
         "collection" => api.collection(uid).map(Data::Collection),
         "history" => crate::api::history::load(api).map(Data::History),
         "skeleton" => {
@@ -300,20 +300,63 @@ fn fetch_vk(api: &Api, vk: Option<&VkApi>, key: &str) -> Res<Data> {
             Ok(Data::SearchLanding(SearchLanding { sections, ..Default::default() }))
         }
         "lyrics" => {
+            let mut plain_fallback: Option<Lyrics> = None;
             if let Ok(l) = vk.lyrics(arg) {
-                if !l.synced.is_empty() || !l.text.is_empty() {
+                if !l.synced.is_empty() {
                     return Ok(Data::Lyrics(l));
+                }
+                if !l.text.is_empty() {
+                    plain_fallback = Some(l);
                 }
             }
             if let Ok(tr) = vk.track_by_id(arg) {
                 if let Some(ym_l) = lookup_yandex_lyrics(api, &tr.artists, &tr.title) {
-                    return Ok(Data::Lyrics(ym_l));
+                    if !ym_l.synced.is_empty() {
+                        return Ok(Data::Lyrics(ym_l));
+                    }
+                    if plain_fallback.is_none() && !ym_l.text.is_empty() {
+                        plain_fallback = Some(ym_l);
+                    }
+                }
+                if let Some(lrc_l) = crate::api::lrclib::fetch(&tr.artists, &tr.title, tr.duration_ms) {
+                    if !lrc_l.synced.is_empty() {
+                        return Ok(Data::Lyrics(lrc_l));
+                    }
+                    if plain_fallback.is_none() && !lrc_l.text.is_empty() {
+                        plain_fallback = Some(lrc_l);
+                    }
                 }
             }
-            Ok(Data::Lyrics(Lyrics::default()))
+            Ok(Data::Lyrics(plain_fallback.unwrap_or_default()))
         }
         _ => Err(format!("неизвестный VK-ключ {key}")),
     }
+}
+
+fn fetch_yandex_lyrics(api: &Api, track_id: &str) -> Res<Lyrics> {
+    let ym = api.lyrics(track_id);
+    if let Ok(l) = &ym {
+        if !l.synced.is_empty() {
+            return Ok(l.clone());
+        }
+    }
+    let plain_ym = ym.as_ref().ok().filter(|l| !l.text.is_empty()).cloned();
+    if let Ok(tracks) = api.tracks(&[track_id.to_string()]) {
+        if let Some(tr) = tracks.first() {
+            if let Some(lrc) = crate::api::lrclib::fetch(&tr.artists, &tr.title, tr.duration_ms) {
+                if !lrc.synced.is_empty() {
+                    return Ok(lrc);
+                }
+                if plain_ym.is_none() && !lrc.text.is_empty() {
+                    return Ok(lrc);
+                }
+            }
+        }
+    }
+    if let Some(l) = plain_ym {
+        return Ok(l);
+    }
+    Ok(Lyrics::default())
 }
 
 fn norm_text(s: &str) -> String {

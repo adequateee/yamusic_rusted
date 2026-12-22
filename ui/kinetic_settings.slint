@@ -1,0 +1,492 @@
+// Выдвижная стеклянная панель настроек кинетической типографики.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon, Label } from "widgets.slint";
+import { T, App } from "state.slint";
+
+component KinChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    width: txt.preferred-width + 20px;
+    height: 28px;
+    border-radius: 14px;
+    background: active ? #ffffff38 : (ta.has-hover ? #ffffff1f : #ffffff10);
+    border-width: 1px;
+    border-color: active ? #ffffff55 : #ffffff18;
+    txt := Text {
+        text: root.label;
+        font-size: Theme.font-size-label-s;
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? #ffffff : #ffffffb3;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component KinToggle inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled(bool);
+    height: 34px;
+    Label {
+        x: 0;
+        y: (parent.height - self.preferred-height) / 2;
+        width: parent.width - 52px;
+        text: root.label;
+        overflow: elide;
+        font-size: Theme.font-size-label-m;
+        font-weight: 500;
+        color: #ffffffd9;
+    }
+    Rectangle {
+        x: parent.width - 42px;
+        y: (parent.height - 24px) / 2;
+        width: 42px;
+        height: 24px;
+        border-radius: 12px;
+        background: root.checked ? Theme.controls-color-primary-default-enabled : #ffffff24;
+        animate background { duration: App.motion ? 140ms : 0ms; }
+        Rectangle {
+            x: root.checked ? 20px : 2px;
+            y: 2px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: root.checked ? #111111 : #ffffff;
+            animate x { duration: App.motion ? 140ms : 0ms; easing: ease-out; }
+        }
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+component KinSlider inherits Rectangle {
+    in property <string> label;
+    in property <float> value;
+    in property <float> min-val: 0;
+    in property <float> max-val: 2;
+    in property <string> display;
+    callback changed-val(float);
+    height: 46px;
+    property <float> ratio: clamp((value - min-val) / max(0.001, max-val - min-val), 0, 1);
+
+    Label {
+        x: 0;
+        y: 0;
+        text: root.label;
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: #ffffffb3;
+    }
+    Label {
+        x: parent.width - self.preferred-width;
+        y: 0;
+        text: root.display;
+        font-size: Theme.font-size-label-s;
+        font-weight: 600;
+        color: #ffffffe6;
+    }
+    Rectangle {
+        x: 0;
+        y: 26px;
+        width: parent.width;
+        height: 6px;
+        border-radius: 3px;
+        background: #ffffff24;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.ratio;
+            height: parent.height;
+            border-radius: 3px;
+            background: Theme.controls-color-primary-default-enabled;
+        }
+        Rectangle {
+            x: clamp(parent.width * root.ratio - 7px, 0px, parent.width - 14px);
+            y: -4px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: #ffffff;
+        }
+    }
+    ta := TouchArea {
+        y: 16px;
+        height: 26px;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.changed-val(root.min-val + clamp(self.mouse-x / max(1px, self.width), 0, 1) * (root.max-val - root.min-val));
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.changed-val(root.min-val + clamp(self.mouse-x / max(1px, self.width), 0, 1) * (root.max-val - root.min-val));
+            }
+        }
+    }
+}
+
+component KinStepper inherits Rectangle {
+    in property <string> label;
+    in property <string> value-text;
+    callback prev;
+    callback next;
+    callback reset;
+    height: 58px;
+
+    Label {
+        x: 0;
+        y: 0;
+        text: root.label;
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: #ffffffb3;
+    }
+    Rectangle {
+        x: 0;
+        y: 22px;
+        width: parent.width;
+        height: 34px;
+        border-radius: 17px;
+        background: #ffffff12;
+        border-width: 1px;
+        border-color: #ffffff1c;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: p-ta.has-hover ? #ffffff24 : transparent;
+            Icon { source: Icons.arrow-left-small; size: 16px; colorize: #ffffff; }
+            p-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.prev(); }
+            }
+        }
+        Rectangle {
+            x: 36px;
+            y: 2px;
+            width: parent.width - 72px;
+            height: 30px;
+            border-radius: 15px;
+            background: r-ta.has-hover ? #ffffff14 : transparent;
+            Label {
+                width: parent.width - 8px;
+                x: 4px;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                overflow: elide;
+                text: root.value-text;
+                font-size: Theme.font-size-label-s;
+                font-weight: 600;
+                color: #ffffff;
+            }
+            r-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.reset(); }
+            }
+        }
+        Rectangle {
+            x: parent.width - 32px;
+            y: 2px;
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: n-ta.has-hover ? #ffffff24 : transparent;
+            Icon { source: Icons.arrow-right-small; size: 16px; colorize: #ffffff; }
+            n-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.next(); }
+            }
+        }
+    }
+}
+
+export component KineticSettingsPanel inherits Rectangle {
+    width: 368px;
+    border-radius: 18px;
+    background: #14141aeb;
+    border-width: 1px;
+    border-color: #ffffff22;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000080;
+    clip: true;
+
+    // Перехватываем клики внутри панели, чтобы не закрывалась от фонового TouchArea.
+    TouchArea {}
+
+    // Шапка панели.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 58px;
+        Label {
+            x: 20px;
+            y: 12px;
+            text: T.t("Настройки кинетики");
+            font-family: "YS Music Headline";
+            font-size: Theme.font-size-label-l;
+            font-weight: 700;
+            color: #ffffff;
+        }
+        if App.kinetic-active-badge != "": Label {
+            x: 20px;
+            y: 35px;
+            width: parent.width - 72px;
+            overflow: elide;
+            text: App.kinetic-active-badge;
+            font-size: Theme.font-size-label-xs;
+            font-weight: 500;
+            color: #ffffff73;
+        }
+        Rectangle {
+            x: parent.width - 44px;
+            y: 14px;
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: x-ta.has-hover ? #ffffff24 : #ffffff10;
+            Icon { source: Icons.close-small; size: 16px; colorize: #ffffff; }
+            x-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.kinetic-settings-open = false; }
+            }
+        }
+    }
+
+    Rectangle {
+        x: 20px;
+        y: 58px;
+        width: parent.width - 40px;
+        height: 1px;
+        background: #ffffff18;
+    }
+
+    Flickable {
+        x: 0;
+        y: 62px;
+        width: parent.width;
+        height: parent.height - 62px;
+        content-height: content.preferred-height + 28px;
+        mouse-drag-pan-enabled: false;
+
+        content := VerticalLayout {
+            x: 20px;
+            y: 12px;
+            width: parent.width - 40px;
+            spacing: 14px;
+
+            // Пресеты
+            VerticalLayout {
+                spacing: 8px;
+                Label {
+                    text: T.t("Пресет");
+                    font-size: Theme.font-size-label-s;
+                    font-weight: 500;
+                    color: #ffffffb3;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    KinChip { label: T.t("Баланс"); active: App.kinetic-preset == 0; clicked => { App.kinetic-set-preset(0); } }
+                    KinChip { label: T.t("Драйв"); active: App.kinetic-preset == 1; clicked => { App.kinetic-set-preset(1); } }
+                    KinChip { label: T.t("Кино"); active: App.kinetic-preset == 2; clicked => { App.kinetic-set-preset(2); } }
+                    KinChip { label: T.t("Постер"); active: App.kinetic-preset == 3; clicked => { App.kinetic-set-preset(3); } }
+                    KinChip { label: T.t("Хаос"); active: App.kinetic-preset == 4; clicked => { App.kinetic-set-preset(4); } }
+                }
+            }
+
+            // Композиции (38) и переходы (22)
+            KinStepper {
+                label: T.t("Композиция (38 стилей)");
+                value-text: App.kinetic-layout-label;
+                prev => { App.kinetic-step-layout(-1); }
+                next => { App.kinetic-step-layout(1); }
+                reset => { App.kinetic-step-layout(0); }
+            }
+            KinStepper {
+                label: T.t("Переход (22 стиля)");
+                value-text: App.kinetic-transition-label;
+                prev => { App.kinetic-step-transition(-1); }
+                next => { App.kinetic-step-transition(1); }
+                reset => { App.kinetic-step-transition(0); }
+            }
+
+            // Шрифты и контур
+            VerticalLayout {
+                spacing: 8px;
+                Label {
+                    text: T.t("Шрифт");
+                    font-size: Theme.font-size-label-s;
+                    font-weight: 500;
+                    color: #ffffffb3;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    KinChip { label: T.t("Микс"); active: App.kinetic-font-style == 6; clicked => { App.kinetic-set-int("font", 6); } }
+                    KinChip { label: T.t("Контур"); active: App.kinetic-font-style == 1; clicked => { App.kinetic-set-int("font", 1); } }
+                    KinChip { label: T.t("Глянец"); active: App.kinetic-font-style == 2; clicked => { App.kinetic-set-int("font", 2); } }
+                    KinChip { label: T.t("Постер"); active: App.kinetic-font-style == 3; clicked => { App.kinetic-set-int("font", 3); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    KinChip { label: "YS Headline"; active: App.kinetic-font-style == 0; clicked => { App.kinetic-set-int("font", 0); } }
+                    KinChip { label: T.t("Антиква"); active: App.kinetic-font-style == 4; clicked => { App.kinetic-set-int("font", 4); } }
+                    KinChip { label: T.t("Моно"); active: App.kinetic-font-style == 5; clicked => { App.kinetic-set-int("font", 5); } }
+                }
+                KinToggle {
+                    label: T.t("Контурные акценты");
+                    checked: App.kinetic-outline-accents;
+                    toggled(v) => { App.kinetic-set-bool("outline_accents", v); }
+                }
+            }
+
+            // Палитра
+            VerticalLayout {
+                spacing: 8px;
+                Label {
+                    text: T.t("Палитра акцентов");
+                    font-size: Theme.font-size-label-s;
+                    font-weight: 500;
+                    color: #ffffffb3;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    KinChip { label: T.t("Обложка"); active: App.kinetic-palette == 0; clicked => { App.kinetic-set-int("palette", 0); } }
+                    KinChip { label: T.t("Белый"); active: App.kinetic-palette == 1; clicked => { App.kinetic-set-int("palette", 1); } }
+                    KinChip { label: T.t("Неон"); active: App.kinetic-palette == 2; clicked => { App.kinetic-set-int("palette", 2); } }
+                    KinChip { label: T.t("Кислота"); active: App.kinetic-palette == 3; clicked => { App.kinetic-set-int("palette", 3); } }
+                    KinChip { label: T.t("Золото"); active: App.kinetic-palette == 4; clicked => { App.kinetic-set-int("palette", 4); } }
+                }
+            }
+
+            // Камера
+            VerticalLayout {
+                spacing: 8px;
+                Label {
+                    text: T.t("Камера");
+                    font-size: Theme.font-size-label-s;
+                    font-weight: 500;
+                    color: #ffffffb3;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    KinChip { label: T.t("Авто"); active: App.kinetic-camera-mode == 0; clicked => { App.kinetic-set-int("camera", 0); } }
+                    KinChip { label: T.t("Слежение"); active: App.kinetic-camera-mode == 1; clicked => { App.kinetic-set-int("camera", 1); } }
+                    KinChip { label: T.t("Поток"); active: App.kinetic-camera-mode == 2; clicked => { App.kinetic-set-int("camera", 2); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    KinChip { label: T.t("Монтаж"); active: App.kinetic-camera-mode == 3; clicked => { App.kinetic-set-int("camera", 3); } }
+                    KinChip { label: T.t("Лёгкий"); active: App.kinetic-camera-mode == 4; clicked => { App.kinetic-set-int("camera", 4); } }
+                    KinChip { label: T.t("Выкл"); active: App.kinetic-camera-mode == 5; clicked => { App.kinetic-set-int("camera", 5); } }
+                }
+            }
+
+            // Ползунки
+            KinSlider {
+                label: T.t("Сила камеры");
+                value: App.kinetic-camera-amount;
+                min-val: 0;
+                max-val: 2;
+                display: round(App.kinetic-camera-amount * 100) + "%";
+                changed-val(v) => { App.kinetic-set-float("camera_amount", v); }
+            }
+            KinSlider {
+                label: T.t("Реакция на бас");
+                value: App.kinetic-reactivity;
+                min-val: 0;
+                max-val: 2;
+                display: round(App.kinetic-reactivity * 100) + "%";
+                changed-val(v) => { App.kinetic-set-float("reactivity", v); }
+            }
+            KinSlider {
+                label: T.t("Размер шрифта");
+                value: App.kinetic-font-scale;
+                min-val: 0.7;
+                max-val: 1.5;
+                display: round(App.kinetic-font-scale * 100) + "%";
+                changed-val(v) => { App.kinetic-set-float("font_scale", v); }
+            }
+            KinSlider {
+                label: T.t("Скорость анимаций");
+                value: App.kinetic-speed;
+                min-val: 0.6;
+                max-val: 1.6;
+                display: round(App.kinetic-speed * 100) + "%";
+                changed-val(v) => { App.kinetic-set-float("speed", v); }
+            }
+
+            // Переключатели
+            VerticalLayout {
+                spacing: 4px;
+                KinToggle {
+                    label: T.t("Фоновое свечение");
+                    checked: App.kinetic-glow;
+                    toggled(v) => { App.kinetic-set-bool("glow", v); }
+                }
+                KinToggle {
+                    label: T.t("Световые вспышки на басах");
+                    checked: App.kinetic-flashes;
+                    toggled(v) => { App.kinetic-set-bool("flashes", v); }
+                }
+                KinToggle {
+                    label: T.t("Превью следующей строки");
+                    checked: App.kinetic-show-next;
+                    toggled(v) => { App.kinetic-set-bool("show_next", v); }
+                }
+            }
+
+            // Частота кадров (VSync до 240 Гц / 120 / 60)
+            VerticalLayout {
+                spacing: 8px;
+                Label {
+                    text: T.t("Частота кадров");
+                    font-size: Theme.font-size-label-s;
+                    font-weight: 500;
+                    color: #ffffffb3;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    KinChip { label: T.t("Авто (VSync)"); active: App.kinetic-fps-mode == 0; clicked => { App.kinetic-set-int("fps", 0); } }
+                    KinChip { label: "120 FPS"; active: App.kinetic-fps-mode == 1; clicked => { App.kinetic-set-int("fps", 1); } }
+                    KinChip { label: "60 FPS"; active: App.kinetic-fps-mode == 2; clicked => { App.kinetic-set-int("fps", 2); } }
+                }
+            }
+
+            // Сброс
+            Rectangle {
+                height: 36px;
+                border-radius: 18px;
+                background: rst-ta.has-hover ? #ffffff24 : #ffffff12;
+                border-width: 1px;
+                border-color: #ffffff1f;
+                Text {
+                    text: T.t("Сбросить настройки");
+                    font-size: Theme.font-size-label-s;
+                    font-weight: 600;
+                    color: #ffffffcc;
+                }
+                rst-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.kinetic-reset-settings(); }
+                }
+            }
+        }
+    }
+}

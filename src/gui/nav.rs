@@ -174,9 +174,13 @@ impl Ctx {
             self.load_menu_playlists();
         }
         if let Some(tid) = self.st.borrow().track_id.clone() {
-            if crate::vk_api::is_vk_track(&tid) && !self.ui().global::<App>().get_has_lyrics() {
+            if !self.ui().global::<App>().get_has_lyrics() {
                 if let Some(net) = self.st.borrow().net.clone() {
-                    let key = format!("vk:lyrics:{tid}");
+                    let key = if crate::vk_api::is_vk_track(&tid) {
+                        format!("vk:lyrics:{tid}")
+                    } else {
+                        format!("lyrics:{tid}")
+                    };
                     if net.peek(&key).is_some() {
                         if let Some(Ok(data)) = net.get(&key) {
                             if let Data::Lyrics(l) = &*data {

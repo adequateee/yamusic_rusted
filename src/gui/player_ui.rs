@@ -190,9 +190,14 @@ impl Ctx {
             app.set_track_version(t.version.clone().into());
             app.set_track_explicit(t.explicit);
             app.set_has_lyrics(t.lyrics);
-            if crate::vk_api::is_vk_track(&t.id) && !t.lyrics {
+            if !t.lyrics && !t.is_nonmusic() {
                 if let Some(net) = self.st.borrow().net.clone() {
-                    let _ = net.get(&format!("vk:lyrics:{}", t.id));
+                    let key = if crate::vk_api::is_vk_track(&t.id) {
+                        format!("vk:lyrics:{}", t.id)
+                    } else {
+                        format!("lyrics:{}", t.id)
+                    };
+                    let _ = net.get(&key);
                 }
             }
             if let Some(c) = t.color {

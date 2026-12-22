@@ -63,6 +63,7 @@ pub(super) struct Engine {
     pub(super) dislikes: Likes,
     notify: Notify,
     eq: Arc<EqParams>,
+    pub(super) meter: Arc<crate::audio::meter::AudioMeter>,
     audio: Option<(Output, Sink)>,
     playback_ctrl: Option<Arc<ReaderControl>>,
     fade_out: Arc<FadeOut>,
@@ -149,6 +150,7 @@ impl Engine {
             dislikes: Default::default(),
             notify,
             eq,
+            meter: Arc::new(crate::audio::meter::AudioMeter::new()),
             audio: None,
             playback_ctrl: None,
             #[cfg(windows)]

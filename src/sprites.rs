@@ -5,6 +5,19 @@ use std::collections::HashMap;
 use yamusic_core::config::log;
 use yamusic_core::data::assets::{woff_to_sfnt, Source, FONTS};
 
+/// Зарегистрировать встроенные OFL-шрифты кинетики (контурные и постерный с полной кириллицей).
+pub fn register_kinetic_fonts() {
+    use slint::fontique_012::fontique;
+    const KINETIC_OUTLINE: &[u8] = include_bytes!("../assets/fonts/KineticOutline-Regular.ttf");
+    const KINETIC_DISPLAY: &[u8] = include_bytes!("../assets/fonts/KineticDisplay-Regular.ttf");
+    const KINETIC_SERIF_OUTLINE: &[u8] = include_bytes!("../assets/fonts/KineticSerifOutline-Regular.ttf");
+
+    let mut collection = slint::fontique_012::shared_collection();
+    for bytes in [KINETIC_OUTLINE, KINETIC_DISPLAY, KINETIC_SERIF_OUTLINE] {
+        collection.register_fonts(fontique::Blob::new(std::sync::Arc::new(bytes.to_vec())), None);
+    }
+}
+
 /// Зарегистрировать шрифты YS Text в общей коллекции fontique.
 pub fn register_fonts(src: &mut Source) -> bool {
     use slint::fontique_012::fontique;

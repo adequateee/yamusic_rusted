@@ -1,0 +1,389 @@
+// Кинетическая типографика для полноэкранного плеера:
+// 38 композиций, 22 перехода, 6 режимов камеры, полые контурные шрифты (OFL),
+// призрачные эхо-дубли, верхние эдлибы, моушн-декор (плашки/рамки/линии),
+// бесшовный фон на всё окно и VSync до 240 Гц с полной остановкой на паузе.
+
+import { Theme } from "theme.slint";
+import { Label } from "widgets.slint";
+import { T, App, KineticWord } from "state.slint";
+
+component KineticWordItem inherits Rectangle {
+    in property <KineticWord> word;
+    in property <length> stage-w;
+    in property <length> stage-h;
+    in property <length> base-font;
+    in property <color> accent-ink;
+
+    visible: word.alpha > 0.01;
+    property <length> pad-x: word.deco == 1 ? 16px : word.deco == 2 ? 14px : 6px;
+    property <length> pad-y: word.deco == 1 ? 6px : word.deco == 2 ? 6px : 4px;
+    width: txt.preferred-width + pad-x * 2;
+    height: txt.preferred-height + pad-y * 2 + (word.deco == 3 ? 6px : 0px);
+    x: word.x * stage-w - self.width / 2;
+    y: word.y * stage-h - self.height / 2;
+
+    property <string> family: word.font == 1 ? "Kinetic Outline"
+        : word.font == 2 ? "Kinetic Serif Outline"
+        : word.font == 3 ? "Kinetic Display"
+        : word.font == 4 ? "Georgia"
+        : word.font == 5 ? "Consolas"
+        : "YS Music Headline";
+
+    // Прозрачность передаём напрямую в цвет (без opacity на контейнере -> без saveLayer в Skia на 240 Гц).
+    property <color> text-ink: word.deco == 1
+        ? #0e0e12.with-alpha(word.alpha)
+        : word.role == 1
+            ? root.accent-ink.with-alpha(word.alpha)
+            : word.role == 2
+                ? #e6e6e6.with-alpha(word.alpha * 0.72)
+                : #ffffff.with-alpha(word.alpha);
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        transform-rotation: word.rot * 1deg;
+        transform-scale: word.scale;
+
+        // Декор 1: яркая плашка-маркер (Highlighter).
+        if word.deco == 1: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 8px;
+            background: root.accent-ink.with-alpha(word.alpha);
+        }
+
+        // Декор 2: контурная рамка (Boxed).
+        if word.deco == 2: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 6px;
+            border-width: 2px;
+            border-color: root.accent-ink.with-alpha(word.alpha * 0.9);
+            background: transparent;
+        }
+
+        // Декор 3: акцентная линия под словом (Underline).
+        if word.deco == 3: Rectangle {
+            x: root.pad-x;
+            y: parent.height - 5px;
+            width: parent.width - root.pad-x * 2;
+            height: 4px;
+            border-radius: 2px;
+            background: root.accent-ink.with-alpha(word.alpha * 0.92);
+        }
+
+        txt := Text {
+            // Кэшируем глифы после полного проявления (alpha >= 0.99), чтобы во время влёта не пересобирать кэш.
+            cache-rendering-hint: App.motion && word.alpha >= 0.99;
+            x: root.pad-x;
+            y: root.pad-y;
+            text: word.text;
+            font-family: root.family;
+            font-size: root.base-font;
+            font-weight: (word.font == 1 || word.font == 2 || word.font == 3) ? 400 : (word.role == 2 ? 600 : 800);
+            color: root.text-ink;
+        }
+    }
+}
+
+component KineticDots inherits Rectangle {
+    in property <length> window-width;
+    in property <bool> paused;
+    in property <float> beat;
+    in property <color> accent-ink;
+    property <length> dot: max(16px, window-width * 0.013);
+    property <length> gap: max(10px, window-width * 0.007);
+    height: max(42px, window-width * 0.032);
+    for i in 4: Rectangle {
+        property <float> t: paused || !App.motion || App.window-hidden ? 0 : (animation-tick() / 1ms / 1100 - (i + 1) * 0.25);
+        property <float> k: !App.motion ? 0.5 : t < 0 ? 0 : (mod(t, 2) < 1 ? mod(t, 1) : 1 - mod(t, 1));
+        x: (parent.width - 4 * root.dot - 3 * root.gap) / 2 + i * (root.dot + root.gap);
+        y: (parent.height - root.dot) / 2 + root.dot * (0.45 - k);
+        width: root.dot;
+        height: root.dot;
+        border-radius: root.dot / 2;
+        background: root.accent-ink.with-alpha(0.22 + 0.55 * k + 0.20 * root.beat);
+        transform-scale: 1 + 0.28 * (1 - abs(2 * k - 1)) + root.beat * 0.18;
+    }
+}
+
+export component KineticLyrics inherits Rectangle {
+    in property <length> window-width;
+    in property <length> window-height;
+    // true — обложка слева, текст занимает правую зону без жёсткого шва и обрезки;
+    // false — полная сцена на всю ширину окна.
+    in property <bool> split-mode: true;
+    clip: true;
+
+    property <length> stage-x: split-mode ? root.width * 0.44 : 0px;
+    property <length> stage-w: split-mode ? root.width * 0.54 : root.width;
+    property <length> base-font: clamp(min(stage-w * 0.068, root.height * 0.092) * App.kinetic-font-scale, 22px, 88px);
+    property <float> beat: App.audio-beat;
+    property <float> energy: App.audio-energy;
+
+    property <color> accent-ink: App.kinetic-palette == 1 ? #ffffff
+        : App.kinetic-palette == 2 ? #5ef2ff
+        : App.kinetic-palette == 3 ? #d8ff3d
+        : App.kinetic-palette == 4 ? #ffd86b
+        : App.accent.mix(#ffffff, 0.48);
+    property <color> glow-ink: App.kinetic-palette == 1 ? #ffffff
+        : App.kinetic-palette == 2 ? #38d9ff
+        : App.kinetic-palette == 3 ? #b8ff1a
+        : App.kinetic-palette == 4 ? #ffb830
+        : App.accent;
+    property <string> ghost-family: App.kinetic-ghost-font == 2 ? "Kinetic Serif Outline" : "Kinetic Outline";
+
+    // VSync-драйвер: работает на родной частоте монитора (до 240 Гц), пока трек играет или затухают переходы.
+    // На паузе `App.kinetic-running` становится false — VSync полностью останавливается (0% CPU/GPU).
+    property <bool> vsync-active: App.motion && !App.window-hidden && App.fullscreen && App.fs-mode == 2 && App.lyrics-kinetic && (App.playing || App.kinetic-running);
+    Rectangle {
+        width: 1px;
+        height: 1px;
+        background: transparent;
+        x: (root.vsync-active ? mod(animation-tick() / 1ms, 2) : 0) * 1px;
+    }
+
+    // Бесшовное басовое свечение на ВСЁ окно (центр чуть смещён к текстовой зоне, без обрезки пополам).
+    if App.motion && App.kinetic-glow: Rectangle {
+        property <length> sz: min(root.width, root.height) * 0.96;
+        x: (root.stage-x + root.stage-w / 2) - sz / 2 + App.kinetic-cam-x * root.width * 0.6;
+        y: (root.height - sz) / 2 + App.kinetic-cam-y * root.height * 0.6;
+        width: sz;
+        height: sz;
+        transform-scale: 0.92 + root.energy * 0.16 + root.beat * 0.24;
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: self.width / 2;
+            cache-rendering-hint: true;
+            background: @radial-gradient(
+                circle,
+                root.glow-ink.with-alpha(0.30) 0%,
+                root.glow-ink.with-alpha(0.10) 45%,
+                transparent 72%
+            );
+        }
+    }
+
+    // Бесшовная световая вспышка на всё окно (мягкий радиальный импульс без вертикальной границы!).
+    if App.motion && App.kinetic-flashes && App.kinetic-flash > 0.01: Rectangle {
+        width: root.width;
+        height: root.height;
+        background: @radial-gradient(
+            circle,
+            root.accent-ink.with-alpha(App.kinetic-flash * 0.14) 0%,
+            root.accent-ink.with-alpha(App.kinetic-flash * 0.05) 55%,
+            transparent 100%
+        );
+    }
+
+    // Загрузка текста.
+    if App.lyrics-loading: KineticDots {
+        x: root.stage-x;
+        y: (root.height - self.height) / 2;
+        width: root.stage-w;
+        window-width: root.window-width;
+        paused: !App.playing;
+        beat: root.beat;
+        accent-ink: root.accent-ink;
+    }
+
+    // Текста нет ни в сервисе, ни в LRCLIB.
+    if !App.lyrics-loading && App.lyrics.length == 0: VerticalLayout {
+        x: root.stage-x;
+        y: (root.height - self.preferred-height) / 2;
+        width: root.stage-w;
+        spacing: 16px;
+        alignment: center;
+        Label {
+            horizontal-alignment: center;
+            text: T.t("Текста этой песни пока нет");
+            font-family: "YS Music Headline";
+            font-size: max(26px, root.window-width * 0.02);
+            font-weight: 700;
+            color: #e6e6e6.with-alpha(0.6);
+        }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: retry-lbl.preferred-width + 28px;
+                height: 36px;
+                border-radius: 18px;
+                background: retry-ta.has-hover ? #ffffff2e : #ffffff18;
+                border-width: 1px;
+                border-color: #ffffff26;
+                retry-lbl := Text {
+                    text: T.t("Повторить поиск");
+                    font-size: Theme.font-size-label-m;
+                    font-weight: 500;
+                    color: #ffffff;
+                }
+                retry-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.lyrics-reload(); }
+                }
+            }
+        }
+    }
+
+    // Текст есть, но без таймингов: предлагаем перейти в ленту.
+    if !App.lyrics-loading && App.lyrics.length > 0 && !App.lyrics-synced: VerticalLayout {
+        x: root.stage-x;
+        y: (root.height - self.preferred-height) / 2;
+        width: root.stage-w;
+        spacing: 14px;
+        alignment: center;
+        Label {
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            text: T.t("Для этого трека есть только текст без таймингов");
+            font-family: "YS Music Headline";
+            font-size: max(22px, root.window-width * 0.017);
+            font-weight: 700;
+            color: #e6e6e6.with-alpha(0.75);
+        }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: sw-lbl.preferred-width + 28px;
+                height: 36px;
+                border-radius: 18px;
+                background: sw-ta.has-hover ? #ffffff36 : #ffffff1f;
+                border-width: 1px;
+                border-color: #ffffff2e;
+                sw-lbl := Text {
+                    text: T.t("Открыть в ленте");
+                    font-size: Theme.font-size-label-m;
+                    font-weight: 600;
+                    color: #ffffff;
+                }
+                sw-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.toggle-lyrics-kinetic(); }
+                }
+            }
+        }
+    }
+
+    // Основная кинетическая сцена с камерой (без clip на текстовой зоне — крайние буквы никогда не режутся ножом!).
+    if !App.lyrics-loading && App.lyrics.length > 0 && App.lyrics-synced: Rectangle {
+        x: root.stage-x + App.kinetic-cam-x * root.stage-w;
+        y: App.kinetic-cam-y * root.height;
+        width: root.stage-w;
+        height: root.height;
+        transform-scale: App.kinetic-cam-scale;
+        transform-rotation: App.kinetic-cam-rot * 1deg;
+
+        // Интро до первой строки.
+        if App.lyric-state == 0 && App.kinetic-words.length == 0: KineticDots {
+            y: (parent.height - self.height) / 2;
+            width: parent.width;
+            window-width: root.window-width;
+            paused: !App.playing;
+            beat: root.beat;
+            accent-ink: root.accent-ink;
+        }
+
+        // Отсчёт 3..2..1 перед первой строкой.
+        if App.lyric-state == 1 && App.kinetic-words.length == 0: Text {
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            text: App.lyric-counter;
+            font-family: "Kinetic Outline";
+            font-size: root.base-font * 2.1;
+            font-weight: 400;
+            color: root.accent-ink.with-alpha(0.78 + 0.22 * root.beat);
+            transform-scale: 1 + root.beat * 0.14;
+        }
+
+        // Призрачные контурные эхо-дубли позади главной строки (сверху-слева и снизу-справа, дышат на басах).
+        if App.kinetic-ghost-text != "" && App.kinetic-ghost-alpha > 0.01: Text {
+            property <length> g-font: clamp(root.base-font * 0.88, 22px, 72px);
+            x: parent.width * 0.04 - 16px * App.kinetic-ghost-offset;
+            y: parent.height * 0.48 - self.preferred-height / 2 - root.base-font * 1.12 * App.kinetic-ghost-offset;
+            width: parent.width * 0.92;
+            horizontal-alignment: center;
+            overflow: elide;
+            text: App.kinetic-ghost-text;
+            font-family: root.ghost-family;
+            font-size: g-font;
+            font-weight: 400;
+            color: root.accent-ink.with-alpha(App.kinetic-ghost-alpha);
+        }
+        if App.kinetic-ghost-text != "" && App.kinetic-ghost-alpha > 0.01: Text {
+            property <length> g-font: clamp(root.base-font * 0.88, 22px, 72px);
+            x: parent.width * 0.04 + 16px * App.kinetic-ghost-offset;
+            y: parent.height * 0.48 - self.preferred-height / 2 + root.base-font * 1.12 * App.kinetic-ghost-offset;
+            width: parent.width * 0.92;
+            horizontal-alignment: center;
+            overflow: elide;
+            text: App.kinetic-ghost-text;
+            font-family: root.ghost-family;
+            font-size: g-font;
+            font-weight: 400;
+            color: #ffffff.with-alpha(App.kinetic-ghost-alpha * 0.85);
+        }
+
+        // Уходящая предыдущая строка.
+        for pw in App.kinetic-prev-words: KineticWordItem {
+            word: pw;
+            stage-w: parent.width;
+            stage-h: parent.height;
+            base-font: root.base-font;
+            accent-ink: root.accent-ink;
+        }
+
+        // Активная строка по словам.
+        for w in App.kinetic-words: KineticWordItem {
+            word: w;
+            stage-w: parent.width;
+            stage-h: parent.height;
+            base-font: root.base-font;
+            accent-ink: root.accent-ink;
+        }
+    }
+
+    // Вынесенные эдлибы из скобок `( ОПА! А-А-А-А— · В ПОНЕДЕЛЬНИК )` вверху справа — как в референсных обоях.
+    if !App.lyrics-loading && App.lyrics-synced && App.kinetic-adlib != "": Label {
+        x: root.stage-x + root.stage-w * 0.08;
+        y: 112px;
+        width: root.stage-w * 0.84;
+        horizontal-alignment: right;
+        overflow: elide;
+        text: App.kinetic-adlib;
+        font-family: "YS Music Headline";
+        font-size: max(13px, root.base-font * 0.25);
+        font-weight: 500;
+        letter-spacing: 3px;
+        color: #ffffff.with-alpha(0.55);
+    }
+
+    // Тихое превью следующей строки внизу сцены.
+    if !App.lyrics-loading && App.lyrics-synced && App.kinetic-show-next && App.kinetic-next-line != "": Label {
+        x: root.stage-x + root.stage-w * 0.06;
+        y: root.height - 96px;
+        width: root.stage-w * 0.88;
+        horizontal-alignment: center;
+        overflow: elide;
+        text: App.kinetic-next-line;
+        font-family: "YS Music Headline";
+        font-size: max(15px, root.base-font * 0.34);
+        font-weight: 600;
+        color: #ffffff.with-alpha(0.32);
+    }
+
+    // Тихая подпись источника (LRCLIB / Яндекс) над нижней кромкой.
+    if !App.lyrics-loading && App.lyrics-synced && App.lyrics-source != "": Label {
+        x: root.stage-x + root.stage-w * 0.06;
+        y: root.height - 62px;
+        width: root.stage-w * 0.88;
+        horizontal-alignment: center;
+        overflow: elide;
+        text: T.t("Источник:") + " " + App.lyrics-source;
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: #ffffff.with-alpha(0.24);
+    }
+}

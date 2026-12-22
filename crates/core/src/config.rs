@@ -114,6 +114,147 @@ pub struct Config {
     pub show_wave_switch_btn: bool,
     /// Сохранять скачанные обложки на диске, чтобы не загружать их повторно.
     pub cover_disk_cache: bool,
+    /// Режим кинетической типографики на экране текста трека (вместо обычной ленты).
+    pub lyrics_kinetic: bool,
+    /// Настройки кинетических текстов (композиции, переходы, камера, шрифты, реакция на бас, FPS).
+    pub kinetic: KineticConfig,
+}
+
+/// Параметры нативного режима кинетической типографики.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct KineticConfig {
+    /// Пресет: 0 — Сбалансированный, 1 — Драйв, 2 — Кино, 3 — Постер, 4 — Хаос, 5 — Свой.
+    pub preset: u8,
+    /// Композиция: -1 — авто (все 38), -2 — динамичные, -3 — кино, -4 — постерные, 0..37 — конкретная.
+    pub layout_mode: i32,
+    /// Переход: -1 — микс (все 22), -2 — плавные, -3 — ударные, 0..21 — конкретный.
+    pub transition_mode: i32,
+    /// Режим камеры: 0 — Авто, 1 — Слежение, 2 — Поток, 3 — Монтаж, 4 — Лёгкий, 5 — Выкл.
+    pub camera_mode: u8,
+    /// Интенсивность движения камеры (`0.0..=2.0`).
+    pub camera_amount: f32,
+    /// Реакция на бас и удары бита (`0.0..=2.0`).
+    pub reactivity: f32,
+    /// Шрифт: 0 — YS Headline, 1 — Контурный, 2 — Глянец-контур, 3 — Постерный, 4 — Антиква, 5 — Моно, 6 — Микс.
+    pub font_style: u8,
+    /// Выделять акцентные или второстепенные слова полым контурным шрифтом.
+    pub outline_accents: bool,
+    /// Палитра: 0 — Из обложки, 1 — Белоснежная, 2 — Неон, 3 — Кислота, 4 — Золото.
+    pub palette: u8,
+    /// Масштаб шрифта (`0.7..=1.5`).
+    pub font_scale: f32,
+    /// Скорость анимаций (`0.6..=1.6`).
+    pub speed: f32,
+    /// Фоновое басовое свечение.
+    pub glow: bool,
+    /// Световые вспышки на сильных ударах баса.
+    pub flashes: bool,
+    /// Показывать превью следующей строки внизу сцены.
+    pub show_next_line: bool,
+    /// Частота кадров: 0 — Авто (VSync, до 240 Гц), 1 — 120 Гц, 2 — 60 Гц.
+    pub fps_mode: u8,
+}
+
+impl Default for KineticConfig {
+    fn default() -> Self {
+        Self {
+            preset: 0,
+            layout_mode: -1,
+            transition_mode: -1,
+            camera_mode: 0,
+            camera_amount: 1.0,
+            reactivity: 1.0,
+            font_style: 6,
+            outline_accents: true,
+            palette: 0,
+            font_scale: 1.0,
+            speed: 1.0,
+            glow: true,
+            flashes: true,
+            show_next_line: true,
+            fps_mode: 0,
+        }
+    }
+}
+
+impl KineticConfig {
+    /// Применяет один из готовых пресетов (`0..=4`), сохраняя `fps_mode` и `show_next_line`.
+    pub fn apply_preset(&mut self, preset: u8) {
+        self.preset = preset.min(4);
+        match self.preset {
+            // Сбалансированный
+            0 => {
+                self.layout_mode = -1;
+                self.transition_mode = -1;
+                self.camera_mode = 0;
+                self.camera_amount = 1.0;
+                self.reactivity = 1.0;
+                self.font_style = 6;
+                self.outline_accents = true;
+                self.font_scale = 1.0;
+                self.speed = 1.0;
+                self.glow = true;
+                self.flashes = true;
+            }
+            // Драйв / Хайп
+            1 => {
+                self.layout_mode = -2;
+                self.transition_mode = -3;
+                self.camera_mode = 3;
+                self.camera_amount = 1.45;
+                self.reactivity = 1.6;
+                self.font_style = 3;
+                self.outline_accents = true;
+                self.font_scale = 1.12;
+                self.speed = 1.25;
+                self.glow = true;
+                self.flashes = true;
+            }
+            // Кино / Спокойный
+            2 => {
+                self.layout_mode = -3;
+                self.transition_mode = -2;
+                self.camera_mode = 4;
+                self.camera_amount = 0.65;
+                self.reactivity = 0.65;
+                self.font_style = 2;
+                self.outline_accents = false;
+                self.font_scale = 0.96;
+                self.speed = 0.85;
+                self.glow = true;
+                self.flashes = false;
+            }
+            // Постер / Контур
+            3 => {
+                self.layout_mode = -4;
+                self.transition_mode = -1;
+                self.camera_mode = 1;
+                self.camera_amount = 0.9;
+                self.reactivity = 1.1;
+                self.font_style = 1;
+                self.outline_accents = true;
+                self.font_scale = 1.08;
+                self.speed = 1.05;
+                self.glow = true;
+                self.flashes = true;
+            }
+            // Хаос
+            _ => {
+                self.layout_mode = -1;
+                self.transition_mode = -1;
+                self.camera_mode = 3;
+                self.camera_amount = 1.75;
+                self.reactivity = 1.85;
+                self.font_style = 6;
+                self.outline_accents = true;
+                self.font_scale = 1.15;
+                self.speed = 1.35;
+                self.glow = true;
+                self.flashes = true;
+            }
+        }
+    }
 }
 
 /// Блок запоминается по id из скелета: он постоянный («recommended_playlists»), а заголовок
@@ -181,6 +322,8 @@ impl Default for Config {
             vk_wave_switch: 0,
             show_wave_switch_btn: true,
             cover_disk_cache: true,
+            lyrics_kinetic: false,
+            kinetic: KineticConfig::default(),
         }
     }
 }
