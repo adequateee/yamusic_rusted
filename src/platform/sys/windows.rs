@@ -54,7 +54,14 @@ pub fn prepare(w: &slint::Window) {
 
 const WND_SUBCLASS_ID: usize = 2;
 static IN_DPI_CHANGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static IN_PAINT_PUMP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_ANIM_PUMP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static OWN_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+fn monotonic_ms() -> u64 {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
 
 /// Переключить перехват неклиентской области: при системной рамке отдаём её Windows.
 pub fn set_own_frame(own: bool) {
@@ -102,6 +109,35 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_NCACTIVATE if OWN_FRAME.load(std::sync::atomic::Ordering::Relaxed) => return 1,
         WM_NCPAINT if OWN_FRAME.load(std::sync::atomic::Ordering::Relaxed) => return 0,
+        WM_MOUSEMOVE => {
+            // Высокочастотная мышь (500-8000 Гц) забивает очередь Win32 сообщениями WM_MOUSEMOVE:
+            // цикл PeekMessageW в winit не выходит к AboutToWait/NewEvents, из-за чего голодают
+            // низкоприоритетный WM_PAINT и таймер кадров TimerBasedFrameThrottle в Slint.
+            // Периодически обновляем анимации и проталкиваем ждущий WM_PAINT поверх потока мыши
+            // (winit после WM_PAINT выставляет interrupt_msg_dispatch и сразу отдаёт цикл в AboutToWait).
+            use std::sync::atomic::Ordering;
+            if InSendMessage() == 0 && !IN_PAINT_PUMP.swap(true, Ordering::AcqRel) {
+                let now = monotonic_ms();
+                let last = LAST_ANIM_PUMP_MS.load(Ordering::Relaxed);
+                if now.saturating_sub(last) >= 7 {
+                    LAST_ANIM_PUMP_MS.store(now, Ordering::Relaxed);
+                    slint::platform::update_timers_and_animations();
+                    let mut pm: MSG = std::mem::zeroed();
+                    if PeekMessageW(&mut pm, hwnd, WM_PAINT, WM_PAINT, PM_REMOVE) != 0 {
+                        DispatchMessageW(&pm);
+                    }
+                }
+                IN_PAINT_PUMP.store(false, Ordering::Release);
+            }
+            // Если кнопки не зажаты и НЕПОСРЕДСТВЕННО следующее сообщение в очереди —
+            // ещё один WM_MOUSEMOVE (без кликов/колёсика между ними), промежуточный отбрасываем.
+            if wparam == 0 {
+                let mut next: MSG = std::mem::zeroed();
+                if PeekMessageW(&mut next, hwnd, 0, 0, PM_NOREMOVE) != 0 && next.message == WM_MOUSEMOVE {
+                    return 0;
+                }
+            }
+        }
         _ => {}
     }
     DefSubclassProc(hwnd, msg, wparam, lparam)

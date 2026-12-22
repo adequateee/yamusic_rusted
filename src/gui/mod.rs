@@ -1185,6 +1185,12 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     if !start_hidden || !crate::platform::tray_active() {
         reveal(&ui);
     }
+    // Отключаем Raw Input (`DeviceEvents::WhenFocused`): Slint не использует `DeviceEvent`,
+    // но на Windows при активном окне высокочастотная мышь (1000+ Гц) засыпает очередь
+    // некоалесцированными `WM_INPUT`, из-за чего голодают `WM_PAINT` и анимации.
+    let _ = slint::winit_030::invoke_from_active_event_loop(|el| {
+        el.listen_device_events(winit::event_loop::DeviceEvents::Never);
+    });
     slint::run_event_loop_until_quit()?;
     crate::covers::flush();
     player.leave();
