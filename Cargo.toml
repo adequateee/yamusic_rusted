@@ -85,10 +85,11 @@ ksni = { version = "0.3", default-features = false, features = ["async-io", "blo
 [build-dependencies]
 slint-build = "1.19"
 
-# Slint 1.19.1 с выделяемым текстом: вес шрифта, многоточие и клик у StyledText (вынесено в отдельный репо без vendor/).
+# Slint 1.19.1 с выделяемым текстом и фиксом Wayland/KWin в Skia (вынесено в отдельный репо без vendor/).
 [patch.crates-io]
-i-slint-core = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "7342753e3b49f44ff54f77aa863b3080f7a8a653" }
-i-slint-compiler = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "7342753e3b49f44ff54f77aa863b3080f7a8a653" }
+i-slint-core = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "697488962834bb53504e547f7f4074b628931773" }
+i-slint-compiler = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "697488962834bb53504e547f7f4074b628931773" }
+i-slint-renderer-skia = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "697488962834bb53504e547f7f4074b628931773" }
 
 [profile.release]
 opt-level = 3

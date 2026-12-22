@@ -31,8 +31,9 @@ glow = "0.16"
 slint-build = "~1.19"
 
 [patch.crates-io]
-i-slint-core = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "7342753e3b49f44ff54f77aa863b3080f7a8a653" }
-i-slint-compiler = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "7342753e3b49f44ff54f77aa863b3080f7a8a653" }
+i-slint-core = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "697488962834bb53504e547f7f4074b628931773" }
+i-slint-compiler = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "697488962834bb53504e547f7f4074b628931773" }
+i-slint-renderer-skia = { git = "https://github.com/adequateee/yamusic-slint-patch", rev = "697488962834bb53504e547f7f4074b628931773" }
 
 [profile.release]
 opt-level = "s"

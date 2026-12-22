@@ -1360,7 +1360,7 @@ dependencies = [
 [[package]]
 name = "i-slint-compiler"
 version = "1.19.1"
-source = "git+https://github.com/adequateee/yamusic-slint-patch?rev=7342753e3b49f44ff54f77aa863b3080f7a8a653#7342753e3b49f44ff54f77aa863b3080f7a8a653"
+source = "git+https://github.com/adequateee/yamusic-slint-patch?rev=697488962834bb53504e547f7f4074b628931773#697488962834bb53504e547f7f4074b628931773"
 dependencies = [
  "annotate-snippets",
  "by_address",
@@ -1398,7 +1398,7 @@ dependencies = [
 [[package]]
 name = "i-slint-core"
 version = "1.19.1"
-source = "git+https://github.com/adequateee/yamusic-slint-patch?rev=7342753e3b49f44ff54f77aa863b3080f7a8a653#7342753e3b49f44ff54f77aa863b3080f7a8a653"
+source = "git+https://github.com/adequateee/yamusic-slint-patch?rev=697488962834bb53504e547f7f4074b628931773#697488962834bb53504e547f7f4074b628931773"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -1459,8 +1459,7 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-skia"
 version = "1.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cfe63a57dc99c4a502b5cd805458380a98bcd30c80b21260d40597026fea11b"
+source = "git+https://github.com/adequateee/yamusic-slint-patch?rev=697488962834bb53504e547f7f4074b628931773#697488962834bb53504e547f7f4074b628931773"
 dependencies = [
  "bytemuck",
  "cfg_aliases",
