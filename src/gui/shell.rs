@@ -12,17 +12,20 @@ pub(super) fn apply_ui_scale(ui: &AppWindow) {
     rescale(ui, false);
 }
 
-/// Синхронизирует `scale_factor`, логическую геометрию `AppWindow` и OpenGL/Skia surface
-/// с реальным клиентским размером `winit_window` (`GetClientRect`).
+/// Синхронизирует `scale_factor`, `WinitWindowAdapter::size`, геометрию `AppWindow`
+/// и OpenGL/Skia surface с реальным клиентским размером `winit_window` (`GetClientRect`).
 ///
-/// В Slint 1.19 `WinitWindowEvent::ScaleFactorChanged` меняет только `scale_factor` без
-/// пересчёта `WindowItem` и `renderer().resize(...)` (если Windows не прислала следом `WM_SIZE`),
-/// из-за чего при переносе между мониторами с разным DPI (например, 4K@150% и 2K@100%)
-/// сцена сдвигалась внутрь окна или выходила за его правый/верхний край.
-/// Отправляем `Resized` только с реальным системным DPI, поэтому `existing_size == window_item`
-/// и `update_window_properties` не уходит в цикл переразмеривания.
+/// В Slint 1.19 + winit 0.30 при смене DPI, выходе из мини-плеера и максимизации
+/// `WinitWindowAdapter::size` (из которого `SkiaRenderer` берёт размер OpenGL surface) может
+/// отстать от реального `GetClientRect`: тогда сцена рисуется в левом нижнем углу в 2/3 окна.
+/// `w.set_size(real_phys)` в таком случае не помогает (Windows не шлёт `WM_SIZE`, если размер
+/// окна уже равен `real_phys`), поэтому посылаем в winit актуальный `WM_SIZE` через
+/// `sys::notify_actual_size`, не трогая Win32-геометрию и не сбрасывая `MAXIMIZED`.
 #[cfg(windows)]
 pub(super) fn sync_window_geometry(ui: &AppWindow) {
+    thread_local! {
+        static LAST_LOGICAL_SYNC: Cell<Option<(slint::PhysicalSize, u32)>> = const { Cell::new(None) };
+    }
     let w = ui.window();
     if !sys::created(w) || w.is_minimized() {
         return;
@@ -37,20 +40,24 @@ pub(super) fn sync_window_geometry(ui: &AppWindow) {
     if real_phys.width == 0 || real_phys.height == 0 || !real_sf.is_finite() || real_sf <= 0.1 {
         return;
     }
+    let mut sf_changed = false;
     if std::env::var("SLINT_SCALE_FACTOR").is_err() && (w.scale_factor() - real_sf).abs() > 0.005 {
         w.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: real_sf });
+        sf_changed = true;
     }
     let sf = w.scale_factor().max(0.5);
     let expected_w = real_phys.width as f32 / sf;
     let expected_h = real_phys.height as f32 / sf;
     let cur_w = ui.get_win_w();
     let cur_h = ui.get_win_h();
-    if w.size() != real_phys && !w.is_maximized() {
-        w.set_size(real_phys);
-    } else if (cur_w - expected_w).abs() > 1.0 || (cur_h - expected_h).abs() > 1.0 {
-        w.dispatch_event(slint::platform::WindowEvent::Resized {
-            size: slint::LogicalSize::new(expected_w, expected_h),
-        });
+    let phys_mismatch = w.size() != real_phys;
+    let logical_mismatch = (cur_w - expected_w).abs() > 1.0 || (cur_h - expected_h).abs() > 1.0;
+    let sync_key = (real_phys, (sf * 1000.0).round() as u32);
+    if phys_mismatch || sf_changed || (logical_mismatch && LAST_LOGICAL_SYNC.get() != Some(sync_key)) {
+        LAST_LOGICAL_SYNC.set(Some(sync_key));
+        sys::notify_actual_size(w);
+    } else if !logical_mismatch {
+        LAST_LOGICAL_SYNC.set(None);
     }
 }
 
@@ -192,6 +199,7 @@ pub(super) fn quit() {
 #[derive(Default)]
 pub(super) struct Places {
     pub(super) normal: Cell<Option<(Option<slint::PhysicalPosition>, slint::PhysicalSize, bool)>>,
+    pub(super) normal_scale: Cell<Option<f32>>,
     pub(super) mini: Cell<Option<slint::PhysicalPosition>>,
     pub(super) restored: Cell<Option<slint::PhysicalSize>>,
 }

@@ -818,6 +818,11 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         if !app.get_mini() {
             let was_max = window_maximized(w);
             pl.normal.set(Some((window_pos(w), w.size(), was_max)));
+            pl.normal_scale.set(Some(
+                w.with_winit_window(|ww| ww.scale_factor() as f32)
+                    .unwrap_or_else(|| w.scale_factor())
+                    .max(0.5),
+            ));
             app.set_mini(true);
             app.set_audio_info_open(false);
             app.set_maximized(false);
@@ -874,29 +879,59 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0)));
             });
             sync_titlebar(&ui);
-            let (target, pos, max) = match pl.normal.take() {
+            let (wl, wt, wr, wb) = sys::work_area(w);
+            let cur_sf = w
+                .with_winit_window(|ww| ww.scale_factor() as f32)
+                .unwrap_or_else(|| w.scale_factor())
+                .max(0.5);
+            let old_sf = pl.normal_scale.take().unwrap_or(cur_sf).max(0.5);
+            let (raw_target, saved_pos, max) = match pl.normal.take() {
                 Some((pos, size, max)) => (if max { pl.restored.get().unwrap_or(size) } else { size }, pos, max),
-                None => (slint::LogicalSize::new(1280.0, 800.0).to_physical(w.scale_factor()), None, false),
+                None => (slint::LogicalSize::new(1280.0, 800.0).to_physical(cur_sf), None, false),
             };
-            w.set_size(target);
+            // Если мини-плеер перетащили на другой монитор, разворачиваем окно прямо на нём,
+            // пересчитав размер под его DPI, вместо телепорта обратно на старый монитор.
+            let same_monitor = saved_pos.is_some_and(|p| {
+                let cx = p.x + if max { 100 } else { (raw_target.width as i32 / 2).max(1) };
+                let cy = p.y + if max { 100 } else { (raw_target.height as i32 / 2).max(1) };
+                cx >= wl && cx < wr && cy >= wt && cy < wb
+            });
+            let (target, pos) = if same_monitor {
+                (raw_target, saved_pos)
+            } else {
+                let avail_w = (wr - wl).max(320) as u32;
+                let avail_h = (wb - wt).max(240) as u32;
+                let min_w = ((960.0 * cur_sf).round() as u32).min(avail_w);
+                let min_h = ((640.0 * cur_sf).round() as u32).min(avail_h);
+                let lw = raw_target.width as f32 / old_sf;
+                let lh = raw_target.height as f32 / old_sf;
+                let nw = ((lw * cur_sf).round() as u32).clamp(min_w, avail_w);
+                let nh = ((lh * cur_sf).round() as u32).clamp(min_h, avail_h);
+                let nx = wl + (avail_w as i32 - nw as i32) / 2;
+                let ny = wt + (avail_h as i32 - nh as i32) / 2;
+                (slint::PhysicalSize::new(nw, nh), Some(slint::PhysicalPosition::new(nx, ny)))
+            };
             if let Some(pos) = pos {
                 w.set_position(pos);
-                // Оконный менеджер X11 может сдвинуть окно, пока применяет новый размер.
-                #[cfg(target_os = "linux")]
-                {
-                    let weak = weak.clone();
-                    Timer::single_shot(Duration::from_millis(150), move || {
-                        let Some(ui) = weak.upgrade() else { return };
-                        if !ui.global::<App>().get_mini() && window_pos(ui.window()) != Some(pos) {
-                            ui.window().set_position(pos);
-                        }
-                    });
-                }
+            }
+            w.set_size(target);
+            // Оконный менеджер X11 может сдвинуть окно, пока применяет новый размер.
+            #[cfg(target_os = "linux")]
+            if let Some(pos) = pos {
+                let weak = weak.clone();
+                Timer::single_shot(Duration::from_millis(150), move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    if !ui.global::<App>().get_mini() && window_pos(ui.window()) != Some(pos) {
+                        ui.window().set_position(pos);
+                    }
+                });
             }
             if max {
                 w.set_maximized(true);
                 app.set_maximized(true);
             }
+            #[cfg(windows)]
+            after_dpi_change();
             // Смена рамки и ответ композитора приходят уже после запроса и оставляют
             // обычное окно размером с плашку. Повторяем сохранённый размер, когда это уляжется.
             #[cfg(target_os = "linux")]

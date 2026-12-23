@@ -254,6 +254,30 @@ pub fn scale(w: &slint::Window) -> f32 {
     dpi_scale(handle(w))
 }
 
+/// Посылает в winit `WM_SIZE` с актуальным `GetClientRect`, чтобы `WinitWindowAdapter::size`
+/// и OpenGL/Skia surface гарантированно синхронизировались с окном (включая максимизированное
+/// и после смены DPI) без `SetWindowPos` и без сброса флага `MAXIMIZED`.
+pub fn notify_actual_size(w: &slint::Window) {
+    let hwnd = handle(w);
+    if hwnd == 0 || is_iconic(hwnd) {
+        return;
+    }
+    unsafe {
+        let mut r: RECT = std::mem::zeroed();
+        if GetClientRect(h(hwnd), &mut r) == 0 {
+            return;
+        }
+        let width = (r.right - r.left).max(0) as u32;
+        let height = (r.bottom - r.top).max(0) as u32;
+        if width == 0 || height == 0 {
+            return;
+        }
+        let wparam = if IsZoomed(h(hwnd)) != 0 { SIZE_MAXIMIZED } else { SIZE_RESTORED } as usize;
+        let lparam = ((height & 0xFFFF) << 16) | (width & 0xFFFF);
+        PostMessageW(h(hwnd), WM_SIZE, wparam, lparam as isize);
+    }
+}
+
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
