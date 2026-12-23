@@ -253,7 +253,7 @@ export component ArtistPage inherits Rectangle {
     if flick.content-y < -200px: Rectangle {
         y: 0;
         height: 58px;
-        background: Theme.background-color-primary-enabled-content;
+        background: App.glass ? Theme.background-color-primary-enabled-content.with-alpha(0.86) : Theme.background-color-primary-enabled-content;
         Label {
             x: 113px;
             y: 16px;

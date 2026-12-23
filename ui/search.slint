@@ -140,12 +140,12 @@ export component SearchPage inherits Rectangle {
 
     flick := Flickable {
         mouse-drag-pan-enabled: false;
-        y: 0;
-        height: root.height;
-        content-height: content.preferred-height + header-h;
+        y: header-h - 24px;
+        height: root.height - self.y;
+        content-height: content.preferred-height + 24px;
 
         content := VerticalLayout {
-            y: header-h;
+            y: 24px;
             padding-left: pad;
             padding-right: pad;
             padding-bottom: 40px;
@@ -351,7 +351,7 @@ export component SearchPage inherits Rectangle {
     Rectangle {
         y: 0;
         height: header-h - 24px;
-        background: Theme.background-color-primary-enabled-content;
+        background: App.glass ? transparent : Theme.background-color-primary-enabled-content;
 
         NavArrows {
             x: pad;
@@ -364,7 +364,7 @@ export component SearchPage inherits Rectangle {
             width: parent.width - 2 * pad - 80px + 2px;
             height: 42px;
             border-radius: 21px;
-            background: Theme.background-color-primary-enabled-content;
+            background: App.glass ? (Theme.dark ? #ffffff0d : #0000000a) : Theme.background-color-primary-enabled-content;
             border-width: 1px;
             border-color: field.has-focus ? #a259ff : Theme.controls-color-secondary-outline-enabled-stroke;
             drop-shadow-blur: field.has-focus ? 12px : 0px;
@@ -417,7 +417,7 @@ export component SearchPage inherits Rectangle {
         y: header-h - 24px;
         height: root.height - self.y;
         content-y <=> flick.content-y;
-        content-height: flick.content-height - self.y;
+        content-height: flick.content-height;
         field-focused: field.has-focus;
     }
 }
