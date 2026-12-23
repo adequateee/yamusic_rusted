@@ -69,8 +69,8 @@ pub(super) struct WordSlot {
     pub(super) base_scale: f32,
     /// Роль: `0` — обычный, `1` — акцентный, `2` — служебный/второстепенный.
     pub(super) role: i32,
-    /// Индекс шрифта (`0`: YS Headline, `1`: Kinetic Outline, `2`: Kinetic Serif Outline,
-    /// `3`: Kinetic Display, `4`: Georgia, `5`: Consolas).
+    /// Индекс шрифта (`0`: YS Headline, `1`: Kinetic Outline, `3`: Kinetic Display,
+    /// `4`: Georgia, `5`: Consolas).
     pub(super) font: i32,
     /// Декор: `0` — нет, `1` — плашка-маркер, `2` — контурная рамка, `3` — акцентная линия.
     pub(super) deco: i32,
@@ -88,7 +88,7 @@ pub(super) struct BuiltLine {
     pub(super) adlib: String,
     /// Текст для призрачного контурного эхо-дубля позади главной строки (пусто — если без эхо).
     pub(super) ghost_text: String,
-    /// Шрифт эхо-дубля (`1` = Kinetic Outline, `2` = Kinetic Serif Outline).
+    /// Шрифт эхо-дубля (`1` = Kinetic Outline).
     pub(super) ghost_font: i32,
 }
 
@@ -244,20 +244,20 @@ pub(super) fn tokenize_line(text: &str) -> Vec<String> {
     merged
 }
 
-/// Оценка визуальной ширины строки в условных единицах `em` (учитывает узкие и широкие буквы).
+/// Оценка визуальной ширины строки в условных единицах `em` (с учётом широких жирных глифов).
 fn visual_width_em(s: &str) -> f32 {
     s.chars()
         .map(|c| match c {
-            ' ' => 0.34,
-            'I' | 'i' | 'l' | '1' | '!' | '|' | '.' | ',' | ':' | ';' | '\'' | '`' => 0.38,
-            '(' | ')' | '[' | ']' | '-' | '–' | '/' => 0.48,
-            'W' | 'M' | 'Ж' | 'Ш' | 'Щ' | 'Ю' | 'Ф' | 'Ы' | 'М' | 'Д' | '—' => 1.02,
-            'w' | 'm' | 'ж' | 'ш' | 'щ' | 'ю' | 'ф' | 'ы' => 0.92,
-            c if c.is_uppercase() => 0.78,
-            _ => 0.66,
+            ' ' => 0.36,
+            'I' | 'i' | 'l' | '1' | '!' | '|' | '.' | ',' | ':' | ';' | '\'' | '`' => 0.42,
+            '(' | ')' | '[' | ']' | '-' | '–' | '/' => 0.52,
+            'W' | 'M' | 'Ж' | 'Ш' | 'Щ' | 'Ю' | 'Ф' | 'Ы' | 'М' | 'Д' | '—' => 1.08,
+            'w' | 'm' | 'ж' | 'ш' | 'щ' | 'ю' | 'ф' | 'ы' => 0.96,
+            c if c.is_uppercase() => 0.84,
+            _ => 0.72,
         })
         .sum::<f32>()
-        .max(0.6)
+        .max(0.7)
 }
 
 fn word_weight(word: &str) -> f32 {
@@ -293,12 +293,7 @@ fn wrap_rows(tokens: &[String], max_em: f32) -> Vec<Vec<usize>> {
     rows
 }
 
-/// Является ли композиция журнальной / элегантной (где естественный регистр смотрится лучше CAPS).
-fn is_editorial_layout(layout: usize) -> bool {
-    matches!(layout, 9 | 10 | 25 | 26 | 27 | 28 | 29 | 36)
-}
-
-/// Подбирает шрифт и контрастную пару «заливка + полый контур» (как на референсных обоях!).
+/// Подбирает шрифт и контрастную пару «плотный гротеск + полый контур».
 fn pick_word_font(
     font_style: u8,
     outline_accents: bool,
@@ -308,29 +303,29 @@ fn pick_word_font(
     layout: usize,
     line_idx: usize,
 ) -> i32 {
-    // Вторая половина / ударный финал строки получает контурный контраст (как «А Я ПОЙДУ РАБОТАТЬ [В ПОНЕДЕЛЬНИК]»).
+    // На однострочных эхо-композициях в чётных строках держим центр плотным,
+    // чтобы контурный фон-эхо сверху/снизу не смешивался в кашу с контурными словами.
+    let ghost_candidate = matches!(layout % LAYOUT_COUNT, 1 | 23 | 34 | 35) && line_idx.is_multiple_of(2);
     let split_tail = total >= 3 && idx >= (total * 2) / 3;
     let invert_half = line_idx % 3 == 2 && total >= 3 && idx < total / 2;
-    let is_outline_slot = outline_accents && (role == 1 || split_tail || invert_half);
+    let is_outline_slot = outline_accents && !ghost_candidate && (role == 1 || split_tail || invert_half);
 
     match font_style {
         // 0: YS Headline + полые контурные акценты
         0 => if is_outline_slot { 1 } else { 0 },
         // 1: Весь текст — Kinetic Outline
         1 => 1,
-        // 2: Весь текст — Kinetic Serif Outline
-        2 => 2,
+        // 2: Чистый YS Headline без контуров (киношный стиль)
+        2 => 0,
         // 3: Постерный Kinetic Display + идеально совпадающий по метрикам Kinetic Outline
         3 => if is_outline_slot { 1 } else { 3 },
-        // 4: Антиква Georgia + Kinetic Serif Outline
-        4 => if is_outline_slot { 2 } else { 4 },
+        // 4: Чистая антиква Georgia (по явному выбору пользователя)
+        4 => 4,
         // 5: Моно Consolas
         5 => 5,
-        // 6: Микс (Авто) — постерная/журнальная пара «плотный + полый контур»
+        // 6: Микс (Авто) — только современные гротески: YS Headline + Kinetic Display + Kinetic Outline
         _ => {
-            if is_editorial_layout(layout) {
-                if is_outline_slot { 2 } else { 4 }
-            } else if is_outline_slot {
+            if is_outline_slot {
                 1
             } else if line_idx.is_multiple_of(2) {
                 3
@@ -371,7 +366,7 @@ pub(super) fn build_line_slots(
     split_mode: bool,
 ) -> BuiltLine {
     let (clean_main, adlib) = split_adlibs(raw_text);
-    let use_caps = !is_editorial_layout(layout) && font_style != 2 && font_style != 4;
+    let use_caps = font_style != 4 && font_style != 5;
     let display_main = if use_caps { clean_main.to_uppercase() } else { clean_main.clone() };
     let tokens = tokenize_line(&display_main);
     let n = tokens.len();
@@ -611,16 +606,21 @@ pub(super) fn build_line_slots(
                 place_single_row(&tokens, row, &spans, &role_of, &font_of, &deco_of, 0.50, start_y + r as f32 * step, boost, 0.0, max_row_w, &mut slots);
             }
         }
-        // 15: Cross — центральная горизонталь + полюса сверху и снизу.
+        // 15: Cross — центральная горизонталь (или 2 компактных ряда) + полюса сверху и снизу.
         15 => {
             if n <= 2 {
                 let rows = wrap_rows(&tokens, 18.0 * em_scale);
                 place_rows(&tokens, &rows, &spans, &role_of, &font_of, &deco_of, 0.50, 0.20, 1.12, max_row_w, |_, _| (0.0, 0.0), &mut slots);
             } else {
-                push_free_slot(&tokens, 0, &spans, &role_of, &font_of, &deco_of, 0.50, 0.24, 0.0, 0.94, n, &mut slots);
+                push_free_slot(&tokens, 0, &spans, &role_of, &font_of, &deco_of, 0.50, 0.21, 0.0, 0.94, n, &mut slots);
                 let mid: Vec<usize> = (1..n - 1).collect();
-                place_single_row(&tokens, &mid, &spans, &role_of, &font_of, &deco_of, 0.50, 0.48, 1.14, 0.0, max_row_w, &mut slots);
-                push_free_slot(&tokens, n - 1, &spans, &role_of, &font_of, &deco_of, 0.50, 0.72, 0.0, 0.96, n, &mut slots);
+                let mid_toks: Vec<String> = mid.iter().map(|&i| tokens[i].clone()).collect();
+                let mid_rows: Vec<Vec<usize>> = wrap_rows(&mid_toks, 18.0 * em_scale)
+                    .into_iter()
+                    .map(|r| r.into_iter().map(|k| mid[k]).collect())
+                    .collect();
+                place_rows(&tokens, &mid_rows, &spans, &role_of, &font_of, &deco_of, 0.50, 0.16, 1.06, max_row_w, |_, _| (0.0, 0.0), &mut slots);
+                push_free_slot(&tokens, n - 1, &spans, &role_of, &font_of, &deco_of, 0.50, 0.77, 0.0, 0.96, n, &mut slots);
             }
         }
         // 16: Fan — веер.
@@ -894,22 +894,126 @@ pub(super) fn build_line_slots(
 
     if n <= 2 {
         for s in &mut slots {
-            s.base_scale = (s.base_scale * 1.16).min(1.60);
+            s.base_scale = (s.base_scale * 1.14).min(1.52);
         }
     }
 
-    // Призрачные контурные эхо-дубли позади главной строки (как на Скриншоте 3):
-    // включаем на выразительных/широких/эхо композициях, чтобы кадр выглядел глубоким и «дорогим».
-    let wants_ghost = matches!(layout % LAYOUT_COUNT, 0 | 1 | 8 | 9 | 10 | 21 | 23 | 24 | 25 | 33 | 34 | 35 | 36)
-        || (outline_accents && line_idx.is_multiple_of(3));
-    let ghost_text = if wants_ghost && display_main.chars().count() <= 44 {
-        display_main
-    } else {
-        String::new()
-    };
-    let ghost_font = if is_editorial_layout(layout) || font_style == 2 || font_style == 4 { 2 } else { 1 };
+    // Убираем любые пересечения между словами и выход за края сцены с учётом реальных размеров глифов.
+    resolve_overlaps(&mut slots, split_mode);
 
-    BuiltLine { slots, adlib, ghost_text, ghost_font }
+    // Призрачные контурные эхо-дубли показываем ТОЛЬКО на чистой однострочной центральной
+    // композиции БЕЗ контурных слов (плотный текст в центре + тонкий контур сверху/снизу = без каши).
+    let (y_min, y_max) = slots.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), s| (lo.min(s.y), hi.max(s.y)));
+    let single_centered_row = !slots.is_empty()
+        && (y_max - y_min) < 0.055
+        && slots.iter().all(|s| (0.41..=0.55).contains(&s.y));
+    let has_outline_words = slots.iter().any(|s| s.font == 1 || s.font == 2);
+    let wants_ghost = matches!(layout % LAYOUT_COUNT, 1 | 23 | 34 | 35)
+        && single_centered_row
+        && !has_outline_words
+        && font_style != 1
+        && display_main.chars().count() <= 38;
+    let ghost_text = if wants_ghost { display_main } else { String::new() };
+
+    BuiltLine { slots, adlib, ghost_text, ghost_font: 1 }
+}
+
+/// Консервативные полуширина и полувысота слота в координатах сцены `[0..1] × [0..1]`
+/// (учитывают реальный `base-font`, ширину жирных глифов, `pad-x/y`, декор, поворот и пульс баса).
+pub(super) fn slot_half_extents(s: &WordSlot, split_mode: bool) -> (f32, f32) {
+    let em = visual_width_em(&s.text);
+    let em_w = if split_mode { 0.084 } else { 0.072 };
+    let deco_w = if s.deco == 1 || s.deco == 2 { 0.036 } else { 0.022 };
+    let deco_h = if s.deco == 1 || s.deco == 2 { 0.026 } else { 0.016 };
+    let hw0 = (em * em_w * s.base_scale + deco_w) * 0.5;
+    let hh0 = (0.118 * s.base_scale + deco_h) * 0.5;
+    let rad = s.rot.to_radians();
+    let (sn, cs) = (rad.sin().abs(), rad.cos().abs());
+    (hw0 * cs + hh0 * sn, hw0 * sn + hh0 * cs)
+}
+
+/// Гарантированно раздвигает пересекающиеся слова и вписывает всю композицию в сцену.
+fn resolve_overlaps(slots: &mut [WordSlot], split_mode: bool) {
+    if slots.is_empty() {
+        return;
+    }
+    const MIN_X: f32 = 0.04;
+    const MAX_X: f32 = 0.96;
+    const MIN_Y: f32 = 0.14;
+    const MAX_Y: f32 = 0.84;
+    const GAP_X: f32 = 0.012;
+    const GAP_Y: f32 = 0.016;
+
+    let clamp_slot = |s: &mut WordSlot| {
+        let (mut hw, mut hh) = slot_half_extents(s, split_mode);
+        let max_hw = (MAX_X - MIN_X) * 0.5;
+        let max_hh = (MAX_Y - MIN_Y) * 0.5;
+        if hw > max_hw && hw > 1e-4 {
+            s.base_scale = (s.base_scale * (max_hw / hw) * 0.96).max(0.36);
+            (hw, hh) = slot_half_extents(s, split_mode);
+        }
+        if hh > max_hh && hh > 1e-4 {
+            s.base_scale = (s.base_scale * (max_hh / hh) * 0.96).max(0.36);
+            (hw, hh) = slot_half_extents(s, split_mode);
+        }
+        let lo_x = (MIN_X + hw).min(0.5);
+        let hi_x = (MAX_X - hw).max(0.5);
+        let lo_y = (MIN_Y + hh).min(0.48);
+        let hi_y = (MAX_Y - hh).max(0.48);
+        s.x = s.x.clamp(lo_x, hi_x);
+        s.y = s.y.clamp(lo_y, hi_y);
+    };
+
+    for s in slots.iter_mut() {
+        clamp_slot(s);
+    }
+
+    let len = slots.len();
+    if len <= 1 {
+        return;
+    }
+
+    for iter in 0..64 {
+        let mut had_overlap = false;
+        for i in 0..len {
+            for j in (i + 1)..len {
+                let (hwi, hhi) = slot_half_extents(&slots[i], split_mode);
+                let (hwj, hhj) = slot_half_extents(&slots[j], split_mode);
+                let dx = slots[j].x - slots[i].x;
+                let dy = slots[j].y - slots[i].y;
+                let ox = (hwi + hwj + GAP_X) - dx.abs();
+                let oy = (hhi + hhj + GAP_Y) - dy.abs();
+                if ox > 0.0 && oy > 0.0 {
+                    had_overlap = true;
+                    // На ранних итерациях стараемся разводить слова одного ряда по X; если тесно — уходим и по Y.
+                    let prefer_x = iter < 24 && dy.abs() < 0.032 && ox < oy * 2.2;
+                    if prefer_x || ox <= oy {
+                        let dir = if dx.abs() > 1e-4 { dx.signum() } else { 1.0 };
+                        let shift = ox * 0.52 + 0.002;
+                        slots[i].x -= dir * shift;
+                        slots[j].x += dir * shift;
+                    } else {
+                        let dir = if dy.abs() > 1e-4 { dy.signum() } else { 1.0 };
+                        let shift = oy * 0.52 + 0.002;
+                        slots[i].y -= dir * shift;
+                        slots[j].y += dir * shift;
+                    }
+                    clamp_slot(&mut slots[i]);
+                    clamp_slot(&mut slots[j]);
+                }
+            }
+        }
+        if !had_overlap {
+            break;
+        }
+        // Если слова упёрлись в края сцены и всё ещё не помещаются — мягко уменьшаем масштаб всей строки.
+        if iter % 6 == 5 {
+            for s in slots.iter_mut() {
+                s.base_scale = (s.base_scale * 0.90).max(0.36);
+                clamp_slot(s);
+            }
+        }
+    }
 }
 
 fn split_by_pattern(tokens: &[String], pattern: &[usize]) -> Vec<Vec<usize>> {
@@ -1025,35 +1129,35 @@ fn place_single_row(
             2 => 0.90,
             _ => 1.0,
         };
-        let s = (role_scale * scale_mult).clamp(0.70, 1.48);
+        let s = (role_scale * scale_mult).clamp(0.70, 1.44);
         let em = visual_width_em(&tokens[idx]);
-        // 1 em шрифта Headline ≈ 0.056 от ширины сцены при scale=1.0.
-        let w = (em * 0.056 + 0.008) * s;
+        // Реальная ширина 1 em с учётом жирного шрифта, pad-x и запаса под пульс баса.
+        let w = em * 0.076 * s + 0.020;
         scales.push(s);
         widths.push(w);
     }
 
-    let gap = 0.018f32;
+    let gap = 0.024f32;
     let total_w: f32 = widths.iter().sum::<f32>() + gap * row.len().saturating_sub(1) as f32;
     let fit = if total_w > max_row_w { max_row_w / total_w } else { 1.0 };
 
     let fitted_total = total_w * fit;
     let margin = (1.0 - max_row_w) * 0.5;
-    let min_left = margin.max(0.06);
+    let min_left = margin.max(0.05);
     let max_left = (1.0 - min_left - fitted_total).max(min_left);
     let mut cursor = (center_x - fitted_total * 0.5).clamp(min_left, max_left);
     let cols = row.len();
 
     for (pos_in_row, &idx) in row.iter().enumerate() {
         let w = widths[pos_in_row] * fit;
-        let s = (scales[pos_in_row] * fit).clamp(0.54, 1.50);
+        let s = (scales[pos_in_row] * fit).clamp(0.46, 1.46);
         let (t_start, t_end) = spans[idx];
         let role = role_of(idx);
         let font = font_of(idx, role);
         let col_frac = if cols <= 1 { 0.5 } else { pos_in_row as f32 / (cols - 1) as f32 };
         out.push(WordSlot {
             text: tokens[idx].clone(),
-            x: (cursor + w * 0.5).clamp(0.09, 0.91),
+            x: (cursor + w * 0.5).clamp(0.06, 0.94),
             y: y.clamp(0.15, 0.83),
             rot: rot.clamp(-16.0, 16.0),
             base_scale: s,

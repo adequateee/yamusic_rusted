@@ -334,14 +334,14 @@ export component KineticSettingsPanel inherits Rectangle {
                     spacing: 6px;
                     alignment: start;
                     KinChip { label: T.t("Микс"); active: App.kinetic-font-style == 6; clicked => { App.kinetic-set-int("font", 6); } }
-                    KinChip { label: T.t("Контур"); active: App.kinetic-font-style == 1; clicked => { App.kinetic-set-int("font", 1); } }
-                    KinChip { label: T.t("Глянец"); active: App.kinetic-font-style == 2; clicked => { App.kinetic-set-int("font", 2); } }
                     KinChip { label: T.t("Постер"); active: App.kinetic-font-style == 3; clicked => { App.kinetic-set-int("font", 3); } }
+                    KinChip { label: "YS Headline"; active: App.kinetic-font-style == 0; clicked => { App.kinetic-set-int("font", 0); } }
+                    KinChip { label: T.t("Контур"); active: App.kinetic-font-style == 1; clicked => { App.kinetic-set-int("font", 1); } }
                 }
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
-                    KinChip { label: "YS Headline"; active: App.kinetic-font-style == 0; clicked => { App.kinetic-set-int("font", 0); } }
+                    KinChip { label: T.t("Чистый"); active: App.kinetic-font-style == 2; clicked => { App.kinetic-set-int("font", 2); } }
                     KinChip { label: T.t("Антиква"); active: App.kinetic-font-style == 4; clicked => { App.kinetic-set-int("font", 4); } }
                     KinChip { label: T.t("Моно"); active: App.kinetic-font-style == 5; clicked => { App.kinetic-set-int("font", 5); } }
                 }

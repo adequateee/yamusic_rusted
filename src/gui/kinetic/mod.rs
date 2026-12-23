@@ -421,9 +421,9 @@ impl KineticEngine {
 
         let (cam_x, cam_y, cam_scale, cam_rot) = self.compute_camera(dt, motion, cfg.camera_mode, cam_amt, beat, energy, focus_x, focus_y);
 
-        // Призрачные контурные эхо-дубли позади строки (дышат и слегка разъезжаются на басах).
+        // Призрачные контурные эхо-дубли позади плотной однострочной сцены (лёгкий фоновый шёпот).
         let ghost_alpha = if !self.ghost_text.is_empty() && self.current_idx.is_some() {
-            (line_appear * (0.16 + beat * 0.14 + energy * 0.06)).clamp(0.0, 0.34)
+            (line_appear * (0.10 + beat * 0.08 + energy * 0.04)).clamp(0.0, 0.20)
         } else {
             0.0
         };
@@ -665,10 +665,32 @@ mod tests {
                 for (li, text) in samples.iter().enumerate() {
                     let built = build_line_slots(text, layout, li, 6, true, split_mode);
                     assert!(!built.slots.is_empty(), "композиция {layout} дала пустой список для '{text}'");
+                    // Контурное фоновое эхо никогда не рисуется поверх контурных слов (нет каши).
+                    if !built.ghost_text.is_empty() {
+                        assert!(
+                            built.slots.iter().all(|s| s.font != 1 && s.font != 2),
+                            "layout {layout} смешал контурное эхо с контурным шрифтом для '{text}'"
+                        );
+                    }
                     for s in &built.slots {
-                        assert!(s.x.is_finite() && (0.08..=0.92).contains(&s.x), "layout {layout} x={}", s.x);
+                        assert!(s.x.is_finite() && (0.04..=0.96).contains(&s.x), "layout {layout} x={}", s.x);
                         assert!(s.y.is_finite() && (0.12..=0.86).contains(&s.y), "layout {layout} y={}", s.y);
-                        assert!(s.base_scale.is_finite() && (0.50..=1.70).contains(&s.base_scale));
+                        assert!(s.base_scale.is_finite() && (0.36..=1.70).contains(&s.base_scale));
+                    }
+                    // Проверяем отсутствие наслоения слов друг на друга.
+                    for i in 0..built.slots.len() {
+                        let (hwi, hhi) = layouts::slot_half_extents(&built.slots[i], split_mode);
+                        for j in (i + 1)..built.slots.len() {
+                            let (hwj, hhj) = layouts::slot_half_extents(&built.slots[j], split_mode);
+                            let ox = (hwi + hwj) - (built.slots[j].x - built.slots[i].x).abs();
+                            let oy = (hhi + hhj) - (built.slots[j].y - built.slots[i].y).abs();
+                            assert!(
+                                ox <= 0.005 || oy <= 0.005,
+                                "наслоение в layout {layout} (split={split_mode}) для '{text}': '{}' и '{}' (ox={ox:.3}, oy={oy:.3})",
+                                built.slots[i].text,
+                                built.slots[j].text
+                            );
+                        }
                     }
                 }
             }

@@ -108,7 +108,7 @@ i18n.rs            переводы интерфейса (ru, en, uz, kk)
 sprites.rs         спрайт иконок и шрифты для Slint поверх data::assets
 yandex_id.rs       окно входа через Яндекс ID
 ui/                разметка Slint (models.slint, state.slint, theme.slint, popups.slint, stems_popup.slint, kinetic.slint, kinetic_settings.slint, playerbar.slint и др.)
-assets/fonts/      встроенные OFL-шрифты кинетики с кириллицей (KineticOutline, KineticDisplay, KineticSerifOutline)
+assets/fonts/      встроенные OFL-шрифты кинетики с кириллицей (KineticOutline, KineticDisplay)
 ```
 
 ## Android: `android/src` и `android/java`

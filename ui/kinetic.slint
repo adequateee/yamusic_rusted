@@ -15,15 +15,15 @@ component KineticWordItem inherits Rectangle {
     in property <color> accent-ink;
 
     visible: word.alpha > 0.01;
-    property <length> pad-x: word.deco == 1 ? 16px : word.deco == 2 ? 14px : 6px;
-    property <length> pad-y: word.deco == 1 ? 6px : word.deco == 2 ? 6px : 4px;
-    width: txt.preferred-width + pad-x * 2;
+    // Запас по ширине/высоте нужен, чтобы правый/левый контур жирных и полых глифов (У, Г, Т, К) не обрезался.
+    property <length> pad-x: word.deco == 1 ? 18px : word.deco == 2 ? 16px : 14px;
+    property <length> pad-y: word.deco == 1 ? 8px : word.deco == 2 ? 8px : 6px;
+    width: txt.preferred-width + pad-x * 2 + 12px;
     height: txt.preferred-height + pad-y * 2 + (word.deco == 3 ? 6px : 0px);
     x: word.x * stage-w - self.width / 2;
     y: word.y * stage-h - self.height / 2;
 
     property <string> family: word.font == 1 ? "Kinetic Outline"
-        : word.font == 2 ? "Kinetic Serif Outline"
         : word.font == 3 ? "Kinetic Display"
         : word.font == 4 ? "Georgia"
         : word.font == 5 ? "Consolas"
@@ -73,14 +73,15 @@ component KineticWordItem inherits Rectangle {
         }
 
         txt := Text {
-            // Кэшируем глифы после полного проявления (alpha >= 0.99), чтобы во время влёта не пересобирать кэш.
-            cache-rendering-hint: App.motion && word.alpha >= 0.99;
-            x: root.pad-x;
+            // Без cache-rendering-hint на Text: offscreen-кэш обрезает выступающую обводку крайних букв.
+            x: 0px;
             y: root.pad-y;
+            width: parent.width;
+            horizontal-alignment: center;
             text: word.text;
             font-family: root.family;
             font-size: root.base-font;
-            font-weight: (word.font == 1 || word.font == 2 || word.font == 3) ? 400 : (word.role == 2 ? 600 : 800);
+            font-weight: (word.font == 1 || word.font == 3) ? 400 : (word.role == 2 ? 600 : 800);
             color: root.text-ink;
         }
     }
@@ -131,7 +132,7 @@ export component KineticLyrics inherits Rectangle {
         : App.kinetic-palette == 3 ? #b8ff1a
         : App.kinetic-palette == 4 ? #ffb830
         : App.accent;
-    property <string> ghost-family: App.kinetic-ghost-font == 2 ? "Kinetic Serif Outline" : "Kinetic Outline";
+    property <string> ghost-family: "Kinetic Outline";
 
     // VSync-драйвер: работает на родной частоте монитора (до 240 Гц), пока трек играет или затухают переходы.
     // На паузе `App.kinetic-running` становится false — VSync полностью останавливается (0% CPU/GPU).
@@ -298,11 +299,11 @@ export component KineticLyrics inherits Rectangle {
             transform-scale: 1 + root.beat * 0.14;
         }
 
-        // Призрачные контурные эхо-дубли позади главной строки (сверху-слева и снизу-справа, дышат на басах).
+        // Призрачные контурные эхо-дубли позади главной строки (только когда центр плотный и однострочный).
         if App.kinetic-ghost-text != "" && App.kinetic-ghost-alpha > 0.01: Text {
-            property <length> g-font: clamp(root.base-font * 0.88, 22px, 72px);
+            property <length> g-font: clamp(root.base-font * 0.84, 22px, 68px);
             x: parent.width * 0.04 - 16px * App.kinetic-ghost-offset;
-            y: parent.height * 0.48 - self.preferred-height / 2 - root.base-font * 1.12 * App.kinetic-ghost-offset;
+            y: parent.height * 0.48 - self.preferred-height / 2 - root.base-font * 1.48 * App.kinetic-ghost-offset;
             width: parent.width * 0.92;
             horizontal-alignment: center;
             overflow: elide;
@@ -313,9 +314,9 @@ export component KineticLyrics inherits Rectangle {
             color: root.accent-ink.with-alpha(App.kinetic-ghost-alpha);
         }
         if App.kinetic-ghost-text != "" && App.kinetic-ghost-alpha > 0.01: Text {
-            property <length> g-font: clamp(root.base-font * 0.88, 22px, 72px);
+            property <length> g-font: clamp(root.base-font * 0.84, 22px, 68px);
             x: parent.width * 0.04 + 16px * App.kinetic-ghost-offset;
-            y: parent.height * 0.48 - self.preferred-height / 2 + root.base-font * 1.12 * App.kinetic-ghost-offset;
+            y: parent.height * 0.48 - self.preferred-height / 2 + root.base-font * 1.48 * App.kinetic-ghost-offset;
             width: parent.width * 0.92;
             horizontal-alignment: center;
             overflow: elide;
@@ -323,7 +324,7 @@ export component KineticLyrics inherits Rectangle {
             font-family: root.ghost-family;
             font-size: g-font;
             font-weight: 400;
-            color: #ffffff.with-alpha(App.kinetic-ghost-alpha * 0.85);
+            color: #ffffff.with-alpha(App.kinetic-ghost-alpha * 0.82);
         }
 
         // Уходящая предыдущая строка.

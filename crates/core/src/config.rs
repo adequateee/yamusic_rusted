@@ -218,7 +218,7 @@ impl KineticConfig {
                 self.camera_mode = 4;
                 self.camera_amount = 0.65;
                 self.reactivity = 0.65;
-                self.font_style = 2;
+                self.font_style = 0;
                 self.outline_accents = false;
                 self.font_scale = 0.96;
                 self.speed = 0.85;
