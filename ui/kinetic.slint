@@ -145,25 +145,22 @@ export component KineticLyrics inherits Rectangle {
     }
 
     // Бесшовное басовое свечение на ВСЁ окно (центр чуть смещён к текстовой зоне, без обрезки пополам).
+    // Без cache-rendering-hint: на 4K текстура 2074×2074 жрала 17+ МБ на каждый цвет обложки,
+    // тогда как GPU рисует радиальный градиент шейдером напрямую за ~0.02 мс и 0 байт памяти.
     if App.motion && App.kinetic-glow: Rectangle {
         property <length> sz: min(root.width, root.height) * 0.96;
         x: (root.stage-x + root.stage-w / 2) - sz / 2 + App.kinetic-cam-x * root.width * 0.6;
         y: (root.height - sz) / 2 + App.kinetic-cam-y * root.height * 0.6;
         width: sz;
         height: sz;
+        border-radius: self.width / 2;
         transform-scale: 0.92 + root.energy * 0.16 + root.beat * 0.24;
-        Rectangle {
-            width: parent.width;
-            height: parent.height;
-            border-radius: self.width / 2;
-            cache-rendering-hint: true;
-            background: @radial-gradient(
-                circle,
-                root.glow-ink.with-alpha(0.30) 0%,
-                root.glow-ink.with-alpha(0.10) 45%,
-                transparent 72%
-            );
-        }
+        background: @radial-gradient(
+            circle,
+            root.glow-ink.with-alpha(0.30) 0%,
+            root.glow-ink.with-alpha(0.10) 45%,
+            transparent 72%
+        );
     }
 
     // Бесшовная световая вспышка на всё окно (мягкий радиальный импульс без вертикальной границы!).

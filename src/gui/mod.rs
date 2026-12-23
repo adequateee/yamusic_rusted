@@ -984,6 +984,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.on_minimize(move || {
         if let Some(ui) = weak.upgrade() {
             sys::minimize(ui.window());
+            sys::trim_memory();
         }
     });
     // Пока играет трек и трей доступен, окно прячется в трей, иначе приложение закрывается.
