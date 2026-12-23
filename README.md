@@ -40,7 +40,7 @@
 
 ### Яндекс Музыка и VK Музыка в одном окне
 
-Переключатель внизу боковой панели меняет источник, навигацию и библиотеку без перезапуска. Поддерживаются «Моя волна» с колесом вайбов, бесконечный «VK Микс», «Обзор», поиск, закрепление плейлистов, синхронные тексты песен, QR-вход в VK ID (+ OTP) без браузера, автодобор недостающих обложек для VK и скачивание треков на диск с тегами.
+Переключатель внизу боковой панели меняет источник, навигацию и библиотеку без перезапуска, а стратегия переключения волны (`После трека`, `Сразу`, `Вручную`) и кнопка быстрого перехода настраиваются отдельно. Поддерживаются «Моя волна» с колесом вайбов, бесконечный «VK Микс», живая синхронизация **Ynison** для Яндекса (с полной изоляцией VK), «Обзор», поиск, закрепление плейлистов, QR-вход в VK ID (+ OTP) без браузера, выбор лучшего HLS-потока VK с определением реального кодека и битрейта, автодобор недостающих обложек и скачивание треков на диск с тегами.
 
 <p align="center">
   <img src="docs/demo-sources.webp" width="840" alt="Переключение между Яндекс Музыкой (Моя волна) и VK Музыкой (VK Микс) в одном окне">
@@ -53,6 +53,10 @@
 <p align="center">
   <img src="docs/demo-stems.webp" width="840" alt="Живой 6-канальный микшер стемов HTDemucs 6s с пресетами Караоке и Акапелла">
 </p>
+
+### Кинетические тексты песен и LRCLIB (ПК)
+
+Полноэкранный режим текста работает в двух вариантах: классическая лента и нативная кинетическая типографика (в половинном виде с обложкой или на всё окно). В движке 38 процедурных композиций, 22 стиля переходов, 6 режимов камеры, вынос эдлибов в отдельный слой, встроенные OFL-шрифты с кириллицей, живая реакция на бас и VSync-рендер до 240+ Гц с полной остановкой на паузе. Если у Яндекса или VK нет синхронного текста, клиент автоматически подхватывает его из **LRCLIB**; прямо на экране доступны панель настроек, подстройка смещения таймингов и перезагрузка текста.
 
 ### Локальный анализатор аудио
 
@@ -72,9 +76,9 @@
 
 ### Что ещё умеет клиент
 
-- **Звук:** lossless FLAC, MP3 и AAC/HLS, оконный sinc-ресемплинг, кроссфейд, 10-полосный эквалайзер с пресетами, поддержка SOCKS-прокси.
-- **Контент и интерфейс:** полноэкранный плеер с очередью и синхронным текстом, подкасты и книги, нативное выделение текста и копирование обложек во всём окне, дисковый кэш обложек, локализация (`ru`, `en`, `uz`, `kk`).
-- **Интеграции:** Discord Rich Presence, системная медиа-панель Windows (SMTC с обложками) и трей, MPRIS D-Bus на Linux, встроенное автообновление с проверкой `SHA-256`.
+- **Звук:** lossless FLAC, MP3 и AAC/HLS, оконный sinc-ресемплинг, мягкое ограничение пиков, кроссфейд, 10-полосный эквалайзер с пресетами, поддержка SOCKS-прокси.
+- **Контент и интерфейс:** полноэкранный плеер с очередью, лентой и кинетикой текста, подкасты и книги, нативное выделение текста и копирование обложек во всём окне, дисковый кэш обложек, локализация (`ru`, `en`, `uz`, `kk`).
+- **Интеграции:** живая синхронизация Ynison (ПК и Android), Discord Rich Presence, системная медиа-панель Windows (SMTC с обложками) и трей, системный трей и MPRIS D-Bus на Linux, встроенное автообновление с проверкой `SHA-256`.
 - **Безопасность токенов:** токены шифруются через Windows DPAPI или системную связку ключей Linux (Secret Service).
 
 ## Мод «Kitsune Radio» для GTA VI
@@ -137,4 +141,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\android\build.ps1 -Abi arm
 
 ## English summary
 
-**Yandex Music Rusted · Kitsune Edition** is an unofficial native **Yandex Music + VK Music** desktop and mobile client written in Rust (Slint + Skia) for Windows, Linux, and Android - single-process, without Chromium or Electron. It combines both streaming sources with QR VK ID login, experimental 6-stem separation (HTDemucs 6s), a local BPM/key/chromagram audio analyzer, Windows Acrylic glass and translucent mini-player, track downloads, and companion [GTA VI Kitsune Radio](https://github.com/adequateee/GTA-VI-Yandex-Radio) support via Windows SMTC. Requires a Yandex account for initial sign-in (Yandex Plus for full Yandex tracks). Licensed under [GNU GPL-3.0-only](LICENSE).
+**Yandex Music Rusted · Kitsune Edition** is an unofficial native **Yandex Music + VK Music** desktop and mobile client written in Rust (Slint + Skia) for Windows, Linux, and Android - single-process, without Chromium or Electron. It combines both streaming sources with QR VK ID login, Ynison live sync, native kinetic lyrics (38 layouts, 22 transitions, VSync up to 240+ Hz, LRCLIB fallback), experimental 6-stem separation (HTDemucs 6s), a local BPM/key/chromagram audio analyzer, Windows Acrylic glass and translucent mini-player, track downloads, and companion [GTA VI Kitsune Radio](https://github.com/adequateee/GTA-VI-Yandex-Radio) support via Windows SMTC. Requires a Yandex account for initial sign-in (Yandex Plus for full Yandex tracks). Licensed under [GNU GPL-3.0-only](LICENSE).

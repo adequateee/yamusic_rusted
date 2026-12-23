@@ -23,7 +23,7 @@ options=('!debug' '!strip')
 provides=('yamusic_rusted')
 conflicts=('yamusic_rusted')
 source=("$url/releases/download/v$pkgver/yamusic-rusted_$pkgver-1_amd64.deb")
-sha256sums=('6b9ba5c172ed22d87c88124fa91f8e055be8357aefcbdd94eedb9818d54139af')
+sha256sums=('05c244c61c78abaa7e597d9bef7e419a9b7f5c45ff0b316d1a49254aa92109d3')
 
 package() {
   bsdtar -xf data.tar.* -C "$pkgdir"
