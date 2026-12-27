@@ -26,16 +26,16 @@ jobs:
         shell: bash
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          for f in Cargo.toml crates/core/Cargo.toml android/Cargo.toml; do
+          for f in Cargo.toml crates/core/Cargo.toml android/rust/Cargo.toml; do
             v=$(grep -m1 '^version' "$f" | cut -d'"' -f2)
             if [ "$v" != "$tag" ]; then
               echo "::error::Тег $GITHUB_REF_NAME, а в $f версия $v"
               exit 1
             fi
           done
-          av=$(grep -m1 'android:versionName=' android/AndroidManifest.xml | cut -d'"' -f2)
+          av=$(grep -m1 'versionName = "' android/app/build.gradle.kts | cut -d'"' -f2)
           if [ "$av" != "$tag" ]; then
-            echo "::error::Тег $GITHUB_REF_NAME, а в android/AndroidManifest.xml версия $av"
+            echo "::error::Тег $GITHUB_REF_NAME, а в android/app/build.gradle.kts версия $av"
             exit 1
           fi
 
@@ -189,23 +189,24 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: android -> target
+          workspaces: android/rust -> target
 
       # Версия — как NDK_VERSION в tools/apk.sh.
       - name: NDK r30
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" > /dev/null
 
-      - name: Android clippy
+      - name: Android Rust clippy
         run: |
           NDK=$(ls -d "$ANDROID_HOME/ndk"/*/ | sort -V | tail -1 | sed 's:/$::')
           TRIPLE=aarch64-linux-android
           LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
-          export CC_aarch64_linux_android="$LLVM/bin/${TRIPLE}26-clang"
-          export CXX_aarch64_linux_android="$LLVM/bin/${TRIPLE}26-clang++"
+          export CC_aarch64_linux_android="$LLVM/bin/${TRIPLE}29-clang"
+          export CXX_aarch64_linux_android="$LLVM/bin/${TRIPLE}29-clang++"
           export AR_aarch64_linux_android="$LLVM/bin/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--no-as-needed -C link-arg=-lc++_shared -C link-arg=-Wl,--as-needed"
           export ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK" ANDROID_NDK_HOME="$NDK"
-          cargo clippy --release --target "$TRIPLE" --manifest-path android/Cargo.toml --target-dir android/target -- -D warnings
+          cargo clippy --release --target "$TRIPLE" --manifest-path android/rust/Cargo.toml --target-dir android/rust/target -- -D warnings
 
       - name: APK
         env:

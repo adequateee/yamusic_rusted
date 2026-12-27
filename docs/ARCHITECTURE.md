@@ -3,8 +3,8 @@
 Репозиторий состоит из трёх крейтов:
 
 - **`yamusic_rusted`** (корень, `src/`, `ui/`) - десктопный клиент для Windows и Linux: окно на Slint + Skia и платформенные интеграции.
-- **`yamusic-core`** (`crates/core/`) - платформонезависимое ядро без зависимости от Slint: API Яндекса и VK, звуковой тракт, разделение на 6 стемов (`stems`), анализатор BPM и тональности, движок плеера, кэш, автодобор обложек и настройки. Подключается и в десктоп, и в Android.
-- **`android/`** (`yamusic_rusted_android`) - клиент для Android (`cdylib` + минимальный Java-слой для медиа-шторки, клавиатуры, `MediaStore` и системных панелей). В корневой workspace не входит (`exclude = ["android"]`), чтобы у него были свои профили сборки и `cargo test` на десктопе не требовал NDK/JNI.
+- **`yamusic-core`** (`crates/core/`) - платформонезависимое ядро без зависимости от Slint: API Яндекса и VK, звуковой тракт, разделение на 6 стемов (`stems`), анализатор BPM и тональности, кинетическая типографика (`kinetic`), движок плеера, кэш, офлайн-хранилище (`offline`), автодобор обложек и настройки. Подключается и в десктоп, и в Android.
+- **`android/`** (`android/rust/` + `android/app/`) - клиент для Android на Kotlin + Jetpack Compose + Material 3 + Media3 + Coil 3 + Glance + WorkManager, связанный с `yamusic-core` через UniFFI-мост `android/rust` (`yamusic_rusted_android`, `cdylib`). В корневой workspace не входит (`exclude = ["android/rust"]`), чтобы у него были свои профили сборки и `cargo test` на десктопе не требовал NDK/JNI.
 
 Вся бизнес-логика, парсинг и аудиообработка живут в `crates/core` и покрываются юнит-тестами.
 
@@ -67,9 +67,14 @@ data/              кэш, ассеты, обложки, скачивание
   net_store.rs     данные страниц (Яндекс + VK): сразу из кэша, свежие в фоне
   images.rs        фоновая загрузка, дисковый кэш и декодирование картинок в RGBA
   covers.rs        подбор отсутствующих обложек треков VK (Яндекс Музыка -> Deezer -> iTunes)
+  offline.rs       локальная офлайн-библиотека (аудио, обложки, атомарный index.json)
   assets.rs        шрифты, иконки и словари из app.asar или с сайта
   save.rs, tags.rs скачивание треков (Яндекс и VK) и теги ID3/FLAC
   palette.rs       палитра «Моей волны»
+kinetic/           движок кинетической типографики (общий для десктопа и Android)
+  mod.rs           интерполированные часы, камера, вспышки, ViewportMode и тесты
+  layouts.rs       38 процедурных типографических композиций с портретной адаптацией
+  transitions.rs   22 стиля входа слов и ухода предыдущей строки
 config.rs          настройки (config.json), запечатывание секретов и лог
 fmt.rs             склонения, разряды, время и даты
 update.rs          проверка релизов на GitHub
@@ -99,11 +104,7 @@ gui/               связь Slint с ядром
   shell.rs         окно, масштаб, тема, glass, иконки, трей, медиапанель, обновления
   nav.rs           переходы между страницами и история
   player_ui.rs     синхронизация плеера, стемов, анализатора, очереди, EQ и скачивания
-  fullscreen.rs    полноэкранный плеер, синхронный текст и управление смещением таймингов
-  kinetic/         нативный движок кинетической типографики (VSync до 240 Гц, 6 режимов камеры)
-    mod.rs         интерполированные часы, камера, вспышки, кадр и тесты
-    layouts.rs     38 процедурных типографических композиций и подбор шрифтов
-    transitions.rs 22 стиля входа слов и ухода предыдущей строки
+  fullscreen.rs    полноэкранный плеер, синхронный текст, управление смещением и адаптер к core::kinetic
   menus.rs         контекстные меню
   modals.rs        авторизация (Яндекс и VK), переключение источника, настройки и профиль
   album_about.rs, keys.rs, playlist_cards.rs, scroll_memory.rs, track_about.rs, track_card.rs
@@ -115,34 +116,37 @@ ui/                разметка Slint (models.slint, state.slint, theme.slin
 assets/fonts/      встроенные OFL-шрифты кинетики с кириллицей (KineticOutline, KineticDisplay)
 ```
 
-## Android: `android/src` и `android/java`
+## Android: `android/rust` и `android/app`
 
 ```text
-android/src/
-  lib.rs           точка входа NativeActivity, жизненный цикл (LowMemory, фон), таймер сна и sync
-  home.rs          главный экран и вкладки
-  pages/           стек навигации и светлые страницы (Яндекс + VK)
-    mod.rs         типы блоков, стек, ограниченный кэш страниц и навигация
-    actions.rs     обработчики кликов, меню, шапок, чипов и поиска
-    render.rs      сборка Slint-моделей блоков и ленивая загрузка картинок
-    fetch.rs       фоновая загрузка и разбор страниц Яндекс Музыки и VK Музыки
-  now.rs           экран текущего трека, очередь и реакции
-  profile.rs       профиль, настройки, вход в Яндекс и QR/OTP-вход в VK
-  media.rs         мост JNI с MediaService для медиа-шторки и кнопок гарнитуры
-  download.rs      фоновое скачивание треков через MediaStoreWriter
-  images.rs        кэш обложек в памяти с ограничением бюджета
-  original.rs      чтение шрифтов, иконок и шейдера волны из установленного приложения
-  wave_gl.rs, wave.frag   OpenGL ES шейдер фона «Моей волны»
-  blob.rs, mood.rs, vector.rs   графические ресурсы и настройки волны
-  sys.rs           обёртки JNI: шаринг, клавиатура, статус-бар, системные пути
+android/rust/src/
+  lib.rs              JNI-инициализация ndk-context, KeystoreBridge, init_app, sample rate
+  auth_bridge.rs      авторизация Яндекс (device code) и VK (QR/auth_url/OTP)
+  player_bridge.rs    синглтон Player, PlayerObserver, очередь, реакции, Ynison, лирика/LRCLIB, кэш треков
+  catalog_bridge.rs   главная, поиск, коллекция, страницы Яндекс/VK, колесо и настройки волны, история
+  kinetic_bridge.rs   кадры и настройки yamusic_core::kinetic с aspect_ratio
+  settings_bridge.rs  настройки, 10-полосный EQ (live + пресеты), проверка обновлений GitHub
+  offline_bridge.rs   офлайн-библиотека, скачивание, воспроизведение offline:, экспорт в temp
+  recognize_bridge.rs распознавание PCM 16 кГц (Shazam v5)
+  bin/uniffi-bindgen.rs   генератор Kotlin-биндингов (под фичей bindgen)
 
-android/java/io/github/adequateee/yamusicrusted/
-  MediaService.java      foreground-сервис и MediaSession для шторки уведомлений
-  Keyboard.java          управление экранной клавиатурой поверх NativeActivity
-  MediaStoreWriter.java  сохранение аудиофайлов через MediaStore (Android 10+)
-  SystemBars.java        отступы вырезов экрана и системных панелей
-
-android/ui/
-  app.slint, home.slint, now.slint, profile.slint, sheets.slint, common.slint
-  page_types.slint, page_parts.slint, page_blocks.slint, pages.slint   разметка светлых страниц и мини-плеера
+android/app/src/main/java/io/github/adequateee/yamusicrusted/
+  App.kt              инициализация ndk-context, ядра, Coil 3 (VkCoverLookupFetcher) и репозиториев
+  MainActivity.kt     edge-to-edge Compose host, MediaController, тема/язык, deep link recognize
+  core/               NativeBridge, KeystoreSecrets, PlayerRepository, CatalogRepository,
+                      SettingsRepository, OfflineRepository, SleepTimerManager, CoverImageLoader
+  media/              MusicLibraryService (Media3), RustPlayerAdapter, AudioFocusController, AutoBrowseTree
+  offline/            DownloadWorker (WorkManager), MediaStoreExporter (Scoped Storage)
+  audio/              MicRecorder (AudioRecord 16 кГц моно для распознавания)
+  widget/             PlayerGlanceWidget (4x1/4x2), WaveQuickGlanceWidget (2x2), ActionCallbacks, WidgetUpdater
+  ui/
+    theme/            YaMusicTheme (токены), WaveBackground (AGSL RuntimeShader + Canvas fallback)
+    navigation/       AppNavHost (NavigationBar / NavigationRail, полноэкранный оверлей плеера)
+    wave/             WaveScreen, WaveSettingsSheet
+    player/           FullPlayerScreen, QueueSheet, LyricsView, KineticCanvas, KineticSettingsSheet, PlayerSheets
+    pages/            HomeFeedScreen, SearchScreen, CollectionScreen, TrackListScreen,
+                      ArtistScreen, HistoryScreen, OfflineScreen, RecognizeScreen, PageCommon
+    components/       MiniPlayerBar, TrackRow, MediaCard, TrackContextSheet, QuickPlayerSheet, CoverArt
+    auth/             AuthScreen (Яндекс Custom Tabs, VK QR/auth_url/OTP)
+    settings/         SettingsScreen, EqScreen
 ```

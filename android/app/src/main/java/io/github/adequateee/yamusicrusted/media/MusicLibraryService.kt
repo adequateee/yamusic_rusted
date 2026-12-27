@@ -20,6 +20,7 @@ import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -136,14 +137,14 @@ class MusicLibraryService : MediaLibraryService() {
                     if (item != null) {
                         future.set(LibraryResult.ofItem(item, null))
                     } else {
-                        future.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                        future.set(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
                     }
                 } catch (e: CancellationException) {
                     future.cancel(true)
                     throw e
                 } catch (t: Throwable) {
                     Log.w(TAG, "Auto onGetItem failed for $mediaId", t)
-                    future.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN))
+                    future.set(LibraryResult.ofError(SessionError.ERROR_UNKNOWN))
                 }
             }
             return future

@@ -108,7 +108,7 @@ fun KineticCanvas(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    remember(context) { KineticFonts.ensureLoaded(context) }
+    LaunchedEffect(context) { KineticFonts.ensureLoaded(context) }
 
     val latestPosSec by rememberUpdatedState(posSec)
     val latestOffsetSec by rememberUpdatedState(offsetSec)

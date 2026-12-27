@@ -47,29 +47,22 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: android -> target
+          workspaces: android/rust -> target
       - name: NDK r30
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" > /dev/null
-      - name: Android clippy
+      - name: Android Rust clippy
         run: |
           NDK=$(ls -d "$ANDROID_HOME/ndk"/*/ | sort -V | tail -1 | sed 's:/$::')
           TRIPLE=aarch64-linux-android
           LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
-          export CC_aarch64_linux_android="$LLVM/bin/${TRIPLE}26-clang"
-          export CXX_aarch64_linux_android="$LLVM/bin/${TRIPLE}26-clang++"
+          export CC_aarch64_linux_android="$LLVM/bin/${TRIPLE}29-clang"
+          export CXX_aarch64_linux_android="$LLVM/bin/${TRIPLE}29-clang++"
           export AR_aarch64_linux_android="$LLVM/bin/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--no-as-needed -C link-arg=-lc++_shared -C link-arg=-Wl,--as-needed"
           export ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK" ANDROID_NDK_HOME="$NDK"
-          cargo clippy --release --target "$TRIPLE" --manifest-path android/Cargo.toml --target-dir android/target -- -D warnings
-      - name: Android javac
+          cargo clippy --release --target "$TRIPLE" --manifest-path android/rust/Cargo.toml --target-dir android/rust/target -- -D warnings
+      - name: Android Gradle tests and lint
         run: |
-          BT=$(ls -d "$ANDROID_HOME/build-tools"/*/ | sort -V | tail -1 | sed 's:/$::')
-          PLATFORM="$ANDROID_HOME/platforms/android-35"
-          [ -d "$PLATFORM" ] || PLATFORM=$(ls -d "$ANDROID_HOME/platforms/android-"[0-9]*/ | sort -V | tail -1 | sed 's:/$::')
-          OUT=$(mktemp -d)
-          trap 'rm -rf "$OUT"' EXIT
-          mkdir -p "$OUT/gen" "$OUT/classes"
-          "$BT/aapt2" compile --dir android/res -o "$OUT/res.zip"
-          "$BT/aapt2" link -o "$OUT/u.apk" --manifest android/AndroidManifest.xml -I "$PLATFORM/android.jar" --java "$OUT/gen" "$OUT/res.zip"
-          find android/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
-          "$JAVA_HOME/bin/javac" --release 11 -Xlint:all -encoding UTF-8 -classpath "$PLATFORM/android.jar" -d "$OUT/classes" @"$OUT/sources.txt"
+          chmod +x android/gradlew
+          (cd android && ./gradlew testDebugUnitTest lintDebug -PrustAbis=arm64-v8a -PrustProfile=fast --no-daemon)

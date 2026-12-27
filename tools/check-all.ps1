@@ -1,8 +1,8 @@
 ﻿# Локальная проверка перед коммитом или релизом:
 # 1) cargo clippy --workspace --all-targets -- -D warnings
 # 2) cargo test --workspace
-# 3) cargo check/clippy для Android (aarch64-linux-android)
-# 4) javac -Xlint:all для Android Java-сервисов
+# 3) cargo clippy для Android Rust-моста (aarch64-linux-android)
+# 4) Gradle testDebugUnitTest и lintDebug для Android-приложения
 param(
     [switch] $SkipAndroid
 )
@@ -30,45 +30,34 @@ try {
     if (-not $sdk) { throw 'ANDROID_HOME не задан (или запустите с -SkipAndroid)' }
     $env:ANDROID_HOME = $sdk
     $ndk = Get-ChildItem "$sdk\ndk" -Directory | Where-Object { $_.Name -match '^\d+(\.\d+){1,3}$' } | Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty FullName
-    $bt = Get-ChildItem "$sdk\build-tools" -Directory | Where-Object { $_.Name -match '^\d+(\.\d+){1,3}$' } | Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty FullName
-    $platform = Get-ChildItem "$sdk\platforms" -Directory | Where-Object { $_.Name -match '^android-\d+$' } | Sort-Object { [int]($_.Name -replace 'android-', '') } | Select-Object -Last 1 -ExpandProperty FullName
-    if (-not $ndk -or -not $bt -or -not $platform) { throw 'Не найдены NDK, build-tools или platform в ANDROID_HOME' }
+    if (-not $ndk) { throw 'Не найден NDK в ANDROID_HOME' }
     if (-not $env:JAVA_HOME) { $env:JAVA_HOME = 'E:\Android\android-studio\jbr' }
 
     $triple = 'aarch64-linux-android'
-    $api = 26
+    $api = 29
     $llvm = "$ndk\toolchains\llvm\prebuilt\windows-x86_64"
     $clang = "$llvm\bin\$triple$api-clang.cmd"
     $env:CC_aarch64_linux_android = $clang
     $env:CXX_aarch64_linux_android = "$llvm\bin\$triple$api-clang++.cmd"
     $env:AR_aarch64_linux_android = "$llvm\bin\llvm-ar.exe"
     $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $clang
+    $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--no-as-needed -C link-arg=-lc++_shared -C link-arg=-Wl,--as-needed'
     $env:ANDROID_NDK_ROOT = $ndk
     $env:ANDROID_NDK = $ndk
     $env:ANDROID_NDK_HOME = $ndk
     if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = 'E:\Android\cargo-target\yamusic_rusted' }
 
-    Write-Host '==> [3/4] Android clippy (aarch64-linux-android)' -ForegroundColor Cyan
-    & cargo clippy --release --target $triple --manifest-path "$root\android\Cargo.toml" -- -D warnings
-    if ($LASTEXITCODE -ne 0) { throw 'Android clippy упал' }
+    Write-Host '==> [3/4] Android Rust clippy (aarch64-linux-android)' -ForegroundColor Cyan
+    & cargo clippy --release --target $triple --manifest-path "$root\android\rust\Cargo.toml" -- -D warnings
+    if ($LASTEXITCODE -ne 0) { throw 'Android Rust clippy упал' }
 
-    Write-Host '==> [4/4] Android javac (-Xlint:all)' -ForegroundColor Cyan
-    $out = Join-Path $env:CARGO_TARGET_DIR 'javac-check'
-    Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force "$out\classes", "$out\gen" | Out-Null
+    Write-Host '==> [4/4] Android Gradle testDebugUnitTest и lintDebug' -ForegroundColor Cyan
+    Push-Location "$root\android"
     try {
-        Copy-Item "$root\android\res" "$out\res" -Recurse
-        Copy-Item "$root\android\java" "$out\java" -Recurse
-        Copy-Item "$root\android\AndroidManifest.xml" "$out\AndroidManifest.xml" -Force
-        & "$bt\aapt2.exe" compile --dir "$out\res" -o "$out\res.zip"
-        if ($LASTEXITCODE -ne 0) { throw 'aapt2 compile упал' }
-        & "$bt\aapt2.exe" link -o "$out\u.apk" --manifest "$out\AndroidManifest.xml" -I "$platform\android.jar" --java "$out\gen" "$out\res.zip"
-        if ($LASTEXITCODE -ne 0) { throw 'aapt2 link упал' }
-        $sources = Get-ChildItem "$out\java", "$out\gen" -Recurse -Filter *.java | ForEach-Object FullName
-        & "$env:JAVA_HOME\bin\javac.exe" --release 11 -Xlint:all -encoding UTF-8 -classpath "$platform\android.jar" -d "$out\classes" @sources
-        if ($LASTEXITCODE -ne 0) { throw 'javac упал' }
+        & .\gradlew.bat testDebugUnitTest lintDebug -PrustAbis=arm64-v8a -PrustProfile=fast --no-daemon
+        if ($LASTEXITCODE -ne 0) { throw 'Android Gradle проверки упали' }
     } finally {
-        Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
+        Pop-Location
     }
 
     Write-Host '==> Все проверки пройдены.' -ForegroundColor Green
