@@ -413,8 +413,8 @@ fn run_capture(
             break;
         }
         pcm.clear();
-        for pair in raw[..(n & !1)].chunks_exact(2) {
-            pcm.push(i16::from_le_bytes([pair[0], pair[1]]));
+        for &pair in raw[..(n & !1)].as_chunks::<2>().0 {
+            pcm.push(i16::from_le_bytes(pair));
         }
         let rms = sig_gen.push_s16_16k(&pcm);
         peak_rms = peak_rms.max(rms);
