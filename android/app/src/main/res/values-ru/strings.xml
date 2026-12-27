@@ -196,4 +196,79 @@
     <string name="quick_player_title">Сейчас играет</string>
     <string name="quick_player_queue_title">Далее в очереди</string>
     <string name="quick_player_open_album">Открыть альбом</string>
+
+    <!-- Настройки Вехи 4 -->
+    <string name="settings_title">Настройки</string>
+    <string name="settings_cd_open">Настройки</string>
+    <string name="settings_section_profile">Профиль</string>
+    <string name="settings_manage_accounts">Управление аккаунтами</string>
+    <string name="settings_status_connected">Подключён: %1$s</string>
+    <string name="settings_status_not_connected">Не подключён</string>
+
+    <string name="settings_section_audio">Звук</string>
+    <string name="settings_quality_title">Качество звука</string>
+    <string name="settings_quality_superb">Превосходное</string>
+    <string name="settings_quality_optimal">Оптимальное</string>
+    <string name="settings_quality_economy">Экономичное</string>
+    <string name="settings_quality_superb_desc">FLAC или максимальный битрейт</string>
+    <string name="settings_quality_optimal_desc">Баланс качества и трафика</string>
+    <string name="settings_quality_economy_desc">Экономия трафика</string>
+    <string name="settings_eq_title">Эквалайзер</string>
+    <string name="settings_eq_subtitle_on">Включён · %1$s</string>
+    <string name="settings_eq_subtitle_off">Выключен</string>
+    <string name="settings_crossfade_title">Кроссфейд</string>
+    <string name="settings_crossfade_subtitle">Плавный переход между треками</string>
+    <string name="settings_crossfade_secs">%1$d с</string>
+    <string name="settings_mix_wave_title">Микс волн</string>
+    <string name="settings_mix_wave_ratio">Яндекс %1$d%% · VK %2$d%%</string>
+    <string name="settings_mix_pattern_title">Режим чередования</string>
+    <string name="settings_mix_pattern_balanced">По балансу</string>
+    <string name="settings_mix_pattern_pairs">Блоками по 2</string>
+    <string name="settings_mix_pattern_random">Случайно</string>
+
+    <!-- Эквалайзер Вехи 4 -->
+    <string name="eq_title">Эквалайзер</string>
+    <string name="eq_reset">Сбросить</string>
+    <string name="eq_enabled_title">Включить эквалайзер</string>
+    <string name="eq_enabled_subtitle">10-полосный фильтр с предусилением</string>
+    <string name="eq_presets_title">Пресеты</string>
+    <string name="eq_preamp_title">Предусиление</string>
+    <string name="eq_bands_title">Полосы частот</string>
+    <string name="eq_unit_hz">%1$d Гц</string>
+    <string name="eq_unit_khz">%1$s кГц</string>
+    <string name="eq_unit_db">%1$s дБ</string>
+    <string name="eq_custom_fallback">Своя настройка</string>
+
+    <string name="settings_section_interface">Интерфейс и библиотека</string>
+    <string name="settings_theme_title">Тема</string>
+    <string name="settings_theme_system">Системная</string>
+    <string name="settings_theme_light">Светлая</string>
+    <string name="settings_theme_dark">Тёмная</string>
+    <string name="settings_lang_title">Язык</string>
+    <string name="settings_lang_system">Системный</string>
+    <string name="settings_lang_ru">Русский</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_wave_motion_title">Движение волны</string>
+    <string name="settings_wave_motion_subtitle">Анимированный фон на экране волны</string>
+    <string name="settings_allow_explicit_title">Треки 18+</string>
+    <string name="settings_allow_explicit_subtitle">Показывать и включать треки 18+</string>
+    <string name="settings_add_to_end_title">Добавлять в конец плейлиста</string>
+    <string name="settings_add_to_end_subtitle">Вместо добавления в начало</string>
+    <string name="settings_vk_cover_lookup_title">Автоподбор обложек VK</string>
+    <string name="settings_vk_cover_lookup_subtitle">Находить недостающие обложки автоматически</string>
+    <string name="settings_cover_disk_cache_title">Дисковый кэш обложек</string>
+    <string name="settings_cover_disk_cache_subtitle">Сохранять обложки на устройстве</string>
+    <string name="settings_lyrics_kinetic_title">Кинетический текст</string>
+    <string name="settings_lyrics_kinetic_subtitle">Анимированная типографика в плеере</string>
+
+    <string name="settings_section_about">О приложении</string>
+    <string name="settings_version_title">Версия</string>
+    <string name="settings_check_updates_title">Проверять обновления</string>
+    <string name="settings_check_updates_subtitle">Сообщать о выходе новых версий</string>
+    <string name="settings_check_now">Проверить сейчас</string>
+    <string name="settings_checking_updates">Проверка…</string>
+    <string name="settings_update_up_to_date">Установлена последняя версия</string>
+    <string name="settings_update_available">Доступно обновление: %1$s</string>
+    <string name="settings_update_open">Открыть страницу релиза</string>
+    <string name="settings_update_error">Не удалось проверить обновления: %1$s</string>
 </resources>

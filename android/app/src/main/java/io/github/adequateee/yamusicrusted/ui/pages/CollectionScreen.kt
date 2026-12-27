@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,6 +68,7 @@ fun CollectionScreen(
     bottomContentPadding: Dp,
     onOpenTarget: (String) -> Unit,
     onOpenAccounts: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -135,6 +137,13 @@ fun CollectionScreen(
                     Icon(
                         imageVector = Icons.Rounded.ManageAccounts,
                         contentDescription = stringResource(R.string.player_cd_accounts),
+                        tint = colors.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = stringResource(R.string.settings_cd_open),
                         tint = colors.onSurfaceVariant,
                     )
                 }

@@ -12,6 +12,7 @@ mod auth_bridge;
 mod catalog_bridge;
 mod kinetic_bridge;
 mod player_bridge;
+mod settings_bridge;
 
 pub use auth_bridge::BridgeError;
 

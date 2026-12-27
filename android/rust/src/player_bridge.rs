@@ -7,11 +7,16 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread;
 use std::time::Duration;
 
-use yamusic_core::api::{self, links, Api, Track};
+use yamusic_core::api::{self, links, Api, Lyrics, Track};
+use yamusic_core::audio::analyze::TrackAnalysis;
+use yamusic_core::audio::eq::EqParams;
+use yamusic_core::audio::meter::AudioMeter;
 use yamusic_core::config::{self, Config};
 use yamusic_core::data::{covers, images};
 use yamusic_core::player::{After, Cmd, ListKind, MixWaveCfg, Player, Repeat, Source, Status};
 use yamusic_core::vk_api::{self, VkApi};
+
+use crate::auth_bridge::BridgeError;
 
 const DEFAULT_COVER_PX: u32 = 600;
 const TRACK_COVER_PX: u32 = 400;
@@ -20,6 +25,7 @@ const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
 const REFRESH_MARGIN_SECS: u64 = 7 * 86_400;
 const OBS_DEBOUNCE: Duration = Duration::from_millis(50);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(15);
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(15);
 
 static PLAYER: OnceLock<Player> = OnceLock::new();
 static NOTIFY_TX: OnceLock<Sender<()>> = OnceLock::new();
@@ -304,6 +310,14 @@ pub(crate) fn send_cmd(cmd: Cmd) {
     ensure_player().send(cmd);
 }
 
+pub(crate) fn eq_params() -> Option<Arc<EqParams>> {
+    PLAYER.get().map(|p| p.eq.clone())
+}
+
+pub(crate) fn audio_meter() -> Option<Arc<AudioMeter>> {
+    PLAYER.get().map(|p| p.meter.clone())
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct TrackDto {
     pub id: String,
@@ -372,6 +386,40 @@ impl From<RepeatDto> for Repeat {
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
+pub struct TrackAnalysisDto {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub bpm: Option<u16>,
+    pub key_label: String,
+    pub key_confidence: f32,
+    pub chroma: Vec<f32>,
+    pub analyzing: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SyncLineDto {
+    pub from_sec: f32,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct LyricsDto {
+    pub track_id: String,
+    pub lines: Vec<SyncLineDto>,
+    pub plain_text: String,
+    pub synced: bool,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct YnisonDeviceDto {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
 pub struct PlayerSnapshot {
     pub status: PlayerStatusDto,
     pub uid: String,
@@ -390,6 +438,7 @@ pub struct PlayerSnapshot {
     pub repeat: RepeatDto,
     pub shuffle: bool,
     pub format: String,
+    pub analysis: Option<TrackAnalysisDto>,
     pub error: Option<String>,
 }
 
@@ -491,6 +540,7 @@ pub fn player_snapshot() -> PlayerSnapshot {
             repeat: RepeatDto::Off,
             shuffle: false,
             format: String::new(),
+            analysis: None,
             error: None,
         };
     };
@@ -507,6 +557,7 @@ pub fn player_snapshot() -> PlayerSnapshot {
     let disliked = s.disliked || s.track.as_ref().is_some_and(|t| p.is_disliked(&t.id));
     let track = s.track.as_ref().map(track_to_dto);
     let upcoming = s.upcoming.iter().map(track_to_dto).collect();
+    let analysis = s.analysis.as_ref().map(analysis_to_dto);
 
     PlayerSnapshot {
         status: status_to_dto(s.status),
@@ -526,7 +577,20 @@ pub fn player_snapshot() -> PlayerSnapshot {
         repeat: s.repeat.into(),
         shuffle: s.shuffle,
         format: s.format,
+        analysis,
         error: s.error.map(|(msg, _)| msg),
+    }
+}
+
+fn analysis_to_dto(a: &TrackAnalysis) -> TrackAnalysisDto {
+    TrackAnalysisDto {
+        sample_rate: a.sample_rate,
+        channels: a.channels,
+        bpm: a.bpm,
+        key_label: a.key_label(),
+        key_confidence: a.key_confidence,
+        chroma: a.chroma.to_vec(),
+        analyzing: a.analyzing,
     }
 }
 
@@ -851,4 +915,117 @@ pub fn player_cover_bytes(cover_url: String, size_px: u32) -> Option<Vec<u8>> {
         return fetch_http_cover(&cover_url);
     }
     None
+}
+
+fn track_for_lyrics(track_id: &str) -> Option<Track> {
+    cached_track(track_id).or_else(|| {
+        PLAYER
+            .get()
+            .and_then(|p| p.state().track)
+            .filter(|t| t.id == track_id)
+    })
+}
+
+fn merge_lrclib_fallback(track_id: &str, primary: Result<Lyrics, String>) -> Result<Lyrics, String> {
+    let need_lrclib = match &primary {
+        Ok(l) => l.synced.is_empty(),
+        Err(_) => true,
+    };
+    if !need_lrclib {
+        return primary;
+    }
+    let lrclib = track_for_lyrics(track_id)
+        .and_then(|t| api::lrclib::fetch(&t.artists, &t.title, t.duration_ms));
+    match (primary, lrclib) {
+        (Ok(p), Some(l)) if !l.synced.is_empty() => Ok(Lyrics {
+            synced: l.synced,
+            source: l.source,
+            text: if p.text.is_empty() { l.text } else { p.text },
+            writers: if p.writers.is_empty() {
+                l.writers
+            } else {
+                p.writers
+            },
+        }),
+        (Ok(p), Some(l)) if p.text.is_empty() => Ok(l),
+        (Ok(p), _) => Ok(p),
+        (Err(_), Some(l)) => Ok(l),
+        (Err(e), None) => Err(e),
+    }
+}
+
+fn lyrics_to_dto(track_id: String, lyrics: Lyrics) -> LyricsDto {
+    let synced = !lyrics.synced.is_empty();
+    let lines = lyrics
+        .synced
+        .into_iter()
+        .map(|l| SyncLineDto {
+            from_sec: l.from,
+            text: l.text,
+        })
+        .collect();
+    let plain_text = lyrics.text.join("\n");
+    LyricsDto {
+        track_id,
+        lines,
+        plain_text,
+        synced,
+        source: lyrics.source,
+    }
+}
+
+/// Загружает текст трека (Яндекс Музыка или VK) с фолбэком синхронного текста на LRCLIB.
+#[uniffi::export]
+pub fn fetch_lyrics(track_id: String) -> Result<LyricsDto, BridgeError> {
+    let primary = if vk_api::is_vk_track(&track_id) {
+        let vk = vk_api().ok_or_else(|| BridgeError::msg("Нет входа в VK Музыку"))?;
+        vk.lyrics(&track_id)
+    } else {
+        let api = yandex_api().ok_or_else(|| BridgeError::msg("Нет входа в Яндекс Музыку"))?;
+        api.lyrics(&track_id)
+    };
+    merge_lrclib_fallback(&track_id, primary)
+        .map(|lyrics| lyrics_to_dto(track_id, lyrics))
+        .map_err(BridgeError::msg)
+}
+
+/// Возвращает список других доступных устройств Ynison в аккаунте Яндекса.
+#[uniffi::export]
+pub fn fetch_ynison_devices() -> Result<Vec<YnisonDeviceDto>, BridgeError> {
+    let api = yandex_api().ok_or_else(|| BridgeError::msg("Нет входа в Яндекс Музыку"))?;
+    let token = api.token();
+    if token.trim().is_empty() {
+        return Err(BridgeError::msg("Нет входа в Яндекс Музыку"));
+    }
+    let my_id = api::ynison::device_id();
+    let list = api::ynison::devices(&token, &my_id).map_err(BridgeError::msg)?;
+    Ok(list
+        .into_iter()
+        .map(|d| YnisonDeviceDto {
+            id: d.id,
+            title: d.title,
+            kind: d.kind,
+            active: d.active,
+        })
+        .collect())
+}
+
+/// Переводит воспроизведение на указанное устройство Ynison (`None` — забрать на это устройство).
+#[uniffi::export]
+pub fn transfer_to_device(device_id: Option<String>) -> Result<(), BridgeError> {
+    let Some(player) = PLAYER.get() else {
+        return Err(BridgeError::msg("Плеер не инициализирован"));
+    };
+    let (tx, rx) = mpsc::channel();
+    player.send(Cmd::TransferDevice(
+        device_id,
+        Box::new(move |res| {
+            let _ = tx.send(res);
+        }),
+    ));
+    match rx.recv_timeout(TRANSFER_TIMEOUT) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(BridgeError::msg(e)),
+        Err(_) => Err(BridgeError::msg("Таймаут передачи воспроизведения")),
+    }
 }

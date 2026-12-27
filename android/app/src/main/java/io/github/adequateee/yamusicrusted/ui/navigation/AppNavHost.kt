@@ -1,7 +1,9 @@
 package io.github.adequateee.yamusicrusted.ui.navigation
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -31,6 +33,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,7 +60,6 @@ import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.core.CatalogRepository
 import io.github.adequateee.yamusicrusted.core.PlayerRepository
 import io.github.adequateee.yamusicrusted.ui.components.MiniPlayerBar
-import io.github.adequateee.yamusicrusted.ui.components.QuickPlayerSheet
 import io.github.adequateee.yamusicrusted.ui.pages.ArtistScreen
 import io.github.adequateee.yamusicrusted.ui.pages.CollectionScreen
 import io.github.adequateee.yamusicrusted.ui.pages.HistoryScreen
@@ -65,6 +67,9 @@ import io.github.adequateee.yamusicrusted.ui.pages.HomeFeedScreen
 import io.github.adequateee.yamusicrusted.ui.pages.SearchScreen
 import io.github.adequateee.yamusicrusted.ui.pages.TrackListScreen
 import io.github.adequateee.yamusicrusted.ui.pages.TrackListSource
+import io.github.adequateee.yamusicrusted.ui.player.FullPlayerScreen
+import io.github.adequateee.yamusicrusted.ui.settings.EqScreen
+import io.github.adequateee.yamusicrusted.ui.settings.SettingsScreen
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
 import io.github.adequateee.yamusicrusted.ui.wave.WaveScreen
 import uniffi.yamusic.AuthState
@@ -76,6 +81,8 @@ private object Routes {
     const val COLLECTION = "collection"
 
     const val HISTORY = "history"
+    const val SETTINGS = "settings"
+    const val EQ = "settings/eq"
     const val TRACKLIST_LIKES = "tracklist/likes"
     const val TRACKLIST_VK_MY_AUDIOS = "tracklist/vk_my_audios"
     const val TRACKLIST_ALBUM = "tracklist/album/{id}"
@@ -185,7 +192,13 @@ fun AppNavHost(
     val isOnWave = currentRoute == Routes.WAVE
     val showMiniPlayer = hasActiveTrack && !isOnWave
 
-    var showQuickPlayer by rememberSaveable { mutableStateOf(false) }
+    var showFullPlayer by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(hasActiveTrack) {
+        if (!hasActiveTrack) {
+            showFullPlayer = false
+        }
+    }
 
     val activeTabRoute = when {
         currentRoute == Routes.WAVE -> Routes.WAVE
@@ -193,6 +206,8 @@ fun AppNavHost(
         currentRoute == Routes.SEARCH -> Routes.SEARCH
         currentRoute == Routes.COLLECTION ||
             currentRoute == Routes.HISTORY ||
+            currentRoute == Routes.SETTINGS ||
+            currentRoute == Routes.EQ ||
             currentRoute == Routes.TRACKLIST_LIKES ||
             currentRoute == Routes.TRACKLIST_VK_MY_AUDIOS -> Routes.COLLECTION
         else -> null
@@ -276,6 +291,32 @@ fun AppNavHost(
                         bottomContentPadding = bottomContentPadding,
                         onOpenTarget = openTarget,
                         onOpenAccounts = onOpenAccounts,
+                        onOpenSettings = {
+                            navController.navigate(Routes.SETTINGS) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(
+                        authState = authState,
+                        bottomContentPadding = bottomContentPadding,
+                        onBack = { navController.popBackStack() },
+                        onOpenAccounts = onOpenAccounts,
+                        onOpenEq = {
+                            navController.navigate(Routes.EQ) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+
+                composable(Routes.EQ) {
+                    EqScreen(
+                        bottomContentPadding = bottomContentPadding,
+                        onBack = { navController.popBackStack() },
                     )
                 }
 
@@ -404,7 +445,7 @@ fun AppNavHost(
                 if (snap != null) {
                     MiniPlayerBar(
                         snapshot = snap,
-                        onOpenPlayer = { showQuickPlayer = true },
+                        onOpenPlayer = { showFullPlayer = true },
                         onTogglePlayPause = { PlayerRepository.playPause() },
                         onToggleLike = { PlayerRepository.toggleLike() },
                         onNext = { PlayerRepository.next() },
@@ -415,103 +456,119 @@ fun AppNavHost(
         }
     }
 
-    if (isWideScreen) {
-        Row(modifier = modifier.fillMaxSize()) {
-            NavigationRail(
-                containerColor = barContainerColor,
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
-            ) {
-                Spacer(modifier = Modifier.weight(1f))
-                RootTabs.forEach { tab ->
-                    val selected = activeTabRoute == tab.route
-                    NavigationRailItem(
-                        selected = selected,
-                        onClick = { navigateToRootTab(navController, tab.route) },
-                        icon = {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = stringResource(tab.labelRes),
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = stringResource(tab.labelRes),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        },
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = Color(0xFF141414),
-                            selectedTextColor = barSelectedTextColor,
-                            indicatorColor = YaMusicColors.YandexYellow,
-                            unselectedIconColor = barUnselectedColor,
-                            unselectedTextColor = barUnselectedColor,
-                        ),
-                    )
+    Box(modifier = modifier.fillMaxSize()) {
+        if (isWideScreen) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                NavigationRail(
+                    containerColor = barContainerColor,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    RootTabs.forEach { tab ->
+                        val selected = activeTabRoute == tab.route
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { navigateToRootTab(navController, tab.route) },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = stringResource(tab.labelRes),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(tab.labelRes),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                            },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = Color(0xFF141414),
+                                selectedTextColor = barSelectedTextColor,
+                                indicatorColor = YaMusicColors.YandexYellow,
+                                unselectedIconColor = barUnselectedColor,
+                                unselectedTextColor = barUnselectedColor,
+                            ),
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
                 }
-                Spacer(modifier = Modifier.weight(1f))
-            }
 
-            contentPane(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
+                contentPane(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                contentPane(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+
+                NavigationBar(
+                    containerColor = barContainerColor,
+                    tonalElevation = 0.dp,
+                ) {
+                    RootTabs.forEach { tab ->
+                        val selected = activeTabRoute == tab.route
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { navigateToRootTab(navController, tab.route) },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = stringResource(tab.labelRes),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(tab.labelRes),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color(0xFF141414),
+                                selectedTextColor = barSelectedTextColor,
+                                indicatorColor = YaMusicColors.YandexYellow,
+                                unselectedIconColor = barUnselectedColor,
+                                unselectedTextColor = barUnselectedColor,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showFullPlayer && hasActiveTrack,
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = tween(durationMillis = 280),
+            ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(durationMillis = 240),
+            ) + fadeOut(animationSpec = tween(durationMillis = 180)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            BackHandler(enabled = showFullPlayer) { showFullPlayer = false }
+            FullPlayerScreen(
+                onDismiss = { showFullPlayer = false },
+                onOpenTarget = { target ->
+                    showFullPlayer = false
+                    openTarget(target)
+                },
+                modifier = Modifier.fillMaxSize(),
             )
         }
-    } else {
-        Column(modifier = modifier.fillMaxSize()) {
-            contentPane(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            )
-
-            NavigationBar(
-                containerColor = barContainerColor,
-                tonalElevation = 0.dp,
-            ) {
-                RootTabs.forEach { tab ->
-                    val selected = activeTabRoute == tab.route
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { navigateToRootTab(navController, tab.route) },
-                        icon = {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = stringResource(tab.labelRes),
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = stringResource(tab.labelRes),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color(0xFF141414),
-                            selectedTextColor = barSelectedTextColor,
-                            indicatorColor = YaMusicColors.YandexYellow,
-                            unselectedIconColor = barUnselectedColor,
-                            unselectedTextColor = barUnselectedColor,
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    val currentSnapshot = snapshot
-    if (showQuickPlayer && currentSnapshot != null && currentSnapshot.track != null) {
-        QuickPlayerSheet(
-            snapshot = currentSnapshot,
-            onDismiss = { showQuickPlayer = false },
-            onOpenTarget = openTarget,
-        )
     }
 }

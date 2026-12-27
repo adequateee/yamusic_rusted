@@ -196,4 +196,79 @@
     <string name="quick_player_title">Now playing</string>
     <string name="quick_player_queue_title">Up next</string>
     <string name="quick_player_open_album">Open album</string>
+
+    <!-- Settings Milestone 4 -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_cd_open">Settings</string>
+    <string name="settings_section_profile">Profile</string>
+    <string name="settings_manage_accounts">Manage accounts</string>
+    <string name="settings_status_connected">Connected: %1$s</string>
+    <string name="settings_status_not_connected">Not signed in</string>
+
+    <string name="settings_section_audio">Audio</string>
+    <string name="settings_quality_title">Audio quality</string>
+    <string name="settings_quality_superb">Superb</string>
+    <string name="settings_quality_optimal">Optimal</string>
+    <string name="settings_quality_economy">Economy</string>
+    <string name="settings_quality_superb_desc">FLAC or highest bitrate</string>
+    <string name="settings_quality_optimal_desc">Balanced quality and data</string>
+    <string name="settings_quality_economy_desc">Lower bitrate to save data</string>
+    <string name="settings_eq_title">Equalizer</string>
+    <string name="settings_eq_subtitle_on">On · %1$s</string>
+    <string name="settings_eq_subtitle_off">Off</string>
+    <string name="settings_crossfade_title">Crossfade</string>
+    <string name="settings_crossfade_subtitle">Smooth transition between tracks</string>
+    <string name="settings_crossfade_secs">%1$d s</string>
+    <string name="settings_mix_wave_title">Mixed wave</string>
+    <string name="settings_mix_wave_ratio">Yandex %1$d%% · VK %2$d%%</string>
+    <string name="settings_mix_pattern_title">Alternation mode</string>
+    <string name="settings_mix_pattern_balanced">Balanced</string>
+    <string name="settings_mix_pattern_pairs">Pairs of 2</string>
+    <string name="settings_mix_pattern_random">Random</string>
+
+    <!-- Equalizer Milestone 4 -->
+    <string name="eq_title">Equalizer</string>
+    <string name="eq_reset">Reset</string>
+    <string name="eq_enabled_title">Enable equalizer</string>
+    <string name="eq_enabled_subtitle">10-band peaking filter with preamp</string>
+    <string name="eq_presets_title">Presets</string>
+    <string name="eq_preamp_title">Preamp</string>
+    <string name="eq_bands_title">Frequency bands</string>
+    <string name="eq_unit_hz">%1$d Hz</string>
+    <string name="eq_unit_khz">%1$s kHz</string>
+    <string name="eq_unit_db">%1$s dB</string>
+    <string name="eq_custom_fallback">Custom</string>
+
+    <string name="settings_section_interface">Interface &amp; Library</string>
+    <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_lang_title">Language</string>
+    <string name="settings_lang_system">System</string>
+    <string name="settings_lang_ru">Русский</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_wave_motion_title">Wave animation</string>
+    <string name="settings_wave_motion_subtitle">Animated background on the Wave tab</string>
+    <string name="settings_allow_explicit_title">Explicit tracks (18+)</string>
+    <string name="settings_allow_explicit_subtitle">Show and play explicit content</string>
+    <string name="settings_add_to_end_title">Add to end of playlist</string>
+    <string name="settings_add_to_end_subtitle">Instead of adding new tracks at the top</string>
+    <string name="settings_vk_cover_lookup_title">VK cover lookup</string>
+    <string name="settings_vk_cover_lookup_subtitle">Find missing artwork automatically</string>
+    <string name="settings_cover_disk_cache_title">Cover disk cache</string>
+    <string name="settings_cover_disk_cache_subtitle">Store artwork locally for faster loading</string>
+    <string name="settings_lyrics_kinetic_title">Kinetic lyrics</string>
+    <string name="settings_lyrics_kinetic_subtitle">Animated typography in full player</string>
+
+    <string name="settings_section_about">About</string>
+    <string name="settings_version_title">Version</string>
+    <string name="settings_check_updates_title">Check for updates</string>
+    <string name="settings_check_updates_subtitle">Notify when a new release is available</string>
+    <string name="settings_check_now">Check now</string>
+    <string name="settings_checking_updates">Checking…</string>
+    <string name="settings_update_up_to_date">You have the latest version</string>
+    <string name="settings_update_available">Update available: %1$s</string>
+    <string name="settings_update_open">Open release page</string>
+    <string name="settings_update_error">Could not check for updates: %1$s</string>
 </resources>
