@@ -18,4 +18,85 @@
     <string name="diag_token_missing">Не выполнен вход</string>
     <string name="diag_label_theme">Тема</string>
     <string name="diag_label_lang">Язык</string>
+
+    <!-- Экран авторизации -->
+    <string name="auth_title">Аккаунты</string>
+    <string name="auth_subtitle">Подключите Яндекс Музыку, VK Музыку или оба сервиса</string>
+    <string name="auth_done">Готово</string>
+    <string name="auth_back_to_player">Назад к плееру</string>
+    <string name="auth_cd_back">Назад</string>
+
+    <!-- Авторизация Яндекс -->
+    <string name="auth_yandex_title">Яндекс Музыка</string>
+    <string name="auth_yandex_hint">Откройте ya.ru/device и введите этот код для входа</string>
+    <string name="auth_yandex_open_url">Открыть ya.ru/device</string>
+    <string name="auth_yandex_copy_code">Скопировать код</string>
+    <string name="auth_yandex_code_copied">Код скопирован</string>
+    <string name="auth_yandex_new_code">Получить новый код</string>
+    <string name="auth_yandex_loading">Получаем код…</string>
+    <string name="auth_yandex_waiting">Ожидаем подтверждения…</string>
+    <string name="auth_yandex_connected_as">Подключено как %1$s</string>
+    <string name="auth_yandex_connected_fallback">аккаунт Яндекс</string>
+    <string name="auth_yandex_logout">Выйти</string>
+    <string name="auth_yandex_expired">Срок действия кода истёк. Запросите новый код.</string>
+    <string name="auth_yandex_open_failed">Не удалось открыть браузер</string>
+    <string name="auth_yandex_error_start">Не удалось получить код входа: %1$s</string>
+    <string name="auth_yandex_error_poll">Ошибка входа: %1$s</string>
+
+    <!-- Авторизация VK -->
+    <string name="auth_vk_title">VK Музыка</string>
+    <string name="auth_vk_hint">Отсканируйте QR-код в приложении VK или откройте ссылку на этом устройстве</string>
+    <string name="auth_vk_open_app">Открыть в VK / браузере</string>
+    <string name="auth_vk_loading">Подготавливаем QR-код…</string>
+    <string name="auth_vk_waiting">Ожидаем подтверждения…</string>
+    <string name="auth_vk_scanned">Отсканировано - подтвердите вход</string>
+    <string name="auth_vk_otp_hint">Введите 6-значный код подтверждения</string>
+    <string name="auth_vk_otp_label">6-значный код</string>
+    <string name="auth_vk_otp_submit">Подтвердить</string>
+    <string name="auth_vk_refresh_qr">Обновить QR-код</string>
+    <string name="auth_vk_expired">Срок действия QR-кода истёк. Обновите его.</string>
+    <string name="auth_vk_connected_as">Подключено как %1$s</string>
+    <string name="auth_vk_connected_fallback">аккаунт VK</string>
+    <string name="auth_vk_logout">Выйти</string>
+    <string name="auth_vk_open_failed">Не удалось открыть VK или браузер</string>
+    <string name="auth_vk_error_start">Не удалось начать вход VK: %1$s</string>
+    <string name="auth_vk_error_poll">Ошибка входа VK: %1$s</string>
+    <string name="auth_vk_error_otp">Не удалось подтвердить код: %1$s</string>
+    <string name="auth_vk_qr_cd">QR-код для входа в VK</string>
+
+    <!-- Экран плеера Вехи 2 -->
+    <string name="player_source_wave">Моя волна</string>
+    <string name="player_source_vk_mix">VK Микс</string>
+    <string name="player_source_mixed_wave">Микс волн</string>
+    <string name="player_accounts">Аккаунты</string>
+    <string name="player_up_next">Далее в очереди</string>
+    <string name="player_queue_empty">Очередь пуста</string>
+    <string name="player_nothing_playing">Ничего не играет</string>
+    <string name="player_choose_source">Выберите волну или микс, чтобы начать</string>
+    <string name="player_status_connecting">Подключение…</string>
+    <string name="player_status_loading">Загрузка трека…</string>
+    <string name="player_status_error">Ошибка воспроизведения</string>
+    <string name="player_plus_active">Яндекс Плюс</string>
+    <string name="player_plus_inactive">Без Плюса</string>
+    <string name="player_chip_yandex">Яндекс</string>
+    <string name="player_chip_vk">VK</string>
+    <string name="player_source_badge_vk">VK</string>
+    <string name="player_source_badge_ya">ЯМ</string>
+    <string name="player_explicit_badge">E</string>
+    <string name="player_meter_energy">Энергия</string>
+    <string name="player_meter_bass">Бас</string>
+    <string name="player_repeat_off">Повтор выкл.</string>
+    <string name="player_repeat_all">Повтор всех</string>
+    <string name="player_repeat_one">Повтор одного</string>
+    <string name="player_cd_cover">Обложка трека</string>
+    <string name="player_cd_play">Воспроизвести</string>
+    <string name="player_cd_pause">Пауза</string>
+    <string name="player_cd_next">Следующий трек</string>
+    <string name="player_cd_prev">Предыдущий трек</string>
+    <string name="player_cd_like">Нравится</string>
+    <string name="player_cd_dislike">Не нравится</string>
+    <string name="player_cd_shuffle">Перемешать</string>
+    <string name="player_cd_repeat">Режим повтора</string>
+    <string name="player_cd_remove_queue">Убрать из очереди</string>
+    <string name="player_cd_accounts">Аккаунты</string>
 </resources>

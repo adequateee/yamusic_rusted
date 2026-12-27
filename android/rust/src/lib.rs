@@ -13,6 +13,8 @@ mod catalog_bridge;
 mod kinetic_bridge;
 mod player_bridge;
 
+pub use auth_bridge::BridgeError;
+
 uniffi::setup_scaffolding!();
 
 const DEFAULT_SAMPLE_RATE: u32 = 48_000;
@@ -152,6 +154,7 @@ pub fn init_app(
     yamusic_core::audio::output::set_device_rate(effective_rate);
 
     let cfg = Config::load();
+    player_bridge::init_player(&cfg);
 
     AppBootstrapInfo {
         version: core_version(),

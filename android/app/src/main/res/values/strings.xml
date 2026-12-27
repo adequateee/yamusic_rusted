@@ -18,4 +18,85 @@
     <string name="diag_token_missing">Not signed in</string>
     <string name="diag_label_theme">Theme</string>
     <string name="diag_label_lang">Language</string>
+
+    <!-- Auth screen -->
+    <string name="auth_title">Accounts</string>
+    <string name="auth_subtitle">Connect Yandex Music, VK Music, or both</string>
+    <string name="auth_done">Done</string>
+    <string name="auth_back_to_player">Back to player</string>
+    <string name="auth_cd_back">Back</string>
+
+    <!-- Yandex auth -->
+    <string name="auth_yandex_title">Yandex Music</string>
+    <string name="auth_yandex_hint">Open ya.ru/device and enter this code to sign in</string>
+    <string name="auth_yandex_open_url">Open ya.ru/device</string>
+    <string name="auth_yandex_copy_code">Copy code</string>
+    <string name="auth_yandex_code_copied">Code copied</string>
+    <string name="auth_yandex_new_code">Get a new code</string>
+    <string name="auth_yandex_loading">Getting code…</string>
+    <string name="auth_yandex_waiting">Waiting for confirmation…</string>
+    <string name="auth_yandex_connected_as">Connected as %1$s</string>
+    <string name="auth_yandex_connected_fallback">Yandex account</string>
+    <string name="auth_yandex_logout">Sign out</string>
+    <string name="auth_yandex_expired">Code expired. Request a new code to try again.</string>
+    <string name="auth_yandex_open_failed">Could not open browser</string>
+    <string name="auth_yandex_error_start">Could not get sign-in code: %1$s</string>
+    <string name="auth_yandex_error_poll">Sign-in error: %1$s</string>
+
+    <!-- VK auth -->
+    <string name="auth_vk_title">VK Music</string>
+    <string name="auth_vk_hint">Scan this QR code in the VK app or open the link on this device</string>
+    <string name="auth_vk_open_app">Open in VK / browser</string>
+    <string name="auth_vk_loading">Generating QR code…</string>
+    <string name="auth_vk_waiting">Waiting for confirmation…</string>
+    <string name="auth_vk_scanned">Scanned - confirm sign-in in VK</string>
+    <string name="auth_vk_otp_hint">Enter the 6-digit confirmation code</string>
+    <string name="auth_vk_otp_label">6-digit code</string>
+    <string name="auth_vk_otp_submit">Confirm</string>
+    <string name="auth_vk_refresh_qr">Refresh QR code</string>
+    <string name="auth_vk_expired">QR code expired. Refresh it to try again.</string>
+    <string name="auth_vk_connected_as">Connected as %1$s</string>
+    <string name="auth_vk_connected_fallback">VK account</string>
+    <string name="auth_vk_logout">Sign out</string>
+    <string name="auth_vk_open_failed">Could not open VK or browser</string>
+    <string name="auth_vk_error_start">Could not start VK sign-in: %1$s</string>
+    <string name="auth_vk_error_poll">VK sign-in error: %1$s</string>
+    <string name="auth_vk_error_otp">Confirmation failed: %1$s</string>
+    <string name="auth_vk_qr_cd">VK sign-in QR code</string>
+
+    <!-- Player Milestone 2 -->
+    <string name="player_source_wave">My Wave</string>
+    <string name="player_source_vk_mix">VK Mix</string>
+    <string name="player_source_mixed_wave">Mixed Wave</string>
+    <string name="player_accounts">Accounts</string>
+    <string name="player_up_next">Up next</string>
+    <string name="player_queue_empty">Queue is empty</string>
+    <string name="player_nothing_playing">Nothing playing</string>
+    <string name="player_choose_source">Pick a wave or mix to start listening</string>
+    <string name="player_status_connecting">Connecting…</string>
+    <string name="player_status_loading">Loading track…</string>
+    <string name="player_status_error">Playback error</string>
+    <string name="player_plus_active">Yandex Plus</string>
+    <string name="player_plus_inactive">No Plus</string>
+    <string name="player_chip_yandex">Yandex</string>
+    <string name="player_chip_vk">VK</string>
+    <string name="player_source_badge_vk">VK</string>
+    <string name="player_source_badge_ya">YA</string>
+    <string name="player_explicit_badge">E</string>
+    <string name="player_meter_energy">Energy</string>
+    <string name="player_meter_bass">Bass</string>
+    <string name="player_repeat_off">Repeat off</string>
+    <string name="player_repeat_all">Repeat all</string>
+    <string name="player_repeat_one">Repeat one</string>
+    <string name="player_cd_cover">Track artwork</string>
+    <string name="player_cd_play">Play</string>
+    <string name="player_cd_pause">Pause</string>
+    <string name="player_cd_next">Next track</string>
+    <string name="player_cd_prev">Previous track</string>
+    <string name="player_cd_like">Like</string>
+    <string name="player_cd_dislike">Dislike</string>
+    <string name="player_cd_shuffle">Shuffle</string>
+    <string name="player_cd_repeat">Repeat mode</string>
+    <string name="player_cd_remove_queue">Remove from queue</string>
+    <string name="player_cd_accounts">Accounts</string>
 </resources>

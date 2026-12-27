@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.util.Log
 import io.github.adequateee.yamusicrusted.core.KeystoreSecrets
 import io.github.adequateee.yamusicrusted.core.NativeBridge
+import io.github.adequateee.yamusicrusted.core.PlayerRepository
 import uniffi.yamusic.AppBootstrapInfo
 import uniffi.yamusic.initApp
 
@@ -27,6 +28,7 @@ class App : Application() {
                 keystore = KeystoreSecrets(),
             )
             bootstrapError = null
+            PlayerRepository.initialize(this)
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to initialize Rust core", t)
             bootstrap = null
