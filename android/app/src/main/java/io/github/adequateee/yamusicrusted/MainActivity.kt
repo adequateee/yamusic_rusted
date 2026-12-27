@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -69,10 +70,12 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
+    private var pendingDeepLink = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleDeepLink(intent)
 
         val info = App.bootstrap
         val bootstrapError = App.bootstrapError
@@ -120,11 +123,28 @@ class MainActivity : ComponentActivity() {
                         if (bootstrapError != null && info == null) {
                             BootstrapErrorScreen(error = bootstrapError)
                         } else {
-                            YaMusicRoot()
+                            val deepLink by pendingDeepLink
+                            YaMusicRoot(
+                                pendingDeepLinkRoute = deepLink,
+                                onConsumeDeepLink = { pendingDeepLink.value = null },
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "yamusicrusted" && data.host == "recognize") {
+            pendingDeepLink.value = "recognize"
         }
     }
 
@@ -175,7 +195,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun YaMusicRoot() {
+private fun YaMusicRoot(
+    pendingDeepLinkRoute: String? = null,
+    onConsumeDeepLink: () -> Unit = {},
+) {
     val context = LocalContext.current
     val authState by PlayerRepository.authState.collectAsStateWithLifecycle()
 
@@ -216,6 +239,8 @@ private fun YaMusicRoot() {
         AppNavHost(
             authState = authState,
             onOpenAccounts = { showAccounts = true },
+            pendingDeepLinkRoute = pendingDeepLinkRoute,
+            onConsumeDeepLink = onConsumeDeepLink,
         )
     }
 }

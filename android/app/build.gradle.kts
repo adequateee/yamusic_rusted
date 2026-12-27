@@ -257,7 +257,8 @@ val buildRustLibs = tasks.register("buildRustLibs") {
             env["CXX_$key"] = clangxx.absolutePath
             env["AR_$key"] = ar.absolutePath
             env["CARGO_TARGET_${keyUpper}_LINKER"] = clang.absolutePath
-            env["CARGO_TARGET_${keyUpper}_RUSTFLAGS"] = "-C link-arg=-Wl,-z,max-page-size=16384"
+            env["CARGO_TARGET_${keyUpper}_RUSTFLAGS"] =
+                "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--no-as-needed -C link-arg=-lc++_shared -C link-arg=-Wl,--as-needed"
             env["ANDROID_NDK_ROOT"] = ndkDir.absolutePath
             env["ANDROID_NDK"] = ndkDir.absolutePath
             env["ANDROID_NDK_HOME"] = ndkDir.absolutePath
@@ -285,24 +286,27 @@ val buildRustLibs = tasks.register("buildRustLibs") {
             val abiOutDir = outRoot.resolve(abi)
             abiOutDir.mkdirs()
             val stagedSo = abiOutDir.resolve("libyamusic.so")
+            val stagedCpp = abiOutDir.resolve("libc++_shared.so")
             builtSo.copyTo(stagedSo, overwrite = true)
+            cppShared.copyTo(stagedCpp, overwrite = true)
             if (rustProfile != "debug") {
                 val stripTool = llvmBinDir.resolve(stripName)
                 if (stripTool.isFile) {
-                    val stripProc = ProcessBuilder(stripTool.absolutePath, "--strip-unneeded", stagedSo.absolutePath)
-                        .redirectErrorStream(true)
-                        .start()
-                    stripProc.outputStream.close()
-                    stripProc.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { logger.lifecycle(it) }
-                    }
-                    val stripExit = stripProc.waitFor()
-                    if (stripExit != 0) {
-                        throw GradleException("llvm-strip failed for $abi (exit code $stripExit)")
+                    for (libFile in listOf(stagedSo, stagedCpp)) {
+                        val stripProc = ProcessBuilder(stripTool.absolutePath, "--strip-unneeded", libFile.absolutePath)
+                            .redirectErrorStream(true)
+                            .start()
+                        stripProc.outputStream.close()
+                        stripProc.inputStream.bufferedReader().useLines { lines ->
+                            lines.forEach { logger.lifecycle(it) }
+                        }
+                        val stripExit = stripProc.waitFor()
+                        if (stripExit != 0) {
+                            throw GradleException("llvm-strip failed for ${libFile.name} ($abi, exit code $stripExit)")
+                        }
                     }
                 }
             }
-            cppShared.copyTo(abiOutDir.resolve("libc++_shared.so"), overwrite = true)
         }
     }
 }
@@ -416,6 +420,7 @@ dependencies {
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.glance.appwidget)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.kotlinx.coroutines.android)
@@ -426,5 +431,6 @@ dependencies {
         }
     }
 
+    testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

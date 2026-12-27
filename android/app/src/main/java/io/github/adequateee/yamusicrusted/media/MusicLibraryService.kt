@@ -24,9 +24,12 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import io.github.adequateee.yamusicrusted.MainActivity
 import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.core.PlayerRepository
+import io.github.adequateee.yamusicrusted.widget.WidgetUpdater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +46,9 @@ class MusicLibraryService : MediaLibraryService() {
     private lateinit var audioFocusController: AudioFocusController
     private lateinit var playerAdapter: RustPlayerAdapter
     private var mediaLibrarySession: MediaLibrarySession? = null
+    private val browseTree by lazy {
+        AutoBrowseTree(rootTitle = getString(R.string.app_name))
+    }
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -91,18 +97,7 @@ class MusicLibraryService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<MediaItem>> {
-            val rootItem = MediaItem.Builder()
-                .setMediaId(LIBRARY_ROOT_ID)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(getString(R.string.app_name))
-                        .setIsBrowsable(true)
-                        .setIsPlayable(false)
-                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-                        .build(),
-                )
-                .build()
-            return Futures.immediateFuture(LibraryResult.ofItem(rootItem, params))
+            return Futures.immediateFuture(LibraryResult.ofItem(browseTree.rootItem(), params))
         }
 
         override fun onGetChildren(
@@ -113,7 +108,143 @@ class MusicLibraryService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
+            val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val items = browseTree.getChildren(parentId)
+                    future.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                } catch (e: CancellationException) {
+                    future.cancel(true)
+                    throw e
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Auto onGetChildren failed for $parentId", t)
+                    future.set(LibraryResult.ofItemList(ImmutableList.of(), params))
+                }
+            }
+            return future
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val future = SettableFuture.create<LibraryResult<MediaItem>>()
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val item = browseTree.getItem(mediaId)
+                    if (item != null) {
+                        future.set(LibraryResult.ofItem(item, null))
+                    } else {
+                        future.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                    }
+                } catch (e: CancellationException) {
+                    future.cancel(true)
+                    throw e
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Auto onGetItem failed for $mediaId", t)
+                    future.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN))
+                }
+            }
+            return future
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> {
+            val future = SettableFuture.create<LibraryResult<Void>>()
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val results = browseTree.search(query)
+                    session.notifySearchResultChanged(browser, query, results.size, params)
+                    future.set(LibraryResult.ofVoid(params))
+                } catch (e: CancellationException) {
+                    future.cancel(true)
+                    throw e
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Auto onSearch failed for $query", t)
+                    session.notifySearchResultChanged(browser, query, 0, params)
+                    future.set(LibraryResult.ofVoid(params))
+                }
+            }
+            return future
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val results = browseTree.search(query)
+                    future.set(LibraryResult.ofItemList(ImmutableList.copyOf(results), params))
+                } catch (e: CancellationException) {
+                    future.cancel(true)
+                    throw e
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Auto onGetSearchResult failed for $query", t)
+                    future.set(LibraryResult.ofItemList(ImmutableList.of(), params))
+                }
+            }
+            return future
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> {
+            val firstId = mediaItems.firstOrNull()?.mediaId.orEmpty()
+            if (firstId.isNotBlank()) {
+                serviceScope.launch(Dispatchers.IO) {
+                    try {
+                        browseTree.playMediaId(firstId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Auto playMediaId failed for $firstId", t)
+                    }
+                }
+            }
+            return Futures.immediateFuture(mediaItems)
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val targetId = mediaItems.getOrNull(startIndex)?.mediaId
+                ?: mediaItems.firstOrNull()?.mediaId.orEmpty()
+            if (targetId.isNotBlank()) {
+                serviceScope.launch(Dispatchers.IO) {
+                    try {
+                        browseTree.playMediaId(targetId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Auto setMediaItems failed for $targetId", t)
+                    }
+                }
+            }
+            val safeIndex = if (mediaItems.isEmpty()) 0 else startIndex.coerceIn(0, mediaItems.lastIndex)
+            return Futures.immediateFuture(
+                MediaSession.MediaItemsWithStartPosition(
+                    mediaItems,
+                    safeIndex,
+                    startPositionMs.coerceAtLeast(0L),
+                ),
+            )
         }
     }
 
@@ -197,6 +328,7 @@ class MusicLibraryService : MediaLibraryService() {
         val liked = snapshot?.liked == true
         val disliked = snapshot?.disliked == true
         updateCustomLayout(session, liked = liked, disliked = disliked)
+        WidgetUpdater.requestUpdate(this)
     }
 
     private fun updateCustomLayout(

@@ -4,6 +4,7 @@ import android.content.Context
 
 object NativeBridge {
     init {
+        System.loadLibrary("c++_shared")
         System.loadLibrary("yamusic")
     }
 

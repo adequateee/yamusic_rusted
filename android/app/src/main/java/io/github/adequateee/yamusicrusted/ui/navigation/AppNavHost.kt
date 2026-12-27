@@ -186,6 +186,8 @@ fun AppNavHost(
     authState: AuthState,
     onOpenAccounts: () -> Unit,
     modifier: Modifier = Modifier,
+    pendingDeepLinkRoute: String? = null,
+    onConsumeDeepLink: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -206,6 +208,16 @@ fun AppNavHost(
     LaunchedEffect(hasActiveTrack) {
         if (!hasActiveTrack) {
             showFullPlayer = false
+        }
+    }
+
+    LaunchedEffect(pendingDeepLinkRoute) {
+        if (pendingDeepLinkRoute == Routes.RECOGNIZE) {
+            showFullPlayer = false
+            navController.navigate(Routes.RECOGNIZE) {
+                launchSingleTop = true
+            }
+            onConsumeDeepLink()
         }
     }
 
