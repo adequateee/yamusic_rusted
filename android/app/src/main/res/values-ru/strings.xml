@@ -99,4 +99,101 @@
     <string name="player_cd_repeat">Режим повтора</string>
     <string name="player_cd_remove_queue">Убрать из очереди</string>
     <string name="player_cd_accounts">Аккаунты</string>
+
+    <!-- Навигация Вехи 3 -->
+    <string name="nav_wave">Волна</string>
+    <string name="nav_home">Главная</string>
+    <string name="nav_search">Поиск</string>
+    <string name="nav_collection">Коллекция</string>
+
+    <!-- Общие строки Вехи 3 -->
+    <string name="common_retry">Повторить</string>
+    <string name="common_refresh">Обновить</string>
+    <string name="common_back">Назад</string>
+    <string name="common_share">Поделиться</string>
+    <string name="common_play">Слушать</string>
+    <string name="common_shuffle">Перемешать</string>
+    <string name="common_artist_wave">Волна по артисту</string>
+    <string name="common_error_generic">Не удалось загрузить данные</string>
+    <string name="common_loading">Загрузка…</string>
+    <string name="common_soon">Скоро</string>
+    <string name="common_tracks_count">Треков: %1$d</string>
+    <string name="common_share_error">Нет ссылки для отправки</string>
+    <string name="common_close">Закрыть</string>
+
+    <!-- Главная лента -->
+    <string name="home_title">Главная</string>
+    <string name="home_empty">Пока нечего показать</string>
+    <string name="home_error">Не удалось загрузить ленту: %1$s</string>
+
+    <!-- Поиск -->
+    <string name="search_title">Поиск</string>
+    <string name="search_placeholder">Треки, артисты, альбомы…</string>
+    <string name="search_clear">Очистить поиск</string>
+    <string name="search_filter_all">Всё</string>
+    <string name="search_filter_yandex">Яндекс</string>
+    <string name="search_filter_vk">VK</string>
+    <string name="search_history_title">История поиска</string>
+    <string name="search_explore_yandex">Яндекс Музыка</string>
+    <string name="search_explore_vk">VK Музыка</string>
+    <string name="search_section_best">Лучший результат</string>
+    <string name="search_section_tracks">Треки</string>
+    <string name="search_section_albums">Альбомы</string>
+    <string name="search_section_artists">Артисты</string>
+    <string name="search_section_playlists">Плейлисты</string>
+    <string name="search_section_vk_tracks">Треки VK</string>
+    <string name="search_section_vk_playlists">Плейлисты VK</string>
+    <string name="search_empty_results">По запросу «%1$s» ничего не найдено</string>
+    <string name="search_empty_explore">Введите запрос для поиска</string>
+    <string name="search_error">Ошибка поиска: %1$s</string>
+
+    <!-- Коллекция -->
+    <string name="collection_title">Коллекция</string>
+    <string name="collection_likes">Мне нравится</string>
+    <string name="collection_vk_audios">Мои аудио VK</string>
+    <string name="collection_history">История</string>
+    <string name="collection_offline">Офлайн</string>
+    <string name="collection_offline_subtitle">Скачанные треки</string>
+    <string name="collection_section_yandex_playlists">Плейлисты Яндекса</string>
+    <string name="collection_section_vk_playlists">Плейлисты VK</string>
+    <string name="collection_section_albums">Альбомы</string>
+    <string name="collection_section_artists">Артисты</string>
+    <string name="collection_empty">Коллекция пока пуста</string>
+    <string name="collection_error">Не удалось загрузить коллекцию: %1$s</string>
+
+    <!-- Страница списка треков -->
+    <string name="tracklist_empty">Здесь пока нет треков</string>
+    <string name="tracklist_error">Не удалось загрузить список: %1$s</string>
+
+    <!-- Страница артиста -->
+    <string name="artist_popular">Популярное</string>
+    <string name="artist_albums">Альбомы</string>
+    <string name="artist_singles">Синглы</string>
+    <string name="artist_similar">Похожие артисты</string>
+    <string name="artist_empty">Треки недоступны</string>
+    <string name="artist_error">Не удалось загрузить артиста: %1$s</string>
+    <string name="artist_wave_header">Артист</string>
+
+    <!-- История -->
+    <string name="history_title">История</string>
+    <string name="history_empty">История прослушиваний пуста</string>
+    <string name="history_error">Не удалось загрузить историю: %1$s</string>
+
+    <!-- Контекстное меню трека -->
+    <string name="track_menu_cd">Действия с треком</string>
+    <string name="track_menu_play_next">Играть следующим</string>
+    <string name="track_menu_add_queue">Добавить в очередь</string>
+    <string name="track_menu_like">Нравится</string>
+    <string name="track_menu_unlike">Убрать лайк</string>
+    <string name="track_menu_dislike">Не нравится</string>
+    <string name="track_menu_open_album">Перейти к альбому</string>
+    <string name="track_menu_share">Поделиться</string>
+    <string name="track_menu_added_next">Включим следующим</string>
+    <string name="track_menu_added_queue">Добавлено в очередь</string>
+
+    <!-- Мини-плеер и быстрый плеер -->
+    <string name="mini_player_cd_open">Открыть плеер</string>
+    <string name="quick_player_title">Сейчас играет</string>
+    <string name="quick_player_queue_title">Далее в очереди</string>
+    <string name="quick_player_open_album">Открыть альбом</string>
 </resources>

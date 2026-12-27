@@ -7,7 +7,6 @@ use std::sync::{Mutex, OnceLock};
 use yamusic_core::api::auth::{self as yandex_auth, Poll};
 use yamusic_core::api::Api;
 use yamusic_core::config::{self, Config};
-use yamusic_core::data::covers;
 use yamusic_core::player::Cmd;
 use yamusic_core::vk_api::VkApi;
 use yamusic_core::vk_auth::{self, QrPoll, QrSession};
@@ -126,7 +125,7 @@ pub fn yandex_poll_login(device_code: String) -> YandexPollResult {
             cfg.save();
 
             let api = Api::new(&tok.access);
-            covers::set_yandex_api(Some(api.clone()));
+            player_bridge::set_yandex_api(Some(api.clone()));
             player_bridge::send_cmd(Cmd::Login(tok.access));
 
             let (login, uid) = match api.account() {
@@ -136,6 +135,9 @@ pub fn yandex_poll_login(device_code: String) -> YandexPollResult {
                     (String::new(), String::new())
                 }
             };
+            if !uid.is_empty() {
+                player_bridge::set_yandex_uid(uid.clone());
+            }
             YandexPollResult::Done { login, uid }
         }
     }
@@ -155,7 +157,8 @@ pub fn yandex_logout() -> Result<(), BridgeError> {
     cfg.token_expires = None;
     cfg.save();
 
-    covers::set_yandex_api(None);
+    player_bridge::set_yandex_api(None);
+    player_bridge::set_yandex_uid(String::new());
     player_bridge::send_cmd(Cmd::Logout);
     Ok(())
 }
@@ -241,6 +244,7 @@ pub fn vk_poll_qr_login(session_id: String) -> VkPollResult {
             cfg.vk_name = (!user_name.is_empty()).then(|| user_name.clone());
             cfg.save();
 
+            player_bridge::set_vk_api(Some(vk.clone()));
             player_bridge::send_cmd(Cmd::Vk(Some(vk)));
             VkPollResult::Done { user_name }
         }
@@ -269,6 +273,7 @@ pub fn vk_logout() -> Result<(), BridgeError> {
     cfg.vk_client.clear();
     cfg.save();
 
+    player_bridge::set_vk_api(None);
     player_bridge::send_cmd(Cmd::Vk(None));
     Ok(())
 }

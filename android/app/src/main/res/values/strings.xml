@@ -99,4 +99,101 @@
     <string name="player_cd_repeat">Repeat mode</string>
     <string name="player_cd_remove_queue">Remove from queue</string>
     <string name="player_cd_accounts">Accounts</string>
+
+    <!-- Navigation Milestone 3 -->
+    <string name="nav_wave">Wave</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_collection">Collection</string>
+
+    <!-- Common Milestone 3 -->
+    <string name="common_retry">Retry</string>
+    <string name="common_refresh">Refresh</string>
+    <string name="common_back">Back</string>
+    <string name="common_share">Share</string>
+    <string name="common_play">Play</string>
+    <string name="common_shuffle">Shuffle</string>
+    <string name="common_artist_wave">Artist Wave</string>
+    <string name="common_error_generic">Failed to load data</string>
+    <string name="common_loading">Loading…</string>
+    <string name="common_soon">Soon</string>
+    <string name="common_tracks_count">%1$d tracks</string>
+    <string name="common_share_error">No link available to share</string>
+    <string name="common_close">Close</string>
+
+    <!-- Home feed -->
+    <string name="home_title">Home</string>
+    <string name="home_empty">Nothing to show yet</string>
+    <string name="home_error">Could not load feed: %1$s</string>
+
+    <!-- Search -->
+    <string name="search_title">Search</string>
+    <string name="search_placeholder">Tracks, artists, albums…</string>
+    <string name="search_clear">Clear search</string>
+    <string name="search_filter_all">All</string>
+    <string name="search_filter_yandex">Yandex</string>
+    <string name="search_filter_vk">VK</string>
+    <string name="search_history_title">Recent searches</string>
+    <string name="search_explore_yandex">Yandex Music</string>
+    <string name="search_explore_vk">VK Music</string>
+    <string name="search_section_best">Best match</string>
+    <string name="search_section_tracks">Tracks</string>
+    <string name="search_section_albums">Albums</string>
+    <string name="search_section_artists">Artists</string>
+    <string name="search_section_playlists">Playlists</string>
+    <string name="search_section_vk_tracks">VK Tracks</string>
+    <string name="search_section_vk_playlists">VK Playlists</string>
+    <string name="search_empty_results">Nothing found for \"%1$s\"</string>
+    <string name="search_empty_explore">Start typing to search</string>
+    <string name="search_error">Search failed: %1$s</string>
+
+    <!-- Collection -->
+    <string name="collection_title">Collection</string>
+    <string name="collection_likes">Liked</string>
+    <string name="collection_vk_audios">VK Audios</string>
+    <string name="collection_history">History</string>
+    <string name="collection_offline">Offline</string>
+    <string name="collection_offline_subtitle">Downloaded tracks</string>
+    <string name="collection_section_yandex_playlists">Yandex Playlists</string>
+    <string name="collection_section_vk_playlists">VK Playlists</string>
+    <string name="collection_section_albums">Albums</string>
+    <string name="collection_section_artists">Artists</string>
+    <string name="collection_empty">Your collection is empty</string>
+    <string name="collection_error">Could not load collection: %1$s</string>
+
+    <!-- Track list page -->
+    <string name="tracklist_empty">No tracks here yet</string>
+    <string name="tracklist_error">Could not load list: %1$s</string>
+
+    <!-- Artist page -->
+    <string name="artist_popular">Popular</string>
+    <string name="artist_albums">Albums</string>
+    <string name="artist_singles">Singles</string>
+    <string name="artist_similar">Similar artists</string>
+    <string name="artist_empty">No tracks available</string>
+    <string name="artist_error">Could not load artist: %1$s</string>
+    <string name="artist_wave_header">Artist</string>
+
+    <!-- History page -->
+    <string name="history_title">History</string>
+    <string name="history_empty">Listening history is empty</string>
+    <string name="history_error">Could not load history: %1$s</string>
+
+    <!-- Track context sheet -->
+    <string name="track_menu_cd">Track options</string>
+    <string name="track_menu_play_next">Play next</string>
+    <string name="track_menu_add_queue">Add to queue</string>
+    <string name="track_menu_like">Like</string>
+    <string name="track_menu_unlike">Remove like</string>
+    <string name="track_menu_dislike">Dislike</string>
+    <string name="track_menu_open_album">Go to album</string>
+    <string name="track_menu_share">Share</string>
+    <string name="track_menu_added_next">Will play next</string>
+    <string name="track_menu_added_queue">Added to queue</string>
+
+    <!-- Mini player & Quick player sheet -->
+    <string name="mini_player_cd_open">Open player</string>
+    <string name="quick_player_title">Now playing</string>
+    <string name="quick_player_queue_title">Up next</string>
+    <string name="quick_player_open_album">Open album</string>
 </resources>

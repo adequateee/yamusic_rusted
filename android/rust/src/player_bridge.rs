@@ -3,17 +3,19 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread;
 use std::time::Duration;
 
-use yamusic_core::api::{self, Api, Track};
+use yamusic_core::api::{self, links, Api, Track};
 use yamusic_core::config::{self, Config};
 use yamusic_core::data::{covers, images};
-use yamusic_core::player::{Cmd, ListKind, MixWaveCfg, Player, Repeat, Source, Status};
+use yamusic_core::player::{After, Cmd, ListKind, MixWaveCfg, Player, Repeat, Source, Status};
 use yamusic_core::vk_api::{self, VkApi};
 
 const DEFAULT_COVER_PX: u32 = 600;
+const TRACK_COVER_PX: u32 = 400;
+const TRACK_CACHE_MAX: usize = 4000;
 const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
 const REFRESH_MARGIN_SECS: u64 = 7 * 86_400;
 const OBS_DEBOUNCE: Duration = Duration::from_millis(50);
@@ -25,9 +27,123 @@ static OBSERVER: OnceLock<Mutex<Option<Arc<dyn PlayerObserver>>>> = OnceLock::ne
 static COVER_API: OnceLock<Api> = OnceLock::new();
 static COVER_LOADER: OnceLock<images::Loader> = OnceLock::new();
 static LOOKUP_WAITERS: OnceLock<Mutex<HashMap<String, Vec<Sender<()>>>>> = OnceLock::new();
+static TRACK_CACHE: OnceLock<Mutex<HashMap<String, Track>>> = OnceLock::new();
+static YANDEX_API: OnceLock<RwLock<Option<Api>>> = OnceLock::new();
+static VK_API: OnceLock<RwLock<Option<VkApi>>> = OnceLock::new();
+static YANDEX_UID: OnceLock<RwLock<String>> = OnceLock::new();
 
 fn observer_slot() -> &'static Mutex<Option<Arc<dyn PlayerObserver>>> {
     OBSERVER.get_or_init(|| Mutex::new(None))
+}
+
+fn track_cache() -> &'static Mutex<HashMap<String, Track>> {
+    TRACK_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn yandex_api_slot() -> &'static RwLock<Option<Api>> {
+    YANDEX_API.get_or_init(|| RwLock::new(None))
+}
+
+fn vk_api_slot() -> &'static RwLock<Option<VkApi>> {
+    VK_API.get_or_init(|| RwLock::new(None))
+}
+
+fn yandex_uid_slot() -> &'static RwLock<String> {
+    YANDEX_UID.get_or_init(|| RwLock::new(String::new()))
+}
+
+pub(crate) fn set_yandex_api(api: Option<Api>) {
+    covers::set_yandex_api(api.clone());
+    *yandex_api_slot().write().unwrap_or_else(|e| e.into_inner()) = api;
+}
+
+pub(crate) fn set_vk_api(vk: Option<VkApi>) {
+    *vk_api_slot().write().unwrap_or_else(|e| e.into_inner()) = vk;
+}
+
+pub(crate) fn set_yandex_uid(uid: String) {
+    *yandex_uid_slot().write().unwrap_or_else(|e| e.into_inner()) = uid;
+}
+
+pub(crate) fn yandex_api() -> Option<Api> {
+    if let Some(api) = yandex_api_slot()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return Some(api);
+    }
+    let cfg = Config::load();
+    let tok = cfg.token.as_deref().map(str::trim).filter(|t| !t.is_empty())?;
+    let api = Api::new(tok);
+    set_yandex_api(Some(api.clone()));
+    Some(api)
+}
+
+pub(crate) fn vk_api() -> Option<VkApi> {
+    if let Some(vk) = vk_api_slot()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return Some(vk);
+    }
+    let cfg = Config::load();
+    let vk_tok = cfg
+        .vk_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())?;
+    let vk = VkApi::new(
+        vk_tok,
+        &cfg.vk_client,
+        cfg.vk_user_id.as_deref().unwrap_or(""),
+    );
+    set_vk_api(Some(vk.clone()));
+    Some(vk)
+}
+
+pub(crate) fn yandex_uid() -> String {
+    let cached = yandex_uid_slot()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if !cached.is_empty() {
+        return cached;
+    }
+    if let Some(p) = PLAYER.get() {
+        let uid = p.state().uid;
+        if !uid.is_empty() {
+            set_yandex_uid(uid.clone());
+            return uid;
+        }
+    }
+    String::new()
+}
+
+pub(crate) fn remember_tracks(tracks: &[Track]) {
+    if tracks.is_empty() {
+        return;
+    }
+    let mut cache = track_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() > TRACK_CACHE_MAX {
+        cache.clear();
+    }
+    for t in tracks {
+        cache.insert(t.id.clone(), t.clone());
+    }
+}
+
+fn cached_track(track_id: &str) -> Option<Track> {
+    track_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(track_id)
+        .cloned()
+}
+
+pub(crate) fn color_to_rgb(c: Option<[u8; 3]>) -> Option<u32> {
+    c.map(|[r, g, b]| ((r as u32) << 16) | ((g as u32) << 8) | (b as u32))
 }
 
 fn cover_api() -> &'static Api {
@@ -115,9 +231,12 @@ pub(crate) fn init_player(cfg: &Config) {
         .map(str::trim)
         .filter(|t| !t.is_empty())
     {
-        covers::set_yandex_api(Some(Api::new(tok)));
+        set_yandex_api(Some(Api::new(tok)));
         player.send(Cmd::Login(tok.to_string()));
         maybe_refresh_yandex_token(cfg);
+    } else {
+        set_yandex_api(None);
+        set_yandex_uid(String::new());
     }
 
     if let Some(vk_tok) = cfg
@@ -131,7 +250,10 @@ pub(crate) fn init_player(cfg: &Config) {
             &cfg.vk_client,
             cfg.vk_user_id.as_deref().unwrap_or(""),
         );
+        set_vk_api(Some(vk.clone()));
         player.send(Cmd::Vk(Some(vk)));
+    } else {
+        set_vk_api(None);
     }
 }
 
@@ -169,7 +291,7 @@ fn maybe_refresh_yandex_token(cfg: &Config) {
                     .map(|secs| config::now_secs().saturating_add(secs));
                 latest.save();
 
-                covers::set_yandex_api(Some(Api::new(&tok.access)));
+                set_yandex_api(Some(Api::new(&tok.access)));
                 send_cmd(Cmd::UpdateToken(tok.access));
             }
             Err(e) => {
@@ -194,6 +316,7 @@ pub struct TrackDto {
     pub cover_url: Option<String>,
     pub explicit: bool,
     pub is_vk: bool,
+    pub color_rgb: Option<u32>,
 }
 
 #[derive(Clone, Debug, uniffi::Enum)]
@@ -282,7 +405,7 @@ pub trait PlayerObserver: Send + Sync {
     fn on_state_changed(&self, snapshot: PlayerSnapshot);
 }
 
-fn track_to_dto(t: &Track) -> TrackDto {
+pub(crate) fn track_to_dto(t: &Track) -> TrackDto {
     TrackDto {
         id: t.id.clone(),
         title: t.title.clone(),
@@ -291,9 +414,10 @@ fn track_to_dto(t: &Track) -> TrackDto {
         album_id: t.album_id.clone().unwrap_or_default(),
         album_title: t.album_title.clone(),
         duration_ms: t.duration_ms,
-        cover_url: covers::track_url(t, DEFAULT_COVER_PX),
+        cover_url: covers::track_url(t, TRACK_COVER_PX),
         explicit: t.explicit,
         is_vk: vk_api::is_vk_track(&t.id),
+        color_rgb: color_to_rgb(t.color),
     }
 }
 
@@ -372,6 +496,13 @@ pub fn player_snapshot() -> PlayerSnapshot {
     };
 
     let s = p.state();
+    if !s.uid.is_empty() {
+        set_yandex_uid(s.uid.clone());
+    }
+    if let Some(ref t) = s.track {
+        remember_tracks(std::slice::from_ref(t));
+    }
+    remember_tracks(&s.upcoming);
     let liked = s.track.as_ref().is_some_and(|t| p.is_liked(&t.id));
     let disliked = s.disliked || s.track.as_ref().is_some_and(|t| p.is_disliked(&t.id));
     let track = s.track.as_ref().map(track_to_dto);
@@ -477,6 +608,104 @@ pub fn player_start_vk_mix() {
 #[uniffi::export]
 pub fn player_start_mixed_wave() {
     send_cmd(Cmd::MixedWave);
+}
+
+#[uniffi::export]
+pub fn player_play_list(
+    kind: String,
+    id: String,
+    title: String,
+    track_ids: Vec<String>,
+    start_index: u32,
+) {
+    let list_kind = match kind.as_str() {
+        "playlist" => ListKind::Playlist,
+        "album" => ListKind::Album,
+        "artist" => ListKind::Artist,
+        "likes" => ListKind::Likes,
+        _ => ListKind::Tracks,
+    };
+    let tracks: Vec<Track> = {
+        let cache = track_cache().lock().unwrap_or_else(|e| e.into_inner());
+        track_ids
+            .iter()
+            .filter_map(|tid| cache.get(tid).cloned())
+            .collect()
+    };
+    if tracks.is_empty() {
+        return;
+    }
+    let start = (start_index as usize).min(tracks.len().saturating_sub(1));
+    send_cmd(Cmd::PlayList {
+        source: Source::List {
+            kind: list_kind,
+            id,
+            title,
+        },
+        tracks,
+        start,
+        after: After::Loop,
+    });
+}
+
+#[uniffi::export]
+pub fn player_enqueue_track(track_id: String, play_next: bool) {
+    let Some(track) = cached_track(&track_id) else {
+        return;
+    };
+    send_cmd(Cmd::Enqueue {
+        tracks: vec![track],
+        next: play_next,
+    });
+}
+
+#[uniffi::export]
+pub fn player_start_seed(station: String, header: String, title: String) {
+    send_cmd(Cmd::Wave(Source::Seed {
+        station,
+        header,
+        title,
+    }));
+}
+
+#[uniffi::export]
+pub fn player_tune_wave(seeds: Vec<String>) {
+    send_cmd(Cmd::TuneWave(seeds));
+}
+
+#[uniffi::export]
+pub fn player_like_track_id(track_id: String) {
+    let Some(track) = cached_track(&track_id) else {
+        return;
+    };
+    send_cmd(Cmd::LikeTrack(track, None));
+}
+
+#[uniffi::export]
+pub fn player_dislike_track_id(track_id: String) {
+    let Some(track) = cached_track(&track_id) else {
+        return;
+    };
+    send_cmd(Cmd::DislikeTrack(track, None));
+}
+
+#[uniffi::export]
+pub fn player_is_liked(track_id: String) -> bool {
+    PLAYER.get().is_some_and(|p| p.is_liked(&track_id))
+}
+
+#[uniffi::export]
+pub fn player_share_url(target_type: String, id: String, extra: String) -> String {
+    match target_type.as_str() {
+        "track" => cached_track(&id)
+            .map(|t| links::track_link(&t))
+            .unwrap_or_else(|| format!("https://music.yandex.ru/track/{id}")),
+        "album" => format!("https://music.yandex.ru/album/{id}"),
+        "artist" => format!("https://music.yandex.ru/artist/{id}"),
+        "playlist" => format!("https://music.yandex.ru/users/{id}/playlists/{extra}"),
+        "vk_playlist" => links::vk_playlist_link(&id, &extra),
+        _ => String::new(),
+    }
 }
 
 #[uniffi::export]
