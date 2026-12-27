@@ -51,11 +51,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.core.CatalogRepository
+import io.github.adequateee.yamusicrusted.core.OfflineRepository
 import io.github.adequateee.yamusicrusted.ui.components.CompactBadge
 import io.github.adequateee.yamusicrusted.ui.components.CoverArt
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import uniffi.yamusic.AuthState
@@ -74,6 +77,9 @@ fun CollectionScreen(
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val errorTemplate = stringResource(R.string.collection_error)
+    val isRu = remember { Locale.getDefault().language == "ru" }
+    val offlineTracks by OfflineRepository.tracks.collectAsStateWithLifecycle()
+    val offlineBytes by OfflineRepository.storageBytes.collectAsStateWithLifecycle()
 
     var collection by remember { mutableStateOf<CollectionDto?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -100,6 +106,7 @@ fun CollectionScreen(
     }
 
     LaunchedEffect(Unit) {
+        OfflineRepository.refresh()
         load(forceRefresh = false)
     }
 
@@ -247,15 +254,21 @@ fun CollectionScreen(
 
                                     QuickCollectionTile(
                                         title = stringResource(R.string.collection_offline),
-                                        subtitle = stringResource(R.string.collection_offline_subtitle),
+                                        subtitle = if (offlineTracks.isNotEmpty()) {
+                                            val countText = stringResource(
+                                                R.string.common_tracks_count,
+                                                offlineTracks.size,
+                                            )
+                                            "$countText · ${formatStorageSize(offlineBytes, isRu)}"
+                                        } else {
+                                            stringResource(R.string.collection_offline_subtitle)
+                                        },
                                         icon = Icons.Rounded.DownloadForOffline,
                                         gradient = Brush.linearGradient(
-                                            listOf(Color(0xFF27272A), Color(0xFF3F3F46)),
+                                            listOf(Color(0xFF065F46), Color(0xFF10B981)),
                                         ),
                                         coverUrl = null,
-                                        enabled = false,
-                                        badge = stringResource(R.string.common_soon),
-                                        onClick = {},
+                                        onClick = { onOpenTarget("offline") },
                                         modifier = Modifier.weight(1f),
                                     )
 

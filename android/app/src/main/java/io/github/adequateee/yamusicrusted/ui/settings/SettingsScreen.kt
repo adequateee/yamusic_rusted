@@ -31,10 +31,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +54,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,9 +74,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.adequateee.yamusicrusted.BuildConfig
 import io.github.adequateee.yamusicrusted.R
+import io.github.adequateee.yamusicrusted.core.OfflineRepository
 import io.github.adequateee.yamusicrusted.core.SettingsRepository
 import io.github.adequateee.yamusicrusted.ui.components.CompactBadge
+import io.github.adequateee.yamusicrusted.ui.pages.formatStorageSize
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -87,12 +94,23 @@ fun SettingsScreen(
     onOpenAccounts: () -> Unit,
     onOpenEq: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenOffline: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isRu = remember { Locale.getDefault().language == "ru" }
     val settings by SettingsRepository.settings.collectAsStateWithLifecycle()
     val presets = remember { SettingsRepository.getPresets() }
+    val offlineBytes by OfflineRepository.storageBytes.collectAsStateWithLifecycle()
+    val offlineTracks by OfflineRepository.tracks.collectAsStateWithLifecycle()
+    val wifiOnly by OfflineRepository.wifiOnly.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        OfflineRepository.refresh()
+    }
+
+    var showClearOfflineDialog by remember { mutableStateOf(false) }
 
     val customFallback = stringResource(R.string.eq_custom_fallback)
     val eqPresetName = remember(settings.eqPreset, presets, customFallback) {
@@ -578,6 +596,126 @@ fun SettingsScreen(
                 }
             }
 
+            // Офлайн-хранилище
+            item(key = "offline_storage") {
+                SettingsSection(title = if (isRu) "Офлайн-хранилище" else "Offline storage") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isRu) "Занято места" else "Storage used",
+                                color = colors.onSurface,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = if (isRu) {
+                                    "Скачанных треков: ${offlineTracks.size}"
+                                } else {
+                                    "Downloaded tracks: ${offlineTracks.size}"
+                                },
+                                color = colors.onSurfaceVariant,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Text(
+                            text = formatStorageSize(offlineBytes, isRu),
+                            color = colors.onSurface,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    SettingsDivider()
+                    SwitchSettingRow(
+                        title = if (isRu) "Скачивать только по Wi-Fi" else "Download on Wi-Fi only",
+                        subtitle = if (isRu) {
+                            "Экономит мобильный трафик при загрузке треков и коллекций"
+                        } else {
+                            "Saves mobile data when downloading tracks and collections"
+                        },
+                        checked = wifiOnly,
+                        onCheckedChange = { enabled ->
+                            OfflineRepository.setWifiOnly(context, enabled)
+                        },
+                    )
+                    SettingsDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenOffline)
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DownloadForOffline,
+                            contentDescription = null,
+                            tint = YaMusicColors.GoodGreen,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = if (isRu) "Открыть офлайн" else "Open offline",
+                            color = colors.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.onSurfaceVariant,
+                        )
+                    }
+                    SettingsDivider()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { showClearOfflineDialog = true },
+                            enabled = offlineBytes > 0L || offlineTracks.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (offlineBytes > 0L || offlineTracks.isNotEmpty()) {
+                                    YaMusicColors.ErrorRed.copy(alpha = 0.55f)
+                                } else {
+                                    colors.outline
+                                },
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = null,
+                                tint = if (offlineBytes > 0L || offlineTracks.isNotEmpty()) {
+                                    YaMusicColors.ErrorRed
+                                } else {
+                                    colors.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isRu) "Очистить всё" else "Clear all",
+                                color = if (offlineBytes > 0L || offlineTracks.isNotEmpty()) {
+                                    YaMusicColors.ErrorRed
+                                } else {
+                                    colors.onSurfaceVariant
+                                },
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+
             // О приложении
             item(key = "about") {
                 SettingsSection(title = stringResource(R.string.settings_section_about)) {
@@ -732,6 +870,54 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showClearOfflineDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearOfflineDialog = false },
+            containerColor = colors.surface,
+            titleContentColor = colors.onSurface,
+            textContentColor = colors.onSurfaceVariant,
+            title = {
+                Text(
+                    text = if (isRu) "Очистить офлайн-хранилище?" else "Clear offline storage?",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = if (isRu) {
+                        "Все скачанные треки (${offlineTracks.size}) и коллекции будут удалены. Освободится ${formatStorageSize(offlineBytes, isRu = true)}."
+                    } else {
+                        "All downloaded tracks (${offlineTracks.size}) and collections will be removed, freeing ${formatStorageSize(offlineBytes, isRu = false)}."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearOfflineDialog = false
+                        OfflineRepository.clearAll()
+                        Toast.makeText(
+                            context,
+                            if (isRu) "Офлайн-хранилище очищено" else "Offline storage cleared",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = YaMusicColors.ErrorRed),
+                ) {
+                    Text(
+                        text = if (isRu) "Очистить всё" else "Clear all",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearOfflineDialog = false }) {
+                    Text(text = if (isRu) "Отмена" else "Cancel")
+                }
+            },
+        )
     }
 }
 

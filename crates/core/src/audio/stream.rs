@@ -177,6 +177,20 @@ impl Buf {
         Ok(buf)
     }
 
+    /// Открывает готовый локальный файл только на чтение.
+    pub fn from_file(path: &std::path::Path) -> Result<Arc<Buf>, String> {
+        let file = File::open(path).map_err(|e| format!("локальный файл: {e}"))?;
+        let len = file.metadata().map_err(|e| format!("локальный файл: {e}"))?.len();
+        if len == 0 {
+            return Err("пустой локальный файл".into());
+        }
+        Ok(Arc::new(Buf {
+            file,
+            state: Mutex::new(State { have: len, len: Some(len), done: true, err: None }),
+            cv: Condvar::new(),
+        }))
+    }
+
     #[cfg(test)]
     pub(crate) fn failed_for_test() -> Arc<Self> {
         let buf = Arc::new(Self::new().unwrap());
@@ -571,5 +585,39 @@ mod tests {
         let mut s = String::new();
         r2.read_to_string(&mut s).unwrap();
         assert_eq!(s, "hello");
+    }
+
+    #[test]
+    fn from_file_reads_and_seeks_complete_local_file() {
+        let dir = std::env::temp_dir().join(format!("yamusic-stream-file-{}-{}", std::process::id(), rand_suffix()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let empty = dir.join("empty.bin");
+        std::fs::write(&empty, b"").unwrap();
+        assert_eq!(Buf::from_file(&empty).err().as_deref(), Some("пустой локальный файл"));
+
+        let path = dir.join("sample.bin");
+        std::fs::write(&path, b"0123456789abcdef").unwrap();
+        let buf = Buf::from_file(&path).unwrap();
+        assert!(buf.done());
+        assert!(buf.error().is_none());
+        assert_eq!(buf.progress(), (16, Some(16), true));
+
+        let (mut r, _ctrl) = buf.controlled_reader();
+        let mut all = Vec::new();
+        r.read_to_end(&mut all).unwrap();
+        assert_eq!(all, b"0123456789abcdef");
+
+        assert_eq!(r.seek(SeekFrom::Start(4)).unwrap(), 4);
+        let mut mid = [0u8; 4];
+        r.read_exact(&mut mid).unwrap();
+        assert_eq!(&mid, b"4567");
+
+        assert_eq!(r.seek(SeekFrom::End(-3)).unwrap(), 13);
+        let mut tail = String::new();
+        r.read_to_string(&mut tail).unwrap();
+        assert_eq!(tail, "def");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

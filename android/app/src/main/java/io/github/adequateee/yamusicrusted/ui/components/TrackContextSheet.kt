@@ -17,8 +17,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,6 +32,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,8 +50,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.core.CatalogRepository
+import io.github.adequateee.yamusicrusted.core.OfflineRepository
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.yamusic.TrackDto
+
+private val exportScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,10 +72,18 @@ fun TrackContextSheet(
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isRu = remember { Locale.getDefault().language == "ru" }
     var isLiked by remember(track.id) {
         mutableStateOf(
             runCatching { CatalogRepository.isTrackLiked(track.id) }.getOrDefault(false),
         )
+    }
+    var isSaved by remember(track.id) { mutableStateOf(false) }
+
+    LaunchedEffect(track.id) {
+        isSaved = withContext(Dispatchers.IO) {
+            OfflineRepository.isSaved(track.id)
+        }
     }
 
     ModalBottomSheet(
@@ -186,6 +207,78 @@ fun TrackContextSheet(
                 label = stringResource(R.string.track_menu_dislike),
                 onClick = {
                     CatalogRepository.toggleDislikeTrack(track.id)
+                    onDismiss()
+                },
+            )
+
+            ContextActionRow(
+                icon = if (isSaved) Icons.Rounded.DeleteOutline else Icons.Rounded.DownloadForOffline,
+                label = if (isSaved) {
+                    if (isRu) "Удалить из офлайна" else "Remove from offline"
+                } else {
+                    if (isRu) "Скачать офлайн" else "Download offline"
+                },
+                iconTint = if (isSaved) YaMusicColors.ErrorRed else YaMusicColors.GoodGreen,
+                onClick = {
+                    if (isSaved) {
+                        OfflineRepository.deleteTrack(track.id)
+                        isSaved = false
+                        Toast.makeText(
+                            context,
+                            if (isRu) "Удалено из офлайна" else "Removed from offline",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        OfflineRepository.enqueueDownloadTrack(
+                            context = context,
+                            trackId = track.id,
+                            title = track.displayTitle(),
+                        )
+                        Toast.makeText(
+                            context,
+                            if (isRu) "Загрузка добавлена в очередь" else "Download queued",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    onDismiss()
+                },
+            )
+
+            ContextActionRow(
+                icon = Icons.Rounded.SaveAlt,
+                label = if (isRu) "Сохранить файл в Music/" else "Save file to Music/",
+                onClick = {
+                    val appContext = context.applicationContext
+                    Toast.makeText(
+                        appContext,
+                        if (isRu) "Сохранение в Music/…" else "Saving to Music/…",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    exportScope.launch {
+                        val result = OfflineRepository.exportTrackToMusic(
+                            context = appContext,
+                            trackId = track.id,
+                            title = track.title,
+                            artist = track.artists,
+                            album = track.albumTitle,
+                        )
+                        result.onSuccess { saved ->
+                            val msg = if (isRu) {
+                                "Сохранено в Music/: $saved"
+                            } else {
+                                "Saved to Music/: $saved"
+                            }
+                            Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show()
+                        }.onFailure { err ->
+                            val detail = err.message?.takeIf { it.isNotBlank() } ?: err::class.java.simpleName
+                            val msg = if (isRu) {
+                                "Не удалось сохранить: $detail"
+                            } else {
+                                "Failed to save: $detail"
+                            }
+                            Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
                     onDismiss()
                 },
             )

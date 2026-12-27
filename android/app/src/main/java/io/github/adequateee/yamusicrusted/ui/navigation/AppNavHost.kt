@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -64,6 +65,8 @@ import io.github.adequateee.yamusicrusted.ui.pages.ArtistScreen
 import io.github.adequateee.yamusicrusted.ui.pages.CollectionScreen
 import io.github.adequateee.yamusicrusted.ui.pages.HistoryScreen
 import io.github.adequateee.yamusicrusted.ui.pages.HomeFeedScreen
+import io.github.adequateee.yamusicrusted.ui.pages.OfflineScreen
+import io.github.adequateee.yamusicrusted.ui.pages.RecognizeScreen
 import io.github.adequateee.yamusicrusted.ui.pages.SearchScreen
 import io.github.adequateee.yamusicrusted.ui.pages.TrackListScreen
 import io.github.adequateee.yamusicrusted.ui.pages.TrackListSource
@@ -81,6 +84,8 @@ private object Routes {
     const val COLLECTION = "collection"
 
     const val HISTORY = "history"
+    const val OFFLINE = "offline"
+    const val RECOGNIZE = "recognize"
     const val SETTINGS = "settings"
     const val EQ = "settings/eq"
     const val TRACKLIST_LIKES = "tracklist/likes"
@@ -136,6 +141,8 @@ internal fun resolveTargetRoute(target: String): TargetAction? {
         trimmed == "likes" -> TargetAction.Navigate(Routes.TRACKLIST_LIKES)
         trimmed == "vk:my_audios" -> TargetAction.Navigate(Routes.TRACKLIST_VK_MY_AUDIOS)
         trimmed == "history" -> TargetAction.Navigate(Routes.HISTORY)
+        trimmed == "offline" -> TargetAction.Navigate(Routes.OFFLINE)
+        trimmed == "recognize" -> TargetAction.Navigate(Routes.RECOGNIZE)
         trimmed.startsWith("station:") -> {
             val seed = trimmed.removePrefix("station:").trim()
             if (seed.isEmpty()) null else TargetAction.StartStation(seed)
@@ -193,6 +200,8 @@ fun AppNavHost(
     val showMiniPlayer = hasActiveTrack && !isOnWave
 
     var showFullPlayer by rememberSaveable { mutableStateOf(false) }
+    var pendingSearchQuery by rememberSaveable { mutableStateOf("") }
+    var pendingSearchToken by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(hasActiveTrack) {
         if (!hasActiveTrack) {
@@ -203,9 +212,11 @@ fun AppNavHost(
     val activeTabRoute = when {
         currentRoute == Routes.WAVE -> Routes.WAVE
         currentRoute == Routes.HOME -> Routes.HOME
-        currentRoute == Routes.SEARCH -> Routes.SEARCH
+        currentRoute == Routes.SEARCH ||
+            currentRoute == Routes.RECOGNIZE -> Routes.SEARCH
         currentRoute == Routes.COLLECTION ||
             currentRoute == Routes.HISTORY ||
+            currentRoute == Routes.OFFLINE ||
             currentRoute == Routes.SETTINGS ||
             currentRoute == Routes.EQ ||
             currentRoute == Routes.TRACKLIST_LIKES ||
@@ -282,6 +293,27 @@ fun AppNavHost(
                         isPlaying = isPlaying,
                         bottomContentPadding = bottomContentPadding,
                         onOpenTarget = openTarget,
+                        initialQuery = pendingSearchQuery,
+                        initialQueryToken = pendingSearchToken,
+                        onConsumeInitialQuery = { pendingSearchQuery = "" },
+                        onOpenRecognize = {
+                            navController.navigate(Routes.RECOGNIZE) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+
+                composable(Routes.RECOGNIZE) {
+                    RecognizeScreen(
+                        bottomContentPadding = bottomContentPadding,
+                        onBack = { navController.popBackStack() },
+                        onOpenSearchWithQuery = { searchQuery ->
+                            pendingSearchQuery = searchQuery
+                            pendingSearchToken++
+                            navController.popBackStack()
+                            navigateToRootTab(navController, Routes.SEARCH)
+                        },
                     )
                 }
 
@@ -310,6 +342,20 @@ fun AppNavHost(
                                 launchSingleTop = true
                             }
                         },
+                        onOpenOffline = {
+                            navController.navigate(Routes.OFFLINE) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+
+                composable(Routes.OFFLINE) {
+                    OfflineScreen(
+                        currentTrackId = currentTrackId,
+                        isPlaying = isPlaying,
+                        bottomContentPadding = bottomContentPadding,
+                        onBack = { navController.popBackStack() },
                     )
                 }
 

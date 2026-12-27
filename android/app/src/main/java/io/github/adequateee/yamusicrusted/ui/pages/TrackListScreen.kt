@@ -1,5 +1,6 @@
 package io.github.adequateee.yamusicrusted.ui.pages
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -54,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.core.CatalogRepository
+import io.github.adequateee.yamusicrusted.core.OfflineRepository
 import io.github.adequateee.yamusicrusted.core.PlayerRepository
 import io.github.adequateee.yamusicrusted.ui.components.CoverArt
 import io.github.adequateee.yamusicrusted.ui.components.TrackContextSheet
@@ -61,6 +64,7 @@ import io.github.adequateee.yamusicrusted.ui.components.TrackRow
 import io.github.adequateee.yamusicrusted.ui.components.rgbToColor
 import io.github.adequateee.yamusicrusted.ui.components.shareUrlIntent
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
+import java.util.Locale
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -94,6 +98,7 @@ fun TrackListScreen(
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val errorTemplate = stringResource(R.string.tracklist_error)
+    val isRu = remember { Locale.getDefault().language == "ru" }
 
     var page by remember(source) { mutableStateOf<TrackListPageDto?>(null) }
     var loading by remember(source) { mutableStateOf(true) }
@@ -237,6 +242,41 @@ fun TrackListScreen(
                                             )
                                         }
                                         Row {
+                                            IconButton(
+                                                onClick = {
+                                                    OfflineRepository.enqueueDownloadCollection(
+                                                        context = context,
+                                                        key = playId,
+                                                        title = loadedPage.title,
+                                                        subtitle = loadedPage.subtitle,
+                                                        trackIds = trackIds,
+                                                    )
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (isRu) {
+                                                            "Скачивание добавлено в очередь"
+                                                        } else {
+                                                            "Download queued"
+                                                        },
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                },
+                                                enabled = trackIds.isNotEmpty(),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Download,
+                                                    contentDescription = if (isRu) {
+                                                        "Скачать офлайн"
+                                                    } else {
+                                                        "Download offline"
+                                                    },
+                                                    tint = if (trackIds.isNotEmpty()) {
+                                                        colors.onBackground
+                                                    } else {
+                                                        colors.onBackground.copy(alpha = 0.38f)
+                                                    },
+                                                )
+                                            }
                                             IconButton(
                                                 onClick = { scope.launch { load(forceRefresh = true) } },
                                             ) {

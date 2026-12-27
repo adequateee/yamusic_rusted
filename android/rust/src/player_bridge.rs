@@ -148,6 +148,15 @@ fn cached_track(track_id: &str) -> Option<Track> {
         .cloned()
 }
 
+pub(crate) fn find_track(track_id: &str) -> Option<Track> {
+    cached_track(track_id).or_else(|| {
+        PLAYER
+            .get()
+            .and_then(|p| p.state().track)
+            .filter(|t| t.id == track_id)
+    })
+}
+
 pub(crate) fn color_to_rgb(c: Option<[u8; 3]>) -> Option<u32> {
     c.map(|[r, g, b]| ((r as u32) << 16) | ((g as u32) << 8) | (b as u32))
 }

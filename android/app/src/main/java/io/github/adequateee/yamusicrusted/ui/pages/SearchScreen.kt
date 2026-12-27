@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -62,6 +63,7 @@ import io.github.adequateee.yamusicrusted.ui.components.CoverArt
 import io.github.adequateee.yamusicrusted.ui.components.TrackContextSheet
 import io.github.adequateee.yamusicrusted.ui.components.TrackRow
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import uniffi.yamusic.CardDto
@@ -83,12 +85,17 @@ fun SearchScreen(
     bottomContentPadding: Dp,
     onOpenTarget: (String) -> Unit,
     modifier: Modifier = Modifier,
+    initialQuery: String = "",
+    initialQueryToken: Int = 0,
+    onConsumeInitialQuery: () -> Unit = {},
+    onOpenRecognize: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     val searchErrorTemplate = stringResource(R.string.search_error)
+    val isRu = remember { Locale.getDefault().language == "ru" }
 
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf(initialQuery) }
     var filter by rememberSaveable { mutableStateOf(SearchFilter.ALL) }
     var explore by remember { mutableStateOf<SearchExploreDto?>(null) }
     var exploreLoading by remember { mutableStateOf(true) }
@@ -100,6 +107,14 @@ fun SearchScreen(
     var searchError by remember { mutableStateOf<String?>(null) }
     var searchReloadKey by remember { mutableIntStateOf(0) }
     var menuTrack by remember { mutableStateOf<TrackDto?>(null) }
+
+    LaunchedEffect(initialQuery, initialQueryToken) {
+        if (initialQuery.isNotBlank()) {
+            query = initialQuery
+            searchReloadKey++
+            onConsumeInitialQuery()
+        }
+    }
 
     LaunchedEffect(exploreReloadKey) {
         exploreLoading = true
@@ -171,12 +186,21 @@ fun SearchScreen(
                 )
             },
             trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.search_clear),
+                                tint = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    IconButton(onClick = onOpenRecognize) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.search_clear),
-                            tint = colors.onSurfaceVariant,
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = if (isRu) "Распознать музыку" else "Recognize music",
+                            tint = YaMusicColors.YandexYellow,
                         )
                     }
                 }
