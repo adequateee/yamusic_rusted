@@ -856,8 +856,9 @@ pub fn wake_existing() {
     }
 }
 
-/// Перед выходом: убрать значок из трея и HWND для второго запуска.
+/// Перед выходом: убрать значок из трея, снять хук клавиш громкости и HWND для второго запуска.
 pub fn cleanup() {
+    crate::volume_keys::stop();
     crate::tray::remove();
     let _ = std::fs::remove_file(crate::config::dir().join("hwnd"));
 }

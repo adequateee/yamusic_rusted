@@ -60,7 +60,10 @@ impl Ctx {
         }
         let started = self.st.borrow().started;
         #[cfg(windows)]
-        crate::thumbbar::update(ui.window(), started && s.track.is_some(), s.playing);
+        {
+            crate::thumbbar::update(ui.window(), started && s.track.is_some(), s.playing);
+            crate::volume_keys::set_playing(s.playing);
+        }
 
         // Когда окно свёрнуто или полностью перекрыто другим окном, не дёргаем свойства Slint,
         // чтобы не вызывать лишние перерисовки Skia и не нагружать CPU/GPU в фоне.

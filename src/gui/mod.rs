@@ -397,7 +397,11 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_cover_disk_cache(cfg.cover_disk_cache);
     app.set_lyrics_kinetic(cfg.lyrics_kinetic);
     keys::init(&app, &cfg.hotkeys);
+    app.set_volume(cfg.volume);
+    app.set_unmuted_volume(if cfg.volume > 0.01 { cfg.volume } else { 0.6 });
     app.set_log_volume(cfg.log_volume);
+    app.set_volume_keys_mode(cfg.volume_keys_mode.min(3) as i32);
+    app.set_volume_keys_step(cfg.volume_keys_step() as i32);
     app.set_wave_motion(cfg.wave_motion);
     app.set_glass(cfg!(windows) && cfg.glass);
     app.set_glass_gradient(cfg.glass_gradient);
@@ -1009,7 +1013,11 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         install_tray(&ui, &player);
     }
     #[cfg(windows)]
-    install_smtc(&ui, &player);
+    {
+        install_smtc(&ui, &player);
+        let vol_mode = ctx.st.borrow().cfg.volume_keys_mode;
+        install_volume_keys(&ui, vol_mode);
+    }
     #[cfg(not(windows))]
     {
         let weak = ui.as_weak();

@@ -10,6 +10,10 @@ use std::sync::{Mutex, OnceLock};
 pub const CROSSFADE_SECS: u32 = 6;
 /// Сколько секунд можно выбрать ползунком кроссфейда.
 pub const CROSSFADE_RANGE: std::ops::RangeInclusive<u32> = 1..=10;
+/// Шаг громкости перехваченным колесом клавиатуры по умолчанию, в процентах.
+pub const VOLUME_KEYS_STEP_DEFAULT: u8 = 5;
+/// Допустимый диапазон шага громкости для перехвата колеса клавиатуры, в процентах.
+pub const VOLUME_KEYS_STEP_RANGE: std::ops::RangeInclusive<u8> = 1..=10;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -66,6 +70,12 @@ pub struct Config {
     pub download_flac: bool,
     /// Громкость в децибелах, а не квадратом положения ползунка.
     pub log_volume: bool,
+    /// Перехват колеса и клавиш громкости на Windows:
+    /// 0 — выключено, 1 — всегда (Shift — системная), 2 — только при воспроизведении (Shift — системная),
+    /// 3 — только с зажатым Shift.
+    pub volume_keys_mode: u8,
+    /// Шаг изменения громкости при перехвате колеса клавиатуры, в процентах (`1..=10`).
+    pub volume_keys_step: u8,
     /// Блоки главной и «Книг и подкастов», которые скрыл пользователь.
     pub hidden_blocks: Vec<HiddenBlock>,
     /// Раз в полчаса спрашивать GitHub о новой версии.
@@ -297,6 +307,8 @@ impl Default for Config {
             download_dir: String::new(),
             download_flac: false,
             log_volume: false,
+            volume_keys_mode: 0,
+            volume_keys_step: VOLUME_KEYS_STEP_DEFAULT,
             hidden_blocks: Vec::new(),
             check_updates: true,
             allow_explicit: true,
@@ -406,6 +418,11 @@ impl Config {
     /// Длина кроссфейда с ползунка в допустимых пределах.
     pub fn crossfade_len(&self) -> u32 {
         self.crossfade_len.clamp(*CROSSFADE_RANGE.start(), *CROSSFADE_RANGE.end())
+    }
+
+    /// Шаг громкости для перехвата колеса клавиатуры в допустимых пределах (`1..=10`%).
+    pub fn volume_keys_step(&self) -> u8 {
+        self.volume_keys_step.clamp(*VOLUME_KEYS_STEP_RANGE.start(), *VOLUME_KEYS_STEP_RANGE.end())
     }
 
     pub fn load() -> Self {
@@ -703,4 +720,16 @@ fn prepare_secret_updates_in_memory_sealed_state_after_fresh_seal() {
     Config::prepare_secret_for_disk(&failing, "token", &Some("fresh".into()), &mut from_sealed, &mut sealed, &mut plain);
     assert_eq!(sealed.as_deref(), Some("sealed:fresh"));
     assert_eq!(plain, None);
+}
+
+#[cfg(test)]
+#[test]
+fn volume_keys_defaults_and_clamping() {
+    let mut cfg = Config::default();
+    assert_eq!(cfg.volume_keys_mode, 0);
+    assert_eq!(cfg.volume_keys_step(), VOLUME_KEYS_STEP_DEFAULT);
+    cfg.volume_keys_step = 0;
+    assert_eq!(cfg.volume_keys_step(), 1);
+    cfg.volume_keys_step = 50;
+    assert_eq!(cfg.volume_keys_step(), 10);
 }

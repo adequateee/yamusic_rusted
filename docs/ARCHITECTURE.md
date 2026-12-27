@@ -82,6 +82,7 @@ platform/          зависимости от ОС за PlatformHandles
   secret.rs        хранение токенов: DPAPI на Windows, Secret Service на Linux
   smtc.rs          системная медиа-панель Windows (SMTC) с передачей обложек в PNG
   thumbbar.rs      кнопки управления на миниатюре окна в панели задач Windows
+  volume_keys.rs   глобальный перехват колеса и клавиш громкости на Windows (WH_KEYBOARD_LL)
   tray.rs          иконка и меню системного трея Windows
   tray_linux.rs    иконка и меню системного трея Linux (StatusNotifierItem через ksni/zbus)
   mpris.rs         медиаклавиши и метаданные MPRIS D-Bus на Linux

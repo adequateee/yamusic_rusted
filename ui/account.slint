@@ -257,11 +257,12 @@ component SettingItem inherits Rectangle {
     }
 }
 
-// Ползунок длины кроссфейда в целых секундах.
+// Ползунок целых значений (секунды кроссфейда, шаг громкости в процентах).
 component SecondsSlider inherits Rectangle {
     in property <int> value;
     in property <int> min-value: 1;
     in property <int> max-value: 10;
+    in property <string> unit: "с";
     callback changed(int);
     height: 24px;
     property <length> track: root.width - 48px;
@@ -316,7 +317,7 @@ component SecondsSlider inherits Rectangle {
         x: track;
         width: 48px;
         height: 24px;
-        text: value + " " + T.t("с");
+        text: unit == "%" ? value + "%" : value + " " + T.t(unit);
         horizontal-alignment: right;
         vertical-alignment: center;
         font-size: 14px;
@@ -642,6 +643,59 @@ export component SettingsPage inherits Rectangle {
                     if App.crossfade: SecondsSlider {
                         value: App.crossfade-secs;
                         changed(v) => { App.setting("crossfade:" + v); }
+                    }
+                }
+                if !App.linux: VerticalLayout {
+                    spacing: 14px;
+                    Label {
+                        height: 24px;
+                        text: T.t("Колесо и клавиши громкости");
+                        vertical-alignment: center;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    ModeOption {
+                        title: T.t("Выключено");
+                        desc: T.t("Колесо клавиатуры управляет системной громкостью Windows");
+                        selected: App.volume-keys-mode == 0;
+                        clicked => { App.setting("volume-keys:0"); }
+                    }
+                    ModeOption {
+                        title: T.t("Всегда");
+                        desc: T.t("Всегда меняет громкость плеера (Shift — системная громкость)");
+                        selected: App.volume-keys-mode == 1;
+                        clicked => { App.setting("volume-keys:1"); }
+                    }
+                    ModeOption {
+                        title: T.t("Только при воспроизведении");
+                        desc: T.t("Пока играет музыка — плеер, на паузе и с Shift — системная");
+                        selected: App.volume-keys-mode == 2;
+                        clicked => { App.setting("volume-keys:2"); }
+                    }
+                    ModeOption {
+                        title: T.t("Только с зажатым Shift");
+                        desc: T.t("Обычно системная громкость, а с Shift — громкость плеера");
+                        selected: App.volume-keys-mode == 3;
+                        clicked => { App.setting("volume-keys:3"); }
+                    }
+                    if App.volume-keys-mode != 0: VerticalLayout {
+                        spacing: 6px;
+                        Label {
+                            height: 20px;
+                            text: T.t("Шаг изменения громкости");
+                            vertical-alignment: center;
+                            font-size: 12px;
+                            font-weight: 500;
+                            color: Theme.controls-color-primary-text-enabled;
+                        }
+                        SecondsSlider {
+                            value: App.volume-keys-step;
+                            min-value: 1;
+                            max-value: 10;
+                            unit: "%";
+                            changed(v) => { App.setting("volume-keys-step:" + v); }
+                        }
                     }
                 }
 

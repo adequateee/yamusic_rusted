@@ -675,6 +675,40 @@ pub(super) fn install_smtc(ui: &AppWindow, player: &Player) {
     });
 }
 
+/// Глобальный перехват колеса и клавиш громкости на Windows.
+#[cfg(windows)]
+pub(super) fn install_volume_keys(ui: &AppWindow, mode: u8) {
+    let weak = ui.as_weak();
+    let ok = crate::volume_keys::install(mode, move |e| {
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let app = ui.global::<App>();
+            match e {
+                crate::volume_keys::Event::Step(steps) => {
+                    let step_pct = app.get_volume_keys_step().clamp(1, 10) as u8;
+                    let next = crate::volume_keys::step_volume(app.get_volume(), steps, step_pct);
+                    app.set_volume(next);
+                    app.invoke_set_volume(next);
+                }
+                crate::volume_keys::Event::ToggleMute => {
+                    let cur = app.get_volume();
+                    let next = if cur > 0.001 {
+                        app.set_unmuted_volume(cur);
+                        0.0
+                    } else {
+                        let prev = app.get_unmuted_volume();
+                        if prev > 0.01 { prev } else { 0.6 }
+                    };
+                    app.set_volume(next);
+                    app.invoke_set_volume(next);
+                }
+            }
+        });
+    });
+    if !ok && mode != crate::volume_keys::MODE_OFF {
+        ui.global::<App>().set_volume_keys_mode(0);
+    }
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 pub(super) fn install_tray(ui: &AppWindow, player: &Player) {
     let weak = ui.as_weak();

@@ -17,7 +17,7 @@ mod yandex_id;
 
 pub use platform::{discord, secret, sys, update};
 #[cfg(windows)]
-pub use platform::{smtc, thumbbar};
+pub use platform::{smtc, thumbbar, volume_keys};
 #[cfg(any(windows, target_os = "linux"))]
 pub use platform::tray;
 #[cfg(target_os = "linux")]

@@ -1016,6 +1016,33 @@ impl Ctx {
                     st.cfg.save();
                     return;
                 }
+                if let Some(mode) = id.strip_prefix("volume-keys:").and_then(|n| n.parse::<u8>().ok()) {
+                    let mode = mode.min(3);
+                    #[cfg(windows)]
+                    if !crate::volume_keys::set_mode(mode) {
+                        app.set_volume_keys_mode(0);
+                        let mut st = self.st.borrow_mut();
+                        st.cfg.volume_keys_mode = 0;
+                        st.cfg.save();
+                        self.toast("Не удалось включить перехват клавиш громкости");
+                        return;
+                    }
+                    app.set_volume_keys_mode(mode as i32);
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.volume_keys_mode = mode;
+                    st.cfg.save();
+                    return;
+                }
+                if let Some(step) = id.strip_prefix("volume-keys-step:").and_then(|n| n.parse::<u8>().ok()) {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.volume_keys_step = step;
+                    let clamped = st.cfg.volume_keys_step();
+                    st.cfg.volume_keys_step = clamped;
+                    app.set_volume_keys_step(clamped as i32);
+                    drop(st);
+                    self.save_cfg_soon();
+                    return;
+                }
                 let Some(secs) = id.strip_prefix("crossfade:").and_then(|n| n.parse::<u32>().ok()) else { return };
                 let mut st = self.st.borrow_mut();
                 st.cfg.crossfade_len = secs;

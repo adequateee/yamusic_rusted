@@ -492,6 +492,9 @@ export global App {
     callback switch-wave-now();
     in-out property <bool> cover-disk-cache: true;
     in property <bool> log-volume;
+    // Перехват колеса и клавиш громкости на Windows: 0 — выключено, 1 — всегда, 2 — при игре, 3 — с Shift.
+    in-out property <int> volume-keys-mode: 0;
+    in-out property <int> volume-keys-step: 5;
     in property <bool> wave-motion;
     in property <bool> glass: true;
     in property <bool> glass-gradient: true;

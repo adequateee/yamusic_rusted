@@ -11,6 +11,8 @@ pub mod smtc;
 pub mod sys;
 #[cfg(windows)]
 pub mod thumbbar;
+#[cfg(windows)]
+pub mod volume_keys;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(target_os = "linux", path = "tray_linux.rs")]
 pub mod tray;
