@@ -355,6 +355,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         player.send(Cmd::Loudness(Loudness::Decibels));
     }
     player.send(Cmd::Crossfade(cfg.crossfade()));
+    player.send(Cmd::MixWaveConfig(crate::player::MixWaveCfg {
+        ratio: cfg.mix_wave_ratio(),
+        pattern: cfg.mix_wave_pattern.min(2),
+    }));
     if let Some(t) = cfg.token.clone() {
         player.send(Cmd::Login(t));
     }
@@ -393,6 +397,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_vk_cover_lookup(cfg.vk_cover_lookup);
     app.set_vk_wave_switch(cfg.vk_wave_switch.min(2) as i32);
     app.set_show_wave_switch_btn(cfg.show_wave_switch_btn);
+    app.set_mix_wave_ratio(cfg.mix_wave_ratio() as i32);
+    app.set_mix_wave_pattern(cfg.mix_wave_pattern.min(2) as i32);
     yamusic_core::data::images::set_disk_cache(cfg.cover_disk_cache);
     app.set_cover_disk_cache(cfg.cover_disk_cache);
     app.set_lyrics_kinetic(cfg.lyrics_kinetic);
@@ -478,6 +484,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             results_shown: None,
             results: Vec::new(),
             search_timer: None,
+            recognize_cancel: None,
+            recognize_gen: 0,
+            recognize_paused_player: false,
             chart: Vec::new(),
             search_history: Vec::new(),
             vk_section_tracks: HashMap::new(),
@@ -543,7 +552,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             })
             .unwrap_or((true, false));
         let st = p.state();
-        if on_vk_wave && (!started || st.track.is_none() || (!st.playing && st.source != Source::VkMix)) {
+        if on_vk_wave && (!started || st.track.is_none() || (!st.playing && !matches!(st.source, Source::VkMix | Source::MixedWave))) {
             with_ctx(|c| c.vk_play_mix());
         } else if started {
             let paused = st.paused;
@@ -558,6 +567,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let p = player.clone();
     app.on_next(move || p.send(Cmd::Next));
     app.on_switch_wave_now(|| with_ctx(|c| c.switch_wave_now()));
+    app.on_toggle_mixed_wave(|| with_ctx(|c| c.toggle_mixed_wave()));
     let p = player.clone();
     app.on_prev(move || p.send(Cmd::Prev));
     app.on_seek(|seconds| with_ctx(|c| {
@@ -578,8 +588,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let p = player.clone();
     app.on_cycle_repeat(move || {
         let s = p.state();
-        // В волне / VK Миксе повторять можно только трек, как у оригинала: «нет ↔ трек».
-        let is_wave = s.source.station().is_some() || s.source == Source::VkMix;
+        // В волне / VK Миксе / миксе волн повторять можно только трек, как у оригинала: «нет ↔ трек».
+        let is_wave = s.source.is_infinite_wave();
         let next = match (s.repeat, is_wave) {
             (Repeat::Off, true) => Repeat::One,
             (_, true) => Repeat::Off,

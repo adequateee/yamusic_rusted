@@ -8,6 +8,7 @@ pub mod fade;
 pub mod flac;
 pub mod meter;
 pub mod output;
+pub mod recognize;
 pub mod stem_types;
 #[cfg(feature = "stems")]
 pub mod stems;

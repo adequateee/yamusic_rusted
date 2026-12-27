@@ -254,7 +254,7 @@ impl WaveTracker {
             session: String::new(),
         };
         match source {
-            Source::Wave => radio(WAVE_FROM.to_string(), WAVE),
+            Source::Wave | Source::MixedWave => radio(WAVE_FROM.to_string(), WAVE),
             Source::Seed { station, .. } => radio(Self::rotor_from(source), station),
             Source::VkMix => list("desktop-other-other-default", "other", None, None),
             Source::List { kind, id, .. } => match kind {
@@ -275,7 +275,7 @@ impl WaveTracker {
         if fb.track.is_some_and(|t| crate::vk_api::is_vk_track(&t.id)) {
             return;
         }
-        let Some(station) = source.station().map(String::from) else { return };
+        let Some(station) = source.rotor_station().map(String::from) else { return };
         let Some(api) = api else { return };
         let (kind, played) = (fb.kind, fb.played);
         if self.session.is_empty() && kind == "radioStarted" {
@@ -438,8 +438,9 @@ impl WaveTracker {
 
     pub fn rotor_queue(history: &[Track], current: Option<&Track>) -> Vec<String> {
         let mut q: Vec<String> = history
-            .last()
-            .filter(|t| !t.batch_id.is_empty() && !crate::vk_api::is_vk_track(&t.id))
+            .iter()
+            .rev()
+            .find(|t| !t.batch_id.is_empty() && !crate::vk_api::is_vk_track(&t.id))
             .map(|t| t.full_id())
             .into_iter()
             .collect();
@@ -518,7 +519,7 @@ impl WaveTracker {
     }
 
     pub fn ynison_now(&self, q: &QueueState, uid: &str, playback: Playback) -> Option<Now> {
-        if q.source == Source::VkMix {
+        if matches!(q.source, Source::VkMix | Source::MixedWave) {
             return None;
         }
         if matches!(&q.source, Source::List { id, .. } if id.starts_with("vk_") || id.starts_with("vk:")) {
@@ -528,7 +529,7 @@ impl WaveTracker {
         let (entity_type, entity_id) = match &q.source {
             Source::Wave => ("RADIO", WAVE.to_string()),
             Source::Seed { station, .. } => ("RADIO", station.clone()),
-            Source::VkMix => return None,
+            Source::VkMix | Source::MixedWave => return None,
             Source::List { kind: ListKind::Playlist, id, .. } => ("PLAYLIST", id.clone()),
             Source::List { kind: ListKind::Likes, .. } => ("PLAYLIST", format!("{uid}:3")),
             Source::List { kind: ListKind::Album, id, .. } => ("ALBUM", id.clone()),

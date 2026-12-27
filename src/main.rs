@@ -15,7 +15,7 @@ mod platform;
 mod sprites;
 mod yandex_id;
 
-pub use platform::{discord, secret, sys, update};
+pub use platform::{audio_capture, discord, secret, sys, update};
 #[cfg(windows)]
 pub use platform::{smtc, thumbbar, volume_keys};
 #[cfg(any(windows, target_os = "linux"))]

@@ -122,6 +122,10 @@ pub struct Config {
     pub vk_wave_switch: u8,
     /// Показывать кнопку переключения между Моей волной и VK Миксом на экране волны.
     pub show_wave_switch_btn: bool,
+    /// Доля треков Яндекс Музыки в миксе волн («Яндекс + VK»), в процентах (`10..=90`).
+    pub mix_wave_ratio: u8,
+    /// Режим смешивания волн: 0 — чередование по балансу, 1 — блоками по 2, 2 — случайно.
+    pub mix_wave_pattern: u8,
     /// Сохранять скачанные обложки на диске, чтобы не загружать их повторно.
     pub cover_disk_cache: bool,
     /// Режим кинетической типографики на экране текста трека (вместо обычной ленты).
@@ -333,6 +337,8 @@ impl Default for Config {
             vk_cover_lookup: true,
             vk_wave_switch: 0,
             show_wave_switch_btn: true,
+            mix_wave_ratio: 50,
+            mix_wave_pattern: 0,
             cover_disk_cache: true,
             lyrics_kinetic: false,
             kinetic: KineticConfig::default(),
@@ -423,6 +429,11 @@ impl Config {
     /// Шаг громкости для перехвата колеса клавиатуры в допустимых пределах (`1..=10`%).
     pub fn volume_keys_step(&self) -> u8 {
         self.volume_keys_step.clamp(*VOLUME_KEYS_STEP_RANGE.start(), *VOLUME_KEYS_STEP_RANGE.end())
+    }
+
+    /// Доля треков Яндекс Музыки в миксе волн в допустимых пределах (`10..=90`%).
+    pub fn mix_wave_ratio(&self) -> u8 {
+        self.mix_wave_ratio.clamp(10, 90)
     }
 
     pub fn load() -> Self {

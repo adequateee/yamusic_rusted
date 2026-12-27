@@ -302,6 +302,159 @@ impl Ctx {
         self.toast("История удалена");
     }
 
+    pub(in crate::gui) fn recognize_toggle(self: &Rc<Self>) {
+        if self.st.borrow().recognize_cancel.is_some() {
+            self.recognize_stop(true);
+        } else {
+            let mic = self.ui().global::<App>().get_recognize_mic();
+            self.recognize_start(mic);
+        }
+    }
+
+    pub(in crate::gui) fn recognize_switch_source(self: &Rc<Self>, mic: bool) {
+        self.ui().global::<App>().set_recognize_mic(mic);
+        if self.st.borrow().recognize_cancel.is_some() {
+            self.recognize_stop(false);
+            self.recognize_start(mic);
+        }
+    }
+
+    pub(in crate::gui) fn recognize_dismiss(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_recognize_title(SharedString::new());
+        app.set_recognize_artist(SharedString::new());
+        app.set_recognize_album(SharedString::new());
+        app.set_recognize_cover(Image::default());
+    }
+
+    pub(in crate::gui) fn recognize_search_other(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let next_vk = !app.get_vk_mode();
+        if (next_vk && app.get_vk_logged_out()) || (!next_vk && app.get_logged_out()) {
+            return;
+        }
+        self.switch_source(next_vk);
+        self.navigate(Page::Search, None, false);
+        let q = app.get_search_text().to_string();
+        if !q.trim().is_empty() {
+            self.search_now(q);
+        }
+    }
+
+    fn recognize_stop(self: &Rc<Self>, resume_if_paused: bool) {
+        let paused_by_us = {
+            let mut st = self.st.borrow_mut();
+            if let Some(flag) = st.recognize_cancel.take() {
+                flag.store(true, Ordering::Relaxed);
+            }
+            st.recognize_gen = st.recognize_gen.wrapping_add(1);
+            std::mem::take(&mut st.recognize_paused_player)
+        };
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_recognize_active(false);
+        app.set_recognize_level(0.0);
+        app.set_recognize_status(SharedString::new());
+        if resume_if_paused && paused_by_us {
+            self.player.send(Cmd::Resume);
+        }
+    }
+
+    fn recognize_start(self: &Rc<Self>, mic: bool) {
+        use crate::audio_capture::{CaptureEvent, CaptureSource};
+        let source = if mic { CaptureSource::Microphone } else { CaptureSource::System };
+
+        // Если слушаем звук самого ПК, а наш плеер сейчас играет — временно ставим на паузу.
+        let paused_player = if source == CaptureSource::System && self.player.state().playing {
+            self.player.send(Cmd::Pause);
+            true
+        } else {
+            false
+        };
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let gen = {
+            let mut st = self.st.borrow_mut();
+            if let Some(prev) = st.recognize_cancel.take() {
+                prev.store(true, Ordering::Relaxed);
+            }
+            st.recognize_gen = st.recognize_gen.wrapping_add(1);
+            st.recognize_cancel = Some(cancel.clone());
+            st.recognize_paused_player = paused_player;
+            st.recognize_gen
+        };
+
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_recognize_active(true);
+        app.set_recognize_level(0.0);
+        app.set_recognize_status(
+            if mic { "Слушаю микрофон…" } else { "Слушаю звук компьютера…" }.into(),
+        );
+        app.set_recognize_title(SharedString::new());
+        app.set_recognize_artist(SharedString::new());
+        app.set_recognize_album(SharedString::new());
+        app.set_recognize_cover(Image::default());
+
+        let weak = self.ui.clone();
+        crate::audio_capture::start(source, cancel, move |ev| {
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    if c.st.borrow().recognize_gen != gen {
+                        return;
+                    }
+                    let Some(ui) = weak.upgrade() else { return };
+                    let app = ui.global::<App>();
+                    match ev {
+                        CaptureEvent::Level(lvl) => app.set_recognize_level(lvl),
+                        CaptureEvent::Status(msg) => app.set_recognize_status(msg.into()),
+                        CaptureEvent::Found(track) => {
+                            {
+                                let mut st = c.st.borrow_mut();
+                                st.recognize_cancel = None;
+                                st.recognize_paused_player = false;
+                            }
+                            app.set_recognize_active(false);
+                            app.set_recognize_level(0.0);
+                            app.set_recognize_status(SharedString::new());
+                            app.set_recognize_title(track.title.clone().into());
+                            app.set_recognize_artist(track.artist.clone().into());
+                            app.set_recognize_album(track.album.clone().into());
+                            app.set_recognize_cover(Image::default());
+                            if let Some(url) = track.cover_url.clone() {
+                                let w = weak.clone();
+                                let expected_gen = gen;
+                                c.images.get(&url, c.size_for(96.0), move |img| {
+                                    with_ctx(|c| {
+                                        if c.st.borrow().recognize_gen == expected_gen {
+                                            if let Some(ui) = w.upgrade() {
+                                                ui.global::<App>().set_recognize_cover(img.clone());
+                                            }
+                                        }
+                                    });
+                                });
+                            }
+                            let query = track.search_query();
+                            app.set_search_text(query.clone().into());
+                            c.search_now(query);
+                        }
+                        CaptureEvent::NotFound => {
+                            c.recognize_stop(true);
+                            c.toast("Трек не распознан — попробуйте ещё раз чуть погромче");
+                        }
+                        CaptureEvent::Failed(err) => {
+                            c.recognize_stop(true);
+                            c.toast(format!("Не удалось распознать звук: {err}"));
+                        }
+                    }
+                });
+            });
+        });
+    }
+
     // ---------- исполнитель ----------
 
 }

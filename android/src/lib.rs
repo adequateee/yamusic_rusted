@@ -48,7 +48,7 @@ pub(crate) fn warn_no_plus(s: &yamusic_core::player::Shared) {
 
 /// Предупредить об отсутствии Плюса, только если сейчас играет Яндекс, а не VK.
 pub(crate) fn warn_no_plus_if_yandex(s: &yamusic_core::player::Shared) {
-    let is_vk = s.source == Source::VkMix
+    let is_vk = matches!(s.source, Source::VkMix | Source::MixedWave)
         || matches!(&s.source, Source::List { id, .. } if id.starts_with("vk:") || id.starts_with("vk-sec-"))
         || s.track.as_ref().is_some_and(|t| vk_api::is_vk_track(&t.id));
     if !is_vk {
@@ -822,6 +822,7 @@ fn sync(
     let source = match &s.source {
         Source::Wave => "Моя волна",
         Source::VkMix => "VK Микс",
+        Source::MixedWave => "Микс волн",
         Source::Seed { header, .. } => header.as_str(),
         Source::List { kind, title, .. } if title.is_empty() => list_fallback(*kind),
         Source::List { title, .. } => title.as_str(),
@@ -831,7 +832,7 @@ fn sync(
         c.source = Some(source.to_string());
     }
     let pill = match &s.source {
-        Source::Wave | Source::VkMix => "",
+        Source::Wave | Source::VkMix | Source::MixedWave => "",
         Source::Seed { title, .. } if !title.is_empty() => title.as_str(),
         Source::Seed { header, .. } => header.as_str(),
         Source::List { kind, title, .. } if title.is_empty() => list_fallback(*kind),

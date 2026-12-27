@@ -152,6 +152,188 @@ export component SearchPage inherits Rectangle {
             spacing: 0;
             alignment: start;
 
+            // Баннер распознавания музыки со звука ПК / микрофона.
+            if App.recognize-active || App.recognize-title != "": Rectangle {
+                height: 84px;
+                Rectangle {
+                    y: 0;
+                    width: parent.width;
+                    height: 70px;
+                    border-radius: Theme.radius-size-l;
+                    background: App.glass
+                        ? (Theme.dark ? #ffffff14 : #0000000c)
+                        : Theme.surface-color-primary-enabled-list;
+                    border-width: 1px;
+                    border-color: App.recognize-active ? #a259ff80 : Theme.outline-color-primary-disabled;
+
+                    // Активное прослушивание
+                    if App.recognize-active: HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        alignment: space-between;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: start;
+                            // Живой индикатор уровня сигнала
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: 38px;
+                                height: 38px;
+                                border-radius: 19px;
+                                background: #a259ff2e;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 3px;
+                                    for h in [0.45, 0.85, 1.0, 0.7, 0.4]: Rectangle {
+                                        width: 3px;
+                                        height: 6px + 18px * clamp(App.recognize-level * h * 1.4, 0.08, 1.0);
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 1.5px;
+                                        background: #c084fc;
+                                        animate height { duration: App.motion ? 80ms : 0ms; }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Label {
+                                    text: App.recognize-status != "" ? App.recognize-status : T.t("Слушаю звук компьютера…");
+                                    font-size: Theme.font-size-label-m;
+                                    font-weight: 700;
+                                    color: Theme.controls-color-primary-text-enabled-variant;
+                                    overflow: elide;
+                                }
+                                Label {
+                                    text: App.recognize-mic ? T.t("Источник: микрофон") : T.t("Источник: звук ПК (игры, браузер, видео)");
+                                    font-size: Theme.font-size-label-xs;
+                                    font-weight: 500;
+                                    color: Theme.controls-color-primary-text-enabled;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: src-lbl.preferred-width + 20px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: src-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+                                src-lbl := Label {
+                                    text: App.recognize-mic ? T.t("Звук ПК") : T.t("Микрофон");
+                                    font-size: Theme.font-size-label-xs;
+                                    font-weight: 600;
+                                    color: Theme.controls-color-primary-text-enabled-variant;
+                                }
+                                src-ta := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { App.recognize-switch-source(!App.recognize-mic); }
+                                }
+                            }
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: cancel-lbl.preferred-width + 20px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: cancel-ta.has-hover ? #ffffff26 : #ffffff14;
+                                cancel-lbl := Label {
+                                    text: T.t("Отмена");
+                                    font-size: Theme.font-size-label-xs;
+                                    font-weight: 600;
+                                    color: Theme.controls-color-primary-text-enabled-variant;
+                                }
+                                cancel-ta := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { App.recognize-toggle(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Найденный трек
+                    if !App.recognize-active && App.recognize-title != "": HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        alignment: space-between;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            Cover {
+                                y: (parent.height - self.height) / 2;
+                                width: 46px;
+                                height: 46px;
+                                radius: Theme.radius-size-s;
+                                source: App.recognize-cover;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Label {
+                                    text: T.t("Распознан трек");
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    color: #a259ff;
+                                }
+                                Label {
+                                    text: App.recognize-artist != ""
+                                        ? App.recognize-artist + " — " + App.recognize-title
+                                        : App.recognize-title;
+                                    font-size: Theme.font-size-label-m;
+                                    font-weight: 700;
+                                    color: Theme.controls-color-primary-text-enabled-variant;
+                                    overflow: elide;
+                                }
+                                if App.recognize-album != "": Label {
+                                    text: App.recognize-album;
+                                    font-size: Theme.font-size-label-xs;
+                                    font-weight: 500;
+                                    color: Theme.controls-color-primary-text-enabled;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+                            if (!App.vk-mode && !App.vk-logged-out) || (App.vk-mode && !App.logged-out): Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: other-lbl.preferred-width + 22px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: other-ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+                                other-lbl := Label {
+                                    text: App.vk-mode ? T.t("Найти в Яндексе") : T.t("Найти в VK");
+                                    font-size: Theme.font-size-label-xs;
+                                    font-weight: 600;
+                                    color: Theme.controls-color-primary-text-enabled-variant;
+                                }
+                                other-ta := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { App.recognize-search-other(); }
+                                }
+                            }
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: dis-ta.has-hover ? #ffffff1a : transparent;
+                                Icon { source: Icons.close-small; size: 18px; colorize: Theme.controls-color-primary-text-enabled; }
+                                dis-ta := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { App.recognize-dismiss(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Популярное
             if !typing && App.search-tab == 0: VerticalLayout {
                 spacing: 0;
@@ -379,7 +561,7 @@ export component SearchPage inherits Rectangle {
             }
             field := Field {
                 x: 48px;
-                width: parent.width - 96px;
+                width: parent.width - (App.search-text != "" ? 132px : 96px);
                 text <=> App.search-text;
                 font-size: Theme.font-size-label-m;
                 font-weight: 500;
@@ -388,16 +570,51 @@ export component SearchPage inherits Rectangle {
                 edited => { App.search-edited(self.text); }
             }
             if App.search-text != "": Rectangle {
-                x: parent.width - 40px;
+                x: parent.width - 76px;
+                y: 5px;
                 width: 32px;
                 height: 32px;
+                border-radius: 16px;
+                background: clr-ta.has-hover ? #ffffff14 : transparent;
                 Icon { source: Icons.close-small; size: 20px; colorize: Theme.controls-color-primary-text-enabled; }
-                TouchArea {
+                clr-ta := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => {
                         App.search-text = "";
                         App.search-edited("");
                     }
+                }
+            }
+            // Кнопка распознавания музыки со звука ПК / микрофона.
+            Rectangle {
+                x: parent.width - 40px;
+                y: 5px;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: App.recognize-active
+                    ? #a259ff
+                    : (rec-ta.has-hover ? (Theme.dark ? #ffffff1f : #00000014) : transparent);
+                animate background { duration: App.motion ? 150ms : 0ms; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    for h in [0.4, 0.85, 1.0, 0.7, 0.35]: Rectangle {
+                        width: 2.5px;
+                        height: App.recognize-active
+                            ? 5px + 13px * clamp(App.recognize-level * h * 1.4, 0.15, 1.0)
+                            : 4px + 12px * h;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 1.25px;
+                        background: App.recognize-active
+                            ? #ffffff
+                            : (rec-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled);
+                        animate height { duration: App.motion ? 80ms : 0ms; }
+                    }
+                }
+                rec-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.recognize-toggle(); }
                 }
             }
         }

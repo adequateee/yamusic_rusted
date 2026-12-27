@@ -351,6 +351,44 @@ component WaveSwitchPill inherits Rectangle {
     }
 }
 
+// Кнопка включения/выключения микса волн («Яндекс + VK») на экране волны.
+component MixWavePill inherits Rectangle {
+    in property <bool> active;
+    callback clicked;
+    width: row.preferred-width;
+    height: 40px;
+    border-radius: self.height / 2;
+    background: active
+        ? (ta.pressed ? #a259ff66 : ta.has-hover ? #a259ff52 : #a259ff38)
+        : (ta.pressed ? #ffffff33 : ta.has-hover ? #ffffff26 : #ffffff14);
+    border-width: 1px;
+    border-color: active ? #c084fc : #ffffff1f;
+    animate background { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+    row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: center;
+        Icon {
+            y: 11px;
+            source: Icons.shuffle;
+            size: 18px;
+            colorize: active ? #ffffff : #ffffffe6;
+        }
+        Label {
+            text: active ? T.t("Микс Я + VK") : T.t("Смешать Я + VK");
+            vertical-alignment: center;
+            font-size: Theme.font-size-label-m;
+            font-weight: active ? 700 : 500;
+            color: #ffffff;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 // Настройки «Моей волны»: по варианту из каждой группы, выбор сразу перезапускает волну.
 // Ширина 410, как у VibeSettings_popover; варианты по два в ряд.
 component WaveTune inherits Rectangle {
@@ -522,7 +560,7 @@ export component WavePage inherits Rectangle {
 
         title-metrics := Text {
             visible: false;
-            text: App.vk-mode ? "VK Микс" : T.t("Моя волна");
+            text: App.mixed-wave ? T.t("Микс волн") : (App.vk-mode ? "VK Микс" : T.t("Моя волна"));
             font-family: "YS Music Headline";
             font-size: 103px / App.ui-scale;
             font-weight: 700;
@@ -693,18 +731,23 @@ export component WavePage inherits Rectangle {
         }
     }
 
-    // Настройки «Моей волны» и кнопка быстрого переключения волны (Яндекс ↔ VK) строго под Play/Pause.
+    // Настройки волны, микс Я+VK и быстрое переключение волны строго под Play/Pause.
     pills := HorizontalLayout {
         property <bool> show-tune: !App.vk-mode && !App.wave-context && (!App.has-track || paused);
-        property <bool> show-switch: App.show-wave-switch-btn && App.wave-switch-needed && App.wave-switch-label != "";
+        property <bool> show-mix: !App.logged-out && !App.vk-logged-out && !App.wave-context;
+        property <bool> show-switch: !App.mixed-wave && App.show-wave-switch-btn && App.wave-switch-needed && App.wave-switch-label != "";
         width: self.preferred-width;
         x: cx - self.width / 2;
         y: 660px + dp;
         height: 40px;
-        spacing: self.show-tune && self.show-switch ? 8px : 0px;
+        spacing: 8px;
         alignment: center;
         if pills.show-tune: TunePill {
             clicked => { App.open-wave-settings(); }
+        }
+        if pills.show-mix: MixWavePill {
+            active: App.mixed-wave;
+            clicked => { App.toggle-mixed-wave(); }
         }
         if pills.show-switch: WaveSwitchPill {
             text: App.wave-switch-label;

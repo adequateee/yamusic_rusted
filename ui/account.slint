@@ -317,7 +317,7 @@ component SecondsSlider inherits Rectangle {
         x: track;
         width: 48px;
         height: 24px;
-        text: unit == "%" ? value + "%" : value + " " + T.t(unit);
+        text: unit == "%" ? value + "%" : (unit == "0%" ? (value * 10) + "%" : value + " " + T.t(unit));
         horizontal-alignment: right;
         vertical-alignment: center;
         font-size: 14px;
@@ -765,6 +765,53 @@ export component SettingsPage inherits Rectangle {
                     toggle: true;
                     on: App.show-wave-switch-btn;
                     clicked => { App.setting("show-wave-switch-btn"); }
+                }
+                VerticalLayout {
+                    spacing: 14px;
+                    Label {
+                        height: 24px;
+                        text: T.t("Смешивание волн (Яндекс + VK)");
+                        vertical-alignment: center;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    ModeOption {
+                        title: T.t("Чередование по балансу");
+                        desc: T.t("При 50/50 строго 1:1 Яндекс и VK, иначе по заданной доле");
+                        selected: App.mix-wave-pattern == 0;
+                        clicked => { App.setting("mix-wave-pattern:0"); }
+                    }
+                    ModeOption {
+                        title: T.t("Блоками по 2 трека");
+                        desc: T.t("Мягкие серии по два трека каждого сервиса без резких скачков");
+                        selected: App.mix-wave-pattern == 1;
+                        clicked => { App.setting("mix-wave-pattern:1"); }
+                    }
+                    ModeOption {
+                        title: T.t("Случайно");
+                        desc: T.t("Случайный выбор следующего трека с учётом пропорции");
+                        selected: App.mix-wave-pattern == 2;
+                        clicked => { App.setting("mix-wave-pattern:2"); }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        Label {
+                            height: 20px;
+                            text: T.t("Баланс") + ": " + T.t("Яндекс") + " " + App.mix-wave-ratio + "% · VK " + (100 - App.mix-wave-ratio) + "%";
+                            vertical-alignment: center;
+                            font-size: 12px;
+                            font-weight: 500;
+                            color: Theme.controls-color-primary-text-enabled;
+                        }
+                        SecondsSlider {
+                            value: App.mix-wave-ratio / 10;
+                            min-value: 1;
+                            max-value: 9;
+                            unit: "0%";
+                            changed(v) => { App.setting("mix-wave-ratio:" + (v * 10)); }
+                        }
+                    }
                 }
                 VerticalLayout {
                     spacing: 8px;

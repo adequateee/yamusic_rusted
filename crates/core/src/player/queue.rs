@@ -59,8 +59,8 @@ impl QueueState {
     }
 
     pub fn set_source(&mut self, src: Source) {
-        // Повтора списка в волне и VK Миксе нет: при их включении снимается только Repeat::All.
-        if (src.station().is_some() || src == Source::VkMix) && self.repeat == Repeat::All {
+        // Повтора списка в волне, VK Миксе и их миксе нет: при их включении снимается только Repeat::All.
+        if src.is_infinite_wave() && self.repeat == Repeat::All {
             self.repeat = Repeat::Off;
         }
         self.source = src;

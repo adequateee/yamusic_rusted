@@ -1,5 +1,6 @@
 //! Системный слой десктопа: ОС, хранение токена, SMTC/MPRIS, трей, панель задач и Discord.
 
+pub mod audio_capture;
 pub mod discord;
 #[cfg(target_os = "linux")]
 pub mod mpris;

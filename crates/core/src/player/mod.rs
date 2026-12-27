@@ -49,7 +49,24 @@ pub enum Source {
     Seed { station: String, header: String, title: String },
     /// Бесконечный микс VK Музыки («VK Микс»).
     VkMix,
+    /// Смешанная волна: чередование треков «Моей волны» Яндекса и «VK Микса».
+    MixedWave,
     List { kind: ListKind, id: String, title: String },
+}
+
+/// Настройки микса волн Яндекса и VK.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MixWaveCfg {
+    /// Доля треков Яндекса в процентах (`10..=90`).
+    pub ratio: u8,
+    /// Режим смешивания: 0 — по балансу, 1 — блоками по 2, 2 — случайно.
+    pub pattern: u8,
+}
+
+impl Default for MixWaveCfg {
+    fn default() -> Self {
+        Self { ratio: 50, pattern: 0 }
+    }
 }
 
 impl Source {
@@ -57,8 +74,22 @@ impl Source {
         match self {
             Source::Wave => Some(WAVE),
             Source::Seed { station, .. } => Some(station),
+            Source::VkMix | Source::MixedWave | Source::List { .. } => None,
+        }
+    }
+
+    /// Станция ротора Яндекса для отправки фидбека и контекста прослушивания.
+    pub fn rotor_station(&self) -> Option<&str> {
+        match self {
+            Source::Wave | Source::MixedWave => Some(WAVE),
+            Source::Seed { station, .. } => Some(station),
             Source::VkMix | Source::List { .. } => None,
         }
+    }
+
+    /// Бесконечный поток рекомендаций (Моя волна, VK Микс или их микс).
+    pub fn is_infinite_wave(&self) -> bool {
+        matches!(self, Source::Wave | Source::Seed { .. } | Source::VkMix | Source::MixedWave)
     }
 }
 
@@ -149,6 +180,10 @@ pub enum Cmd {
     DislikeTrack(Track, Option<LikeCompleted>),
     Wave(Source),
     VkMix,
+    /// Запустить смешанную волну Яндекса и VK.
+    MixedWave,
+    /// Обновить пропорцию и режим смешивания волн на лету.
+    MixWaveConfig(MixWaveCfg),
     /// Плавно переключиться на другую волну (Моя волна ↔ VK Микс) после текущего трека.
     QueueWave(Source),
     /// Заново начать «Мою волну» с настройками (seeds `setting…`).
@@ -242,6 +277,8 @@ enum Msg {
     ReactionFinished { owner: ReactionOwner, id: String, seq: u64, kind: Reaction, remove: bool, result: Res<()> },
     Batch { res: Res<Batch>, replace: bool, gen: u64, sent_feedbacks: usize },
     VkMix { res: Res<Vec<Track>>, replace: bool, gen: u64 },
+    MixedYmBatch { res: Res<Batch>, gen: u64, sent_feedbacks: usize },
+    MixedVkBatch { res: Res<Vec<Track>>, gen: u64 },
     Audio { gen: u64, res: Res<Audio> },
     Prefetch { request: u64, key: PrefetchKey, res: Res<Audio> },
     Analysis { id: String, res: Option<TrackAnalysis> },

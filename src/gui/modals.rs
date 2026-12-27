@@ -494,6 +494,38 @@ impl Ctx {
         }
     }
 
+    pub(super) fn toggle_mixed_wave(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if self.player.state().source == Source::MixedWave {
+            if app.get_vk_mode() {
+                self.vk_play_mix();
+            } else {
+                self.player.send(Cmd::Wave(Source::Wave));
+                self.start();
+            }
+            return;
+        }
+        let (has_ym, has_vk, cfg_mix) = {
+            let st = self.st.borrow();
+            (
+                st.cfg.token.is_some(),
+                st.cfg.vk_token.is_some(),
+                crate::player::MixWaveCfg {
+                    ratio: st.cfg.mix_wave_ratio(),
+                    pattern: st.cfg.mix_wave_pattern.min(2),
+                },
+            )
+        };
+        if !has_ym || !has_vk {
+            self.toast("Для микса волн войдите в Яндекс Музыку и VK Музыку");
+            return;
+        }
+        self.player.send(Cmd::MixWaveConfig(cfg_mix));
+        self.player.send(Cmd::MixedWave);
+        self.start();
+    }
+
 
     pub(super) fn vk_qr_gen() -> &'static std::sync::atomic::AtomicU64 {
         static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1014,6 +1046,32 @@ impl Ctx {
                     let mut st = self.st.borrow_mut();
                     st.cfg.vk_wave_switch = mode;
                     st.cfg.save();
+                    return;
+                }
+                if let Some(pattern) = id.strip_prefix("mix-wave-pattern:").and_then(|n| n.parse::<u8>().ok()) {
+                    let pattern = pattern.min(2);
+                    app.set_mix_wave_pattern(pattern as i32);
+                    let ratio = {
+                        let mut st = self.st.borrow_mut();
+                        st.cfg.mix_wave_pattern = pattern;
+                        let r = st.cfg.mix_wave_ratio();
+                        st.cfg.save();
+                        r
+                    };
+                    self.player.send(Cmd::MixWaveConfig(crate::player::MixWaveCfg { ratio, pattern }));
+                    return;
+                }
+                if let Some(ratio) = id.strip_prefix("mix-wave-ratio:").and_then(|n| n.parse::<u8>().ok()) {
+                    let (clamped, pattern) = {
+                        let mut st = self.st.borrow_mut();
+                        st.cfg.mix_wave_ratio = ratio;
+                        let clamped = st.cfg.mix_wave_ratio();
+                        st.cfg.mix_wave_ratio = clamped;
+                        (clamped, st.cfg.mix_wave_pattern.min(2))
+                    };
+                    app.set_mix_wave_ratio(clamped as i32);
+                    self.player.send(Cmd::MixWaveConfig(crate::player::MixWaveCfg { ratio: clamped, pattern }));
+                    self.save_cfg_soon();
                     return;
                 }
                 if let Some(mode) = id.strip_prefix("volume-keys:").and_then(|n| n.parse::<u8>().ok()) {

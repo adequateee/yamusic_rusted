@@ -362,6 +362,19 @@ export global App {
     in property <[CardItem]> sr-artists;
     in property <[CardItem]> sr-albums;
     in property <[CardItem]> sr-playlists;
+    // Распознавание музыки со звука ПК / микрофона (Shazam).
+    in property <bool> recognize-active;
+    in property <bool> recognize-mic;
+    in property <float> recognize-level;
+    in property <string> recognize-status;
+    in property <string> recognize-title;
+    in property <string> recognize-artist;
+    in property <string> recognize-album;
+    in property <image> recognize-cover;
+    callback recognize-toggle();
+    callback recognize-switch-source(bool);
+    callback recognize-dismiss();
+    callback recognize-search-other();
 
     // Исполнитель
     in property <bool> ar-loading: true;
@@ -490,6 +503,11 @@ export global App {
     in property <bool> wave-switch-needed;
     in property <string> wave-switch-label;
     callback switch-wave-now();
+    // Микс волн (Яндекс + VK): активность, доля Яндекса (10..=90%) и режим чередования (0..=2).
+    in property <bool> mixed-wave;
+    in-out property <int> mix-wave-ratio: 50;
+    in-out property <int> mix-wave-pattern: 0;
+    callback toggle-mixed-wave();
     in-out property <bool> cover-disk-cache: true;
     in property <bool> log-volume;
     // Перехват колеса и клавиш громкости на Windows: 0 — выключено, 1 — всегда, 2 — при игре, 3 — с Shift.

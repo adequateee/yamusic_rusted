@@ -92,12 +92,24 @@ impl Ctx {
             Repeat::All => 1,
             Repeat::One => 2,
         });
-        app.set_is_wave(s.source.station().is_some() || s.source == Source::VkMix);
+        app.set_is_wave(s.source.is_infinite_wave());
+        app.set_mixed_wave(s.source == Source::MixedWave);
         app.set_nonmusic(s.track.as_ref().is_some_and(Track::is_nonmusic));
-        // Обычная «Моя волна» / «VK Микс» подписаны просто; всё остальное — «челка» со сбросом.
+        // Обычная «Моя волна» / «VK Микс» / «Микс волн» подписаны просто; всё остальное — «челка» со сбросом.
+        let cur_is_vk = s.track.as_ref().is_some_and(|t| crate::vk_api::is_vk_track(&t.id));
         let (source_title, context) = match &s.source {
             Source::Wave => ("Моя волна".to_string(), false),
             Source::VkMix => ("VK Микс".to_string(), false),
+            Source::MixedWave => {
+                let label = if s.track.is_none() {
+                    "Микс волн"
+                } else if cur_is_vk {
+                    "Микс волн · VK"
+                } else {
+                    "Микс волн · Яндекс"
+                };
+                (label.to_string(), false)
+            }
             Source::Seed { header, title, .. } if title.is_empty() => (header.clone(), !header.is_empty()),
             Source::Seed { header, title, .. } if header == "Моя волна" => (title.clone(), true),
             Source::Seed { header, title, .. } => (format!("{header} «{title}»"), true),
@@ -122,9 +134,8 @@ impl Ctx {
         app.set_wave_context_clickable(context && Self::wave_source_clickable(&s));
 
         let has_track = started && s.track.is_some();
-        let cur_is_vk = s.track.as_ref().is_some_and(|t| crate::vk_api::is_vk_track(&t.id));
         let vk_mode = app.get_vk_mode();
-        let (switch_needed, switch_label) = if !has_track {
+        let (switch_needed, switch_label) = if !has_track || s.source == Source::MixedWave {
             (false, "")
         } else if vk_mode {
             if app.get_vk_logged_out() {
@@ -491,7 +502,7 @@ impl Ctx {
 
     pub(super) fn wave_source_target(source: &Source) -> Option<(Page, Option<String>)> {
         match source {
-            Source::Wave | Source::VkMix => None,
+            Source::Wave | Source::VkMix | Source::MixedWave => None,
             Source::Seed { station, .. } => {
                 let (kind, arg) = station.split_once(':')?;
                 if arg.is_empty() {
@@ -637,6 +648,7 @@ impl Ctx {
         let (header, title) = match &s.source {
             Source::Wave => (String::new(), "Моя волна".to_string()),
             Source::VkMix => (String::new(), "VK Микс".to_string()),
+            Source::MixedWave => (String::new(), "Микс волн (Я + VK)".to_string()),
             Source::Seed { header, title, .. } => (header.clone(), title.clone()),
             Source::List { kind, title, .. } => (
                 match kind {

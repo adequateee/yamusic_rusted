@@ -2,6 +2,7 @@
 
 mod flow;
 mod loading;
+mod mixed_wave;
 mod output;
 mod progress;
 mod reactions;
@@ -36,6 +37,7 @@ use super::wave_session::{fetch_resume, Feedback, WaveTracker};
 use super::{Audio, Cmd, Job, Likes, Loudness, Msg, Notify, PrefetchKey, Reaction, ReactionOwner, Repeat, Shared, Source, Status};
 
 use reactions::ReactionWrite;
+use mixed_wave::MixedWaveState;
 use ynison::Ynison;
 
 /// Пауза перед повтором входа после сетевой ошибки: 2, 5, 10, 20, 30 с, дальше раз в минуту.
@@ -108,6 +110,7 @@ pub(super) struct Engine {
     stem_download_gen: u64,
     vk_mix_seen: HashSet<String>,
     vk_mix_offset: usize,
+    mixed_wave: MixedWaveState,
     resume_at: Option<(String, f32)>,
     /// Места в выпусках, записанные за этот запуск: свежее, чем `streamProgress` в треках.
     progress: HashMap<String, f32>,
@@ -190,6 +193,7 @@ impl Engine {
             stem_download_gen: 0,
             vk_mix_seen: HashSet::new(),
             vk_mix_offset: 0,
+            mixed_wave: MixedWaveState::default(),
             resume_at: None,
             progress: HashMap::new(),
             progress_at: Instant::now(),
@@ -290,6 +294,7 @@ impl Engine {
         self.clear_track_stems();
         self.gen += 1;
         self.wave.reset(self.api.clone(), &self.bg);
+        self.mixed_wave.reset();
         self.q.reset();
         self.prefetch = None;
         self.prefetching = None;
@@ -551,7 +556,7 @@ impl Engine {
             Msg::PlaySent => self.sh().plays_sent += 1,
             Msg::Resume { account_gen, track_gen, .. } if account_gen != self.account_gen || track_gen != self.gen => {}
             Msg::Resume { res, .. } => {
-                let idle_for_wave = self.q.source != Source::VkMix
+                let idle_for_wave = !matches!(self.q.source, Source::VkMix | Source::MixedWave)
                     && self.q.list.is_none()
                     && self.q.current.is_none()
                     && self.q.queue.is_empty();
@@ -607,6 +612,42 @@ impl Engine {
                         self.error(format!("VK Микс: {e}"));
                         self.wave.retry_replace |= replace;
                         self.wave.retry_at = Some(Instant::now() + Duration::from_secs(5));
+                    }
+                }
+            }
+            Msg::MixedYmBatch { res, gen, sent_feedbacks } => {
+                if gen != self.mixed_wave.gen {
+                    return;
+                }
+                self.mixed_wave.ym_fetching = false;
+                match res {
+                    Ok(b) => self.on_mixed_ym_batch(b, sent_feedbacks),
+                    Err(e) => {
+                        log(format!("mixed_wave ym: {e}"));
+                        self.mixed_wave.ym_failed = true;
+                        self.drain_mixed_into_queue();
+                        if self.mixed_wave.vk_failed {
+                            self.error(format!("Микс волн: {e}"));
+                            self.wave.retry_at = Some(Instant::now() + Duration::from_secs(5));
+                        }
+                    }
+                }
+            }
+            Msg::MixedVkBatch { res, gen } => {
+                if gen != self.mixed_wave.gen {
+                    return;
+                }
+                self.mixed_wave.vk_fetching = false;
+                match res {
+                    Ok(tracks) => self.on_mixed_vk_batch(tracks),
+                    Err(e) => {
+                        log(format!("mixed_wave vk: {e}"));
+                        self.mixed_wave.vk_failed = true;
+                        self.drain_mixed_into_queue();
+                        if self.mixed_wave.ym_failed {
+                            self.error(format!("Микс волн (VK): {e}"));
+                            self.wave.retry_at = Some(Instant::now() + Duration::from_secs(5));
+                        }
                     }
                 }
             }
@@ -724,6 +765,7 @@ impl Engine {
                 | Cmd::Jump(_)
                 | Cmd::Wave(_)
                 | Cmd::VkMix
+                | Cmd::MixedWave
                 | Cmd::QueueWave(_)
                 | Cmd::TuneWave(_)
                 | Cmd::Seek(_)
@@ -789,6 +831,12 @@ impl Engine {
                 self.likes.lock().unwrap().retain(|id| !crate::vk_api::is_vk_track(id));
                 self.reaction_writes.retain(|id, _| !crate::vk_api::is_vk_track(id));
                 self.likes_changed();
+                if vk.is_none() && self.q.source == Source::MixedWave {
+                    self.mixed_wave.reset();
+                    if self.api.is_some() {
+                        self.queue_wave(Source::Wave);
+                    }
+                }
                 if let Some(vk) = vk {
                     let gen = self.vk_gen;
                     let tx = self.tx.clone();
@@ -874,19 +922,46 @@ impl Engine {
                 self.errors_in_row = 0;
                 self.start_vk_mix();
             }
+            Cmd::MixedWave => {
+                self.errors_in_row = 0;
+                self.start_mixed_wave();
+            }
+            Cmd::MixWaveConfig(cfg) => {
+                self.mixed_wave.set_config(cfg);
+                if self.q.source == Source::MixedWave && self.q.list.is_none() {
+                    let queued: Vec<Track> = self.q.queue.drain(..).collect();
+                    self.q.returned = 0;
+                    self.prefetch = None;
+                    self.prefetching = None;
+                    self.mixed_wave.requeue_front(queued.into_iter());
+                    self.drain_mixed_into_queue();
+                    self.refill_mixed_wave();
+                }
+            }
             Cmd::QueueWave(src) => {
                 self.errors_in_row = 0;
                 self.queue_wave(src);
             }
             Cmd::TuneWave(settings) => {
                 self.errors_in_row = 0;
-                self.start_wave(Source::Wave, false);
-                self.wave.session.clear();
-                self.wave.clone_pending = false;
-                self.wave.restore_last = None;
-                self.wave.wave_restored = true;
-                self.wave.tune = Some(settings);
-                self.fetch_batch_with(true);
+                if self.q.source == Source::MixedWave && self.q.list.is_none() {
+                    self.wave.session.clear();
+                    self.wave.clone_pending = false;
+                    self.wave.restore_last = None;
+                    self.wave.wave_restored = true;
+                    self.wave.tune = Some(settings);
+                    self.mixed_wave.reset();
+                    self.clear_queue();
+                    self.refill_mixed_wave();
+                } else {
+                    self.start_wave(Source::Wave, false);
+                    self.wave.session.clear();
+                    self.wave.clone_pending = false;
+                    self.wave.restore_last = None;
+                    self.wave.wave_restored = true;
+                    self.wave.tune = Some(settings);
+                    self.fetch_batch_with(true);
+                }
             }
             Cmd::PlayList { source, tracks, start, after } => {
                 if tracks.is_empty() {

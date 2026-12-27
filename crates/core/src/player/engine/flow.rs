@@ -25,13 +25,7 @@ impl Engine {
             self.error("Войдите в VK Музыку");
             return;
         };
-        if self.vk_mix_seen.is_empty() {
-            if let Ok(text) = std::fs::read_to_string(crate::config::dir().join("vk-mix.json")) {
-                if let Ok(ids) = serde_json::from_str::<Vec<String>>(&text) {
-                    self.vk_mix_seen.extend(ids.into_iter().take(200));
-                }
-            }
-        }
+        self.load_vk_mix_seen();
         self.end_current(Some("skip"), true, "other_track");
         self.stop_ynison_for_vk();
         self.clear_queue();
@@ -49,9 +43,27 @@ impl Engine {
         if self.q.current.is_none() {
             if target == Source::VkMix {
                 self.start_vk_mix();
+            } else if target == Source::MixedWave {
+                self.start_mixed_wave();
             } else {
                 self.start_wave(target, true);
             }
+            return;
+        }
+        if target == Source::MixedWave {
+            if self.api.is_none() || self.vk.is_none() {
+                self.error("Для микса волн войдите в Яндекс Музыку и VK Музыку");
+                return;
+            }
+            self.load_vk_mix_seen();
+            self.stop_ynison_for_vk();
+            self.clear_queue();
+            self.q.list = None;
+            self.vk_mix_offset = 0;
+            self.mixed_wave.reset();
+            self.set_source(Source::MixedWave);
+            self.feedback("radioStarted", None, None);
+            self.refill_mixed_wave();
             return;
         }
         if target == Source::VkMix {
@@ -171,7 +183,15 @@ impl Engine {
     }
 
     pub(super) fn fetch_batch_with(&mut self, replace: bool) {
-        if self.wave.fetching || self.q.list.is_some() {
+        if self.q.list.is_some() {
+            return;
+        }
+        if self.q.source == Source::MixedWave {
+            self.drain_mixed_into_queue();
+            self.refill_mixed_wave();
+            return;
+        }
+        if self.wave.fetching {
             return;
         }
         if self.q.source == Source::VkMix {
@@ -292,6 +312,9 @@ impl Engine {
             self.wave.fetching = false;
             self.wave.batch_gen += 1;
         }
+        if !allow {
+            self.mixed_wave.filter_explicit();
+        }
         if skip_current {
             self.play_from_queue();
         } else {
@@ -299,6 +322,9 @@ impl Engine {
         }
         if wave {
             self.fetch_batch();
+        } else if self.q.source == Source::MixedWave && self.q.list.is_none() {
+            self.drain_mixed_into_queue();
+            self.refill_mixed_wave();
         }
     }
 
@@ -332,7 +358,7 @@ impl Engine {
                 self.play_from_queue();
                 return;
             }
-            if self.sh().status == Status::Ready || self.q.source == Source::VkMix {
+            if self.sh().status == Status::Ready || matches!(self.q.source, Source::VkMix | Source::MixedWave) {
                 self.fetch_batch();
             }
         }
@@ -369,10 +395,14 @@ impl Engine {
                 self.gen += 1;
                 let mut s = self.sh();
                 s.track = None;
-                s.loading = self.q.is_wave() || (self.q.list.is_none() && self.q.source == Source::VkMix);
+                s.loading = self.q.is_wave()
+                    || (self.q.list.is_none() && matches!(self.q.source, Source::VkMix | Source::MixedWave));
             }
         }
-        if self.q.queue.is_empty() || (self.q.source == Source::VkMix && self.q.list.is_none() && self.q.queue.len() <= 3) {
+        if self.q.source == Source::MixedWave && self.q.list.is_none() {
+            self.drain_mixed_into_queue();
+            self.refill_mixed_wave();
+        } else if self.q.queue.is_empty() || (self.q.source == Source::VkMix && self.q.list.is_none() && self.q.queue.len() <= 3) {
             self.fetch_batch();
         }
     }

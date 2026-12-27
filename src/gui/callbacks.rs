@@ -346,6 +346,10 @@ pub(super) fn register_extra(app: &App) {
             }
         })
     });
+    app.on_recognize_toggle(|| with_ctx(|c| c.recognize_toggle()));
+    app.on_recognize_switch_source(|mic| with_ctx(|c| c.recognize_switch_source(mic)));
+    app.on_recognize_dismiss(|| with_ctx(|c| c.recognize_dismiss()));
+    app.on_recognize_search_other(|| with_ctx(|c| c.recognize_search_other()));
 
     app.on_artist_play(|| {
         with_ctx(|c| {

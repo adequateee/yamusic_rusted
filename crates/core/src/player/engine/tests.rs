@@ -539,6 +539,54 @@ fn queue_wave_keeps_current_track_and_replaces_tail() {
     assert!(WaveTracker::rotor_queue(&engine.q.history, engine.q.current.as_ref()).is_empty());
 }
 
+#[test]
+fn mixed_wave_replaces_current_track_isolates_ynison_and_keeps_rotor_history() {
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    engine.api = Some(Api::local_server("http://127.0.0.1:1".into()));
+    engine.vk = Some(crate::vk_api::VkApi::local_server("http://127.0.0.1:1/".into()));
+
+    // Имитируем уже играющий трек Яндекса до включения микса.
+    engine.set_source(Source::Wave);
+    let mut old = ym_track("10");
+    old.batch_id = "b0".into();
+    engine.q.current = Some(old);
+    engine.loaded = true;
+
+    engine.cmd(Cmd::MixedWave);
+    // Старый трек ушёл в историю, `current` сброшен (не залипает со старым треком и loading=true).
+    assert_eq!(engine.q.source, Source::MixedWave);
+    assert!(engine.q.current.is_none());
+    assert!(!engine.loaded);
+    assert!(engine.sh().loading);
+    assert!(engine.is_vk_playback());
+    assert!(engine.mixed_wave.ym_fetching);
+    assert!(engine.mixed_wave.vk_fetching);
+
+    // Приходит батч Яндекса — первый трек сразу берётся в `current`, а не висит в очереди.
+    let mut ym1 = ym_track("20");
+    ym1.batch_id = "b1".into();
+    let mut ym2 = ym_track("21");
+    ym2.batch_id = "b1".into();
+    engine.mixed_wave.ym_fetching = false;
+    engine.on_mixed_ym_batch(
+        crate::api::Batch {
+            session: "sess".into(),
+            batch_id: "b1".into(),
+            seeds: vec![],
+            tracks: vec![ym1, ym2],
+            liked: vec![],
+        },
+        0,
+    );
+    assert_eq!(engine.q.current.as_ref().map(|t| t.id.as_str()), Some("20"));
+    assert!(engine.ynison_now().is_none());
+
+    // После VK-трека в истории `rotor_queue` всё равно находит последний трек Яндекса.
+    engine.q.history.push(vk_track("9_9"));
+    let rq = WaveTracker::rotor_queue(&engine.q.history, None);
+    assert_eq!(rq, vec!["10".to_string()]);
+}
+
 /// Сетевой тест: ссылка на поток → скачивание → декодирование (без токена — 30-сек превью).
 #[test]
 #[ignore]
