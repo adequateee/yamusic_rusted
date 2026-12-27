@@ -396,3 +396,41 @@ fn vk_playback_never_starts_or_publishes_to_ynison() {
     e.transfer_device(Some("spk".into()), Box::new(move |r| { let _ = tx.send(r); }));
     assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap().is_err());
 }
+
+#[test]
+fn duck_reduces_gain_without_changing_volume_or_ynison() {
+    let mut e = engine();
+    e.cmd(Cmd::Volume(0.8));
+    e.sync();
+    let (session, updates, _events) = Session::channel();
+    e.ynison.session = Some(session);
+    e.ynison.volume_due = None;
+    let req_before = e.ynison.remote_request;
+    let base_gain = e.gain();
+
+    e.cmd(Cmd::Duck(true));
+    e.sync();
+    assert!((e.gain() - base_gain * 0.25).abs() < 1e-6);
+    assert_eq!(e.volume, 0.8);
+    assert_eq!(e.sh().volume, 0.8);
+    assert!(e.ynison.volume_due.is_none());
+    assert_eq!(e.ynison.remote_request, req_before);
+    assert!(updates.try_recv().is_err());
+
+    e.cmd(Cmd::Duck(false));
+    e.sync();
+    assert!((e.gain() - base_gain).abs() < 1e-6);
+    assert_eq!(e.sh().volume, 0.8);
+    assert_eq!(e.ynison.remote_request, req_before);
+    assert!(updates.try_recv().is_err());
+}
+
+#[test]
+fn offline_and_vk_section_sources_are_excluded_from_ynison() {
+    let mut e = engine();
+    e.q.current = Some(track(1));
+    e.set_source(Source::List { kind: ListKind::Playlist, id: "offline:downloads".into(), title: "Офлайн".into() });
+    assert!(e.is_vk_playback());
+    e.set_source(Source::List { kind: ListKind::Playlist, id: "vk-sec-123".into(), title: "Раздел VK".into() });
+    assert!(e.is_vk_playback());
+}

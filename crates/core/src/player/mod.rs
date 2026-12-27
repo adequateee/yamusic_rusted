@@ -170,6 +170,8 @@ pub enum Cmd {
     Prev,
     Seek(f32),
     Volume(f32),
+    /// Временное приглушение выхода (audio ducking) без изменения громкости и отправки в Ynison.
+    Duck(bool),
     /// Уровень мультимедиа на телефоне. Звук уже регулирует сама система.
     #[cfg(any(target_os = "android", test))]
     SystemVolume(i32, i32),
@@ -191,6 +193,10 @@ pub enum Cmd {
     PlayList { source: Source, tracks: Vec<Track>, start: usize, after: After },
     /// Перейти к треку из очереди (индекс в `upcoming`).
     Jump(usize),
+    /// Переместить трек в очереди с позиции `from` на позицию `to`.
+    MoveQueue { from: usize, to: usize },
+    /// Удалить трек из очереди по индексу.
+    RemoveQueue(usize),
     Repeat(Repeat),
     Shuffle(bool),
     /// «Играть следующим» (`next`) или «Добавить в конец очереди».

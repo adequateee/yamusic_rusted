@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YaMusic Rusted</string>
+    <string name="diag_badge">ВЕХА 1 · ДИАГНОСТИКА ЯДРА</string>
+    <string name="diag_status_ready">Ядро Rust инициализировано</string>
+    <string name="diag_status_error">Ошибка инициализации</string>
+    <string name="diag_section_core">Ядро и окружение</string>
+    <string name="diag_section_tokens">Аккаунты и токены</string>
+    <string name="diag_section_prefs">Настройки</string>
+    <string name="diag_label_version">Версия</string>
+    <string name="diag_label_config_dir">Папка конфига</string>
+    <string name="diag_label_cache_dir">Папка кэша</string>
+    <string name="diag_label_sample_rate">Частота аудиовыхода</string>
+    <string name="diag_unit_hz">%1$d Гц</string>
+    <string name="diag_label_yandex_token">Яндекс Музыка</string>
+    <string name="diag_label_vk_token">VK Музыка</string>
+    <string name="diag_token_present">Подключён</string>
+    <string name="diag_token_missing">Не выполнен вход</string>
+    <string name="diag_label_theme">Тема</string>
+    <string name="diag_label_lang">Язык</string>
+</resources>

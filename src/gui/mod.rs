@@ -7,7 +7,7 @@ mod callbacks;
 mod covers;
 mod fullscreen;
 mod keys;
-mod kinetic;
+use yamusic_core::kinetic;
 mod menus;
 mod modals;
 mod nav;

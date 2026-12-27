@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn word_eq(a: &KineticWord, b: &KineticWord) -> bool {
+fn word_eq(a: &KineticWord, b: &kinetic::KineticWord) -> bool {
     a.role == b.role
         && a.font == b.font
         && a.deco == b.deco
@@ -12,22 +12,37 @@ fn word_eq(a: &KineticWord, b: &KineticWord) -> bool {
         && (a.rot - b.rot).abs() < 1e-3
         && (a.scale - b.scale).abs() < 1e-4
         && (a.hot - b.hot).abs() < 1e-3
-        && a.text == b.text
+        && a.text.as_str() == b.text.as_str()
+}
+
+fn to_slint_word(w: &kinetic::KineticWord) -> KineticWord {
+    KineticWord {
+        text: w.text.as_str().into(),
+        x: w.x,
+        y: w.y,
+        rot: w.rot,
+        scale: w.scale,
+        alpha: w.alpha,
+        hot: w.hot,
+        role: w.role,
+        font: w.font,
+        deco: w.deco,
+    }
 }
 
 /// Обновляет `VecModel<KineticWord>` на месте и пропускает неизменившиеся/скрытые слоты.
-fn sync_word_model(model: &VecModel<KineticWord>, next: &[KineticWord]) {
+fn sync_word_model(model: &VecModel<KineticWord>, next: &[kinetic::KineticWord]) {
     let cur_len = model.row_count();
     let common = cur_len.min(next.len());
     for (i, w) in next.iter().take(common).enumerate() {
         if model.row_data(i).is_some_and(|old| word_eq(&old, w)) {
             continue;
         }
-        model.set_row_data(i, w.clone());
+        model.set_row_data(i, to_slint_word(w));
     }
     if next.len() > cur_len {
         for w in &next[cur_len..] {
-            model.push(w.clone());
+            model.push(to_slint_word(w));
         }
     } else {
         for _ in next.len()..cur_len {
@@ -497,7 +512,15 @@ impl Ctx {
                 let pos = (raw_pos + st.lyrics_offset).max(0.0);
                 let cfg = st.cfg.kinetic.clone();
                 let lines = std::mem::take(&mut st.lyrics);
-                let f = st.kinetic.tick(pos, playing, motion, split_mode, &lines, &self.player.meter, &cfg);
+                let f = st.kinetic.tick(
+                    pos,
+                    playing,
+                    motion,
+                    kinetic::ViewportMode::from_split(split_mode),
+                    &lines,
+                    &self.player.meter,
+                    &cfg,
+                );
                 st.lyrics = lines;
                 Some(f)
             }

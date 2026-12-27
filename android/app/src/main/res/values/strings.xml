@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YaMusic Rusted</string>
+    <string name="diag_badge">MILESTONE 1 · CORE DIAGNOSTICS</string>
+    <string name="diag_status_ready">Rust core initialized</string>
+    <string name="diag_status_error">Initialization error</string>
+    <string name="diag_section_core">Core &amp; Runtime</string>
+    <string name="diag_section_tokens">Accounts &amp; Tokens</string>
+    <string name="diag_section_prefs">Preferences</string>
+    <string name="diag_label_version">Version</string>
+    <string name="diag_label_config_dir">Config directory</string>
+    <string name="diag_label_cache_dir">Cache directory</string>
+    <string name="diag_label_sample_rate">Audio output rate</string>
+    <string name="diag_unit_hz">%1$d Hz</string>
+    <string name="diag_label_yandex_token">Yandex Music</string>
+    <string name="diag_label_vk_token">VK Music</string>
+    <string name="diag_token_present">Connected</string>
+    <string name="diag_token_missing">Not signed in</string>
+    <string name="diag_label_theme">Theme</string>
+    <string name="diag_label_lang">Language</string>
+</resources>

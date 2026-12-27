@@ -10,7 +10,7 @@ repository = "https://github.com/adequateee/yamusic_rusted"
 [workspace]
 members = [".", "crates/core"]
 default-members = [".", "crates/core"]
-exclude = ["android"]
+exclude = ["android/rust"]
 
 [[bin]]
 name = "yamusic_rusted"

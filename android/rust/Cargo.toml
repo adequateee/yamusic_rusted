@@ -1,0 +1,40 @@
+[package]
+name = "yamusic_rusted_android"
+version = "1.2.1"
+edition = "2021"
+rust-version = "1.92"
+license = "GPL-3.0-only"
+repository = "https://github.com/adequateee/yamusic_rusted"
+publish = false
+
+[workspace]
+
+[lib]
+name = "yamusic"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+yamusic-core = { path = "../../crates/core" }
+uniffi = { version = "0.29" }
+jni = "0.21"
+ndk-context = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "none"
+panic = "abort"
+
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
