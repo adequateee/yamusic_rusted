@@ -146,6 +146,10 @@ pub(super) fn register_extra(app: &App) {
     app.on_menu_action(|id| with_ctx(|c| c.menu_action(&id)));
     app.on_login_start(|| with_ctx(|c| c.login_start()));
     app.on_switch_source(|vk| with_ctx(|c| c.switch_source(vk)));
+    app.on_override_add_source(|url| with_ctx(|c| c.override_add_source(url.to_string())));
+    app.on_override_remove_source(|i| with_ctx(|c| c.override_remove_source(i.max(0) as usize)));
+    app.on_override_refresh(|| with_ctx(|c| c.override_refresh()));
+    app.on_override_remove_local(|i| with_ctx(|c| c.override_remove_local_at(i.max(0) as usize)));
     app.on_vk_qr_start(|| with_ctx(|c| c.vk_qr_start()));
     app.on_vk_qr_submit_otp(|code| with_ctx(|c| c.vk_qr_submit_otp(code.to_string())));
     app.on_open_card_menu(|block, i, x, y| with_ctx(|c| c.open_card_menu(&block, i.max(0) as usize, x, y)));

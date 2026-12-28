@@ -728,6 +728,11 @@ fun SettingsScreen(
                 }
             }
 
+            // Источники замен
+            item(key = "overrides") {
+                OverridesSettingsSection(isRu = isRu)
+            }
+
             // О приложении
             item(key = "about") {
                 SettingsSection(title = stringResource(R.string.settings_section_about)) {

@@ -1,6 +1,8 @@
 package io.github.adequateee.yamusicrusted.ui.components
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
@@ -37,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +55,9 @@ import androidx.compose.ui.unit.sp
 import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.core.CatalogRepository
 import io.github.adequateee.yamusicrusted.core.OfflineRepository
+import io.github.adequateee.yamusicrusted.core.OverridesRepository
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,16 +79,50 @@ fun TrackContextSheet(
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isRu = remember { Locale.getDefault().language == "ru" }
+    val scope = rememberCoroutineScope()
+    val overridesSettings by OverridesRepository.settings.collectAsStateWithLifecycle()
     var isLiked by remember(track.id) {
         mutableStateOf(
             runCatching { CatalogRepository.isTrackLiked(track.id) }.getOrDefault(false),
         )
     }
     var isSaved by remember(track.id) { mutableStateOf(false) }
+    var hasLocalOv by remember(track.id) { mutableStateOf(false) }
 
     LaunchedEffect(track.id) {
-        isSaved = withContext(Dispatchers.IO) {
-            OfflineRepository.isSaved(track.id)
+        withContext(Dispatchers.IO) {
+            isSaved = OfflineRepository.isSaved(track.id)
+            hasLocalOv = OverridesRepository.hasLocalOverride(track.id)
+        }
+    }
+
+    val pickLocalAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val appContext = context.applicationContext
+        scope.launch {
+            OverridesRepository.setLocalOverrideFromUri(appContext, track.id, uri)
+                .onSuccess {
+                    hasLocalOv = true
+                    Toast.makeText(
+                        appContext,
+                        if (isRu) "Локальная подмена установлена" else "Local override saved",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                .onFailure { err ->
+                    Toast.makeText(
+                        appContext,
+                        if (isRu) {
+                            "Ошибка подмены: ${err.message ?: err::class.java.simpleName}"
+                        } else {
+                            "Override failed: ${err.message ?: err::class.java.simpleName}"
+                        },
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            onDismiss()
         }
     }
 
@@ -292,6 +332,38 @@ fun TrackContextSheet(
                         onOpenTarget("album:${track.albumId}")
                     },
                 )
+            }
+
+            if (overridesSettings.enabled && overridesSettings.local) {
+                ContextActionRow(
+                    icon = Icons.Rounded.AudioFile,
+                    label = if (hasLocalOv) {
+                        if (isRu) "Заменить локальный файл…" else "Replace local file…"
+                    } else {
+                        if (isRu) "Подменить локальным файлом…" else "Override with local file…"
+                    },
+                    onClick = {
+                        // Не вызываем onDismiss() до получения результата, иначе launcher отмонтируется.
+                        pickLocalAudioLauncher.launch(arrayOf("audio/*"))
+                    },
+                )
+                if (hasLocalOv) {
+                    ContextActionRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = if (isRu) "Убрать локальную подмену" else "Remove local override",
+                        iconTint = YaMusicColors.ErrorRed,
+                        onClick = {
+                            OverridesRepository.removeLocalOverride(context, track.id)
+                            hasLocalOv = false
+                            Toast.makeText(
+                                context,
+                                if (isRu) "Локальная подмена удалена" else "Local override removed",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            onDismiss()
+                        },
+                    )
+                }
             }
 
             ContextActionRow(

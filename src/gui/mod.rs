@@ -11,6 +11,7 @@ use yamusic_core::kinetic;
 mod menus;
 mod modals;
 mod nav;
+mod overrides_ui;
 mod pages;
 mod player_ui;
 mod playlist_cards;
@@ -317,6 +318,7 @@ impl Ctx {
 
 pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let cfg = Config::load();
+    yamusic_core::data::overrides::init_from_config(&cfg);
     crate::api::set_lang(&cfg.lang);
     crate::i18n::set_lang(&cfg.lang);
     let dark = match cfg.theme.as_str() {
@@ -524,6 +526,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
     ctx.sync_kinetic_cfg();
+    ctx.sync_overrides_ui();
     app.set_vk_logged_out(ctx.st.borrow().cfg.vk_token.is_none());
     if let Some(name) = ctx.st.borrow().cfg.vk_name.clone() {
         app.set_vk_login(name.into());

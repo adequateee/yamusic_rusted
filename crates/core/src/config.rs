@@ -132,6 +132,20 @@ pub struct Config {
     pub lyrics_kinetic: bool,
     /// Настройки кинетических текстов (композиции, переходы, камера, шрифты, реакция на бас, FPS).
     pub kinetic: KineticConfig,
+    /// Глобальный переключатель подмены треков и внешних источников (выключено по умолчанию).
+    pub overrides_enabled: bool,
+    /// Пользовательские HTTPS-ссылки на манифесты подмен (list_v2.json или flat list.json).
+    pub override_sources: Vec<String>,
+    /// Подменять аудиопоток из внешних источников.
+    pub override_audio: bool,
+    /// Подменять метаданные и обложки треков, альбомов и исполнителей.
+    pub override_metadata: bool,
+    /// Восстанавливать недоступные (`available: false`) треки и альбомы.
+    pub override_albums: bool,
+    /// Разрешать локальные замены аудиофайлов, заданные пользователем.
+    pub override_local: bool,
+    /// Автоматически искать замену недоступным трекам Яндекса в подключённом VK Музыке.
+    pub override_vk_fallback: bool,
 }
 
 /// Параметры нативного режима кинетической типографики.
@@ -342,6 +356,13 @@ impl Default for Config {
             cover_disk_cache: true,
             lyrics_kinetic: false,
             kinetic: KineticConfig::default(),
+            overrides_enabled: false,
+            override_sources: Vec::new(),
+            override_audio: true,
+            override_metadata: true,
+            override_albums: true,
+            override_local: true,
+            override_vk_fallback: false,
         }
     }
 }

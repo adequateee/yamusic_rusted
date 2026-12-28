@@ -13,6 +13,9 @@ pub type Res<T> = Result<T, String>;
 /// Ссылка на картинку Яндекса: `uri` содержит `%%` вместо размера.
 /// Широкий баннер на Android: `m1000x1000` вписывает картинку в рамку, не обрезая.
 pub fn pic_wide(uri: &str) -> String {
+    if uri.starts_with("file://") {
+        return uri.to_string();
+    }
     if uri.contains("/get-music-feed-promotion/") {
         format!("https://{}", uri.trim_start_matches("https://").trim_start_matches("http://").replace("%%", "m1000x1000"))
     } else {
@@ -21,6 +24,9 @@ pub fn pic_wide(uri: &str) -> String {
 }
 
 pub fn pic(uri: &str, size: u32) -> String {
+    if uri.starts_with("file://") {
+        return uri.to_string();
+    }
     let uri = uri.trim_start_matches("https://").trim_start_matches("http://");
     // get-music-misc отдаёт только эти размеры, на остальные — 404.
     let size = if uri.contains("/get-music-misc/") {
@@ -648,17 +654,18 @@ pub(super) fn playlist_remove_index(list: &Value, track: &Track) -> Res<usize> {
 }
 
 pub fn parse_track(v: &Value) -> Option<Track> {
-    if v.get("available").and_then(|x| x.as_bool()) == Some(false) {
+    let id = s(v.get("id"))?;
+    let raw_unavailable = v.get("available").and_then(|x| x.as_bool()) == Some(false);
+    if raw_unavailable && !crate::data::overrides::should_keep_unavailable(&id) {
         return None;
     }
-    let id = s(v.get("id"))?;
-    let title = v.get("title")?.as_str()?.to_string();
+    let title = v.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
     let version = str_of(v, "version");
     let artist_list = artists_of(v);
     let album = v.get("albums").and_then(|a| a.as_array()).and_then(|a| a.first());
     let li = v.get("lyricsInfo");
     let flag = |k: &str| li.and_then(|l| l.get(k)).and_then(|x| x.as_bool()).unwrap_or(false);
-    Some(Track {
+    let mut track = Track {
         queue_index: usize::MAX,
         playlist_slot: None,
         id,
@@ -689,7 +696,12 @@ pub fn parse_track(v: &Value) -> Option<Track> {
         pub_date: v.get("pubDate").and_then(Value::as_str).and_then(local_day),
         remember_position: v.get("rememberPosition").and_then(Value::as_bool).unwrap_or(false),
         stream_progress: v.pointer("/streamProgress/endPositionSec").and_then(Value::as_f64).map(|s| s as f32),
-    })
+    };
+    crate::data::overrides::apply_track_override(&mut track);
+    if track.title.trim().is_empty() {
+        return None;
+    }
+    Some(track)
 }
 
 /// Нормализует URL медиа-ресурса (микро-клипа): обрезает пробелы, отбрасывает пустое и приводит схему к `https://`.
@@ -747,7 +759,7 @@ fn mood_of(v: &Value) -> Option<Mood> {
 }
 
 pub(crate) fn parse_artist(v: &Value) -> Option<Artist> {
-    Some(Artist {
+    let mut artist = Artist {
         id: s(v.get("id"))?,
         name: v.get("name")?.as_str()?.to_string(),
         cover: v
@@ -756,12 +768,14 @@ pub(crate) fn parse_artist(v: &Value) -> Option<Artist> {
             .and_then(|u| u.as_str())
             .map(String::from),
         color: hex_color(v.pointer("/derivedColors/average")),
-    })
+    };
+    crate::data::overrides::apply_artist_meta_override(&mut artist);
+    Some(artist)
 }
 
 pub(super) fn parse_album(v: &Value) -> Option<Album> {
     let artist_list = artists_of(v);
-    Some(Album {
+    let mut album = Album {
         id: s(v.get("id"))?,
         title: v.get("title")?.as_str()?.to_string(),
         artists: join_names(&artist_list),
@@ -798,7 +812,9 @@ pub(super) fn parse_album(v: &Value) -> Option<Album> {
                     .collect(),
             })
         }),
-    })
+    };
+    crate::data::overrides::apply_album_meta_override(&mut album);
+    Some(album)
 }
 
 fn label_id(id: &Value) -> Option<NonZeroU64> {

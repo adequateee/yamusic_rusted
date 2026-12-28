@@ -94,6 +94,22 @@ impl Ctx {
         if !is_vk {
             items.push(self.menu_entry("complain", "Сообщить о проблеме", icons.get_m_complain(), false));
         }
+        let local_ov_enabled = {
+            let st = self.st.borrow();
+            st.cfg.overrides_enabled && st.cfg.override_local
+        };
+        if local_ov_enabled {
+            let has_ov = yamusic_core::data::overrides::has_local_override(&t.id);
+            let label = if has_ov {
+                "Заменить локальный аудиофайл…"
+            } else {
+                "Подменить локальным аудиофайлом…"
+            };
+            items.push(self.menu_entry("override-local-set", label, icons.get_upload(), false));
+            if has_ov {
+                items.push(self.menu_entry("override-local-clear", "Убрать локальную подмену", icons.get_bucket_small(), false));
+            }
+        }
         self.st.borrow_mut().menu_track = Some(t);
         self.show_menu(items, x, y, below);
         self.load_menu_playlists();
@@ -643,6 +659,8 @@ impl Ctx {
             }
             "info" => self.open_track_about(t),
             "complain" => sys::open_url("https://yandex.ru/support/music/"),
+            "override-local-set" => self.override_set_local_for(t),
+            "override-local-clear" => self.override_clear_local_for(&t.id),
             _ => {}
         }
     }

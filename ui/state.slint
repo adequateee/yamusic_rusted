@@ -552,6 +552,21 @@ export global App {
     in property <bool> vk-qr-loading;
     in property <bool> vk-qr-need-otp;
     in property <bool> vk-qr-otp-busy;
+    // Подмена треков и внешние источники манифестов.
+    in-out property <bool> overrides-enabled;
+    in-out property <bool> override-audio: true;
+    in-out property <bool> override-metadata: true;
+    in-out property <bool> override-albums: true;
+    in-out property <bool> override-local: true;
+    in-out property <bool> override-vk-fallback;
+    in property <[string]> override-sources;
+    in property <[string]> override-local-items;
+    in property <string> overrides-status;
+    in property <bool> overrides-syncing;
+    callback override-add-source(string);
+    callback override-remove-source(int);
+    callback override-refresh();
+    callback override-remove-local(int);
     callback switch-source(bool);
     callback vk-qr-start();
     callback vk-qr-submit-otp(string);

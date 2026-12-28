@@ -12,6 +12,7 @@ mod auth_bridge;
 mod catalog_bridge;
 mod kinetic_bridge;
 mod offline_bridge;
+mod overrides_bridge;
 mod player_bridge;
 mod recognize_bridge;
 mod settings_bridge;
@@ -157,6 +158,7 @@ pub fn init_app(
     yamusic_core::audio::output::set_device_rate(effective_rate);
 
     let cfg = Config::load();
+    yamusic_core::data::overrides::init_from_config(&cfg);
     player_bridge::init_player(&cfg);
 
     AppBootstrapInfo {

@@ -13,6 +13,7 @@ import coil3.request.crossfade
 import io.github.adequateee.yamusicrusted.core.KeystoreSecrets
 import io.github.adequateee.yamusicrusted.core.NativeBridge
 import io.github.adequateee.yamusicrusted.core.OfflineRepository
+import io.github.adequateee.yamusicrusted.core.OverridesRepository
 import io.github.adequateee.yamusicrusted.core.PlayerRepository
 import io.github.adequateee.yamusicrusted.core.VkCoverLookupFetcher
 import java.io.File
@@ -40,6 +41,7 @@ class App : Application(), SingletonImageLoader.Factory {
             bootstrapError = null
             PlayerRepository.initialize(this)
             OfflineRepository.init(this)
+            OverridesRepository.load()
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to initialize Rust core", t)
             bootstrap = null

@@ -1,0 +1,1574 @@
+//! Гибкая система подмены треков и внешних источников манифестов.
+//!
+//! Поддерживает форматы v2 (`{ "sources": [...] }`) и плоский v1 (`{ "<track_id>": "https://..." }`),
+//! а также локальные замены аудиофайлов пользователем. Встроенных сторонних URL в коде нет:
+//! все источники задаёт пользователь, а по умолчанию подсистема выключена.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use reqwest::blocking::{Client, Response};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::api::{album_card, Album, Artist, ArtistFull, Named, Track};
+use crate::config::{self, log, Config};
+
+const LOCAL_FILE: &str = "overrides-local.json";
+const CACHE_FILE: &str = "overrides-cache.json";
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ALIAS_HOPS: usize = 8;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static SYNC_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static REGISTRY: OnceLock<RwLock<Registry>> = OnceLock::new();
+static MANIFEST_HTTP: OnceLock<Client> = OnceLock::new();
+static STREAM_HTTP: OnceLock<Client> = OnceLock::new();
+
+#[derive(Clone, Copy, Debug)]
+pub struct OverrideFlags {
+    pub enabled: bool,
+    pub audio: bool,
+    pub metadata: bool,
+    pub albums: bool,
+    pub local: bool,
+    pub vk_fallback: bool,
+}
+
+impl Default for OverrideFlags {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            audio: true,
+            metadata: true,
+            albums: true,
+            local: true,
+            vk_fallback: false,
+        }
+    }
+}
+
+impl OverrideFlags {
+    pub fn from_config(cfg: &Config) -> Self {
+        Self {
+            enabled: cfg.overrides_enabled,
+            audio: cfg.override_audio,
+            metadata: cfg.override_metadata,
+            albums: cfg.override_albums,
+            local: cfg.override_local,
+            vk_fallback: cfg.override_vk_fallback,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OverrideStatus {
+    pub sources_loaded: u32,
+    pub sources_total: u32,
+    pub audio_count: u32,
+    pub metadata_count: u32,
+    pub album_count: u32,
+    pub local_count: u32,
+    pub last_sync_unix: u64,
+    pub last_error: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalOverride {
+    pub track_id: String,
+    pub audio_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artists: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_path: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct RemoteAudioEntry {
+    url: String,
+    duration_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct TrackMetaOverride {
+    title: Option<String>,
+    artists: Option<Vec<Named>>,
+    cover_uri: Option<String>,
+    duration_ms: Option<u64>,
+    audio_source_id: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct AlbumTrackEntry {
+    id: String,
+    title: Option<String>,
+    artists: Option<Vec<Named>>,
+    cover_uri: Option<String>,
+    duration_ms: Option<u64>,
+    volume: usize,
+    insertion_index: Option<usize>,
+    audio_source_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct AlbumOverride {
+    id: String,
+    title: Option<String>,
+    cover_uri: Option<String>,
+    year: Option<u32>,
+    artists: Option<Vec<Named>>,
+    volumes: Vec<Vec<AlbumTrackEntry>>,
+    replace_artists_in_volumes: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ArtistMetaOverride {
+    name: Option<String>,
+    cover_uri: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ArtistInsertions {
+    tracks: Vec<(Option<usize>, String)>,
+    albums: Vec<(Option<usize>, String)>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ParsedIndex {
+    audio: HashMap<String, RemoteAudioEntry>,
+    audio_aliases: HashMap<String, String>,
+    tracks: HashMap<String, TrackMetaOverride>,
+    albums: HashMap<String, AlbumOverride>,
+    artists: HashMap<String, ArtistMetaOverride>,
+    artist_insertions: HashMap<String, ArtistInsertions>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+struct ManifestCache {
+    #[serde(default)]
+    sources: Vec<String>,
+    #[serde(default)]
+    raw_manifests: Vec<(String, String)>,
+    #[serde(default)]
+    last_sync_unix: u64,
+}
+
+#[derive(Default)]
+struct Registry {
+    flags: OverrideFlags,
+    sources: Vec<String>,
+    local: BTreeMap<String, LocalOverride>,
+    remote: ParsedIndex,
+    sources_loaded: u32,
+    last_sync_unix: u64,
+    last_error: String,
+}
+
+fn registry() -> &'static RwLock<Registry> {
+    REGISTRY.get_or_init(|| RwLock::new(Registry::default()))
+}
+
+fn manifest_http() -> &'static Client {
+    MANIFEST_HTTP.get_or_init(|| {
+        Client::builder()
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10))
+            .gzip(true)
+            .build()
+            .expect("overrides manifest http client")
+    })
+}
+
+fn stream_http() -> &'static Client {
+    STREAM_HTTP.get_or_init(|| {
+        Client::builder()
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .expect("overrides stream http client")
+    })
+}
+
+fn local_file_path() -> PathBuf {
+    config::dir().join(LOCAL_FILE)
+}
+
+fn cache_file_path() -> PathBuf {
+    config::cache_dir().join(CACHE_FILE)
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("папка: {e}"))?;
+    }
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp.{seq}"));
+    {
+        let mut f = std::fs::File::create(&tmp).map_err(|e| format!("файл: {e}"))?;
+        f.write_all(bytes).map_err(|e| format!("запись: {e}"))?;
+        f.sync_all().map_err(|e| format!("sync: {e}"))?;
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("переименование: {e}"));
+    }
+    Ok(())
+}
+
+/// Проверяет, что строка является безопасной `https://` ссылкой без учётных данных.
+pub fn validate_https_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let parsed = Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
+fn normalize_source_list(sources: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in sources {
+        if let Some(url) = validate_https_url(raw) {
+            if seen.insert(url.clone()) {
+                out.push(url);
+            }
+        }
+    }
+    out
+}
+
+fn normalize_template_url(template: Option<&str>, value: &str) -> Option<String> {
+    let val = value.trim();
+    if val.is_empty() || val.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let candidate = if let Some(tmpl) = template.map(str::trim).filter(|t| !t.is_empty()) {
+        if val.contains("://") {
+            val.to_string()
+        } else {
+            let base = if tmpl.contains("://") {
+                tmpl.to_string()
+            } else {
+                format!("https://{}", tmpl.trim_start_matches("//"))
+            };
+            base.replace("%%", val)
+        }
+    } else {
+        val.to_string()
+    };
+    validate_https_url(&candidate)
+}
+
+fn sanitize_cover_uri(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+        || trimmed.contains("..")
+    {
+        return None;
+    }
+    let candidate = if trimmed.contains("://") {
+        if !trimmed.starts_with("https://") {
+            return None;
+        }
+        trimmed.replace("%%", "200x200")
+    } else {
+        format!("https://{}", trimmed.trim_start_matches("//").replace("%%", "200x200"))
+    };
+    validate_https_url(&candidate)?;
+    Some(trimmed.to_string())
+}
+
+fn json_string(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) => {
+            let t = s.trim();
+            (!t.is_empty()).then(|| t.to_string())
+        }
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn parse_named_list(v: Option<&Value>) -> Option<Vec<Named>> {
+    let arr = v?.as_array()?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(name) = item.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let id = json_string(item.get("id")).unwrap_or_default();
+        let cover = item
+            .pointer("/cover/uri")
+            .or_else(|| item.get("coverUri"))
+            .and_then(Value::as_str)
+            .and_then(sanitize_cover_uri);
+        out.push(Named {
+            id,
+            name: name.to_string(),
+            cover,
+            cutout: None,
+            various: item.get("various").and_then(Value::as_bool).unwrap_or(false),
+            decomposed: Vec::new(),
+        });
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn join_named(list: &[Named]) -> String {
+    list.iter()
+        .map(|n| n.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn parse_audio_value(val: &Value, template: Option<&str>) -> Option<RemoteAudioEntry> {
+    match val {
+        Value::String(s) => Some(RemoteAudioEntry {
+            url: normalize_template_url(template, s)?,
+            duration_ms: None,
+        }),
+        Value::Number(n) => Some(RemoteAudioEntry {
+            url: normalize_template_url(template, &n.to_string())?,
+            duration_ms: None,
+        }),
+        Value::Object(obj) => {
+            let raw_url = json_string(obj.get("url"))?;
+            let duration_ms = obj.get("durationMs").and_then(Value::as_u64);
+            Some(RemoteAudioEntry {
+                url: normalize_template_url(template, &raw_url)?,
+                duration_ms,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn parse_v2_source(src: &Value, out: &mut ParsedIndex) {
+    if let Some(storages) = src.get("tracksStorages").and_then(Value::as_array) {
+        for storage in storages {
+            let template = storage.get("urlTemplate").and_then(Value::as_str);
+            if let Some(tracks_obj) = storage.get("tracks").and_then(Value::as_object) {
+                for (track_id, val) in tracks_obj {
+                    let id = track_id.trim();
+                    if id.is_empty() {
+                        continue;
+                    }
+                    if let Some(entry) = parse_audio_value(val, template) {
+                        out.audio.entry(id.to_string()).or_insert(entry);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(tracks_obj) = src.get("tracks").and_then(Value::as_object) {
+        for (track_id, val) in tracks_obj {
+            let id = track_id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            let meta = parse_track_meta(val);
+            if let Some(alias) = &meta.audio_source_id {
+                out.audio_aliases
+                    .entry(id.to_string())
+                    .or_insert_with(|| alias.clone());
+            }
+            out.tracks.entry(id.to_string()).or_insert(meta);
+        }
+    }
+
+    if let Some(albums_obj) = src.get("albums").and_then(Value::as_object) {
+        for (album_id, val) in albums_obj {
+            let id = album_id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            let mut album = parse_album_override(id, val);
+            for vol in &album.volumes {
+                for tr in vol {
+                    if let Some(alias) = &tr.audio_source_id {
+                        out.audio_aliases
+                            .entry(tr.id.clone())
+                            .or_insert_with(|| alias.clone());
+                    }
+                    out.tracks
+                        .entry(tr.id.clone())
+                        .or_insert_with(|| TrackMetaOverride {
+                            title: tr.title.clone(),
+                            artists: tr.artists.clone(),
+                            cover_uri: tr.cover_uri.clone(),
+                            duration_ms: tr.duration_ms,
+                            audio_source_id: tr.audio_source_id.clone(),
+                        });
+                }
+            }
+            out.albums
+                .entry(id.to_string())
+                .or_insert_with(|| std::mem::take(&mut album));
+        }
+    }
+
+    if let Some(artists_obj) = src.get("artists").and_then(Value::as_object) {
+        for (artist_id, val) in artists_obj {
+            let id = artist_id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            let meta = ArtistMetaOverride {
+                name: json_string(val.get("name")),
+                cover_uri: val
+                    .pointer("/cover/uri")
+                    .or_else(|| val.get("coverUri"))
+                    .and_then(Value::as_str)
+                    .and_then(sanitize_cover_uri),
+            };
+            if meta.name.is_some() || meta.cover_uri.is_some() {
+                out.artists.entry(id.to_string()).or_insert(meta);
+            }
+        }
+    }
+
+    if let Some(ins_obj) = src.get("artistsInsertions").and_then(Value::as_object) {
+        for (artist_id, val) in ins_obj {
+            let id = artist_id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            let entry = out.artist_insertions.entry(id.to_string()).or_default();
+            if let Some(items) = val.get("tracks").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(rid) = json_string(item.get("releaseId")) {
+                        let idx = item.get("index").and_then(Value::as_u64).map(|n| n as usize);
+                        if !entry.tracks.iter().any(|(_, existing)| existing == &rid) {
+                            entry.tracks.push((idx, rid));
+                        }
+                    }
+                }
+            }
+            if let Some(items) = val.get("albums").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(rid) = json_string(item.get("releaseId")) {
+                        let idx = item.get("index").and_then(Value::as_u64).map(|n| n as usize);
+                        if !entry.albums.iter().any(|(_, existing)| existing == &rid) {
+                            entry.albums.push((idx, rid));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parse_track_meta(val: &Value) -> TrackMetaOverride {
+    let fc = val.get("__fckCensor");
+    TrackMetaOverride {
+        title: json_string(val.get("title")),
+        artists: parse_named_list(val.get("artists")),
+        cover_uri: val
+            .get("coverUri")
+            .or_else(|| val.pointer("/cover/uri"))
+            .and_then(Value::as_str)
+            .and_then(sanitize_cover_uri),
+        duration_ms: val.get("durationMs").and_then(Value::as_u64),
+        audio_source_id: fc.and_then(|o| json_string(o.get("audioSourceId"))),
+    }
+}
+
+fn parse_album_override(id: &str, val: &Value) -> AlbumOverride {
+    let fc = val.get("__fckCensor");
+    let replace_artists_in_volumes = fc
+        .and_then(|o| o.get("replaceArtistsInAlbumVolumes"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut volumes = Vec::new();
+    if let Some(raw_vols) = val.get("volumes").and_then(Value::as_array) {
+        for (vol_idx, raw_vol) in raw_vols.iter().enumerate() {
+            let Some(arr) = raw_vol.as_array() else {
+                continue;
+            };
+            let mut vol_entries = Vec::new();
+            for raw_track in arr {
+                let Some(track_id) = json_string(raw_track.get("id")) else {
+                    continue;
+                };
+                let tfc = raw_track.get("__fckCensor");
+                vol_entries.push(AlbumTrackEntry {
+                    id: track_id,
+                    title: json_string(raw_track.get("title")),
+                    artists: parse_named_list(raw_track.get("artists")),
+                    cover_uri: raw_track
+                        .get("coverUri")
+                        .or_else(|| raw_track.pointer("/cover/uri"))
+                        .and_then(Value::as_str)
+                        .and_then(sanitize_cover_uri),
+                    duration_ms: raw_track.get("durationMs").and_then(Value::as_u64),
+                    volume: vol_idx,
+                    insertion_index: tfc
+                        .and_then(|o| o.get("insertionIndex"))
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize),
+                    audio_source_id: tfc.and_then(|o| json_string(o.get("audioSourceId"))),
+                });
+            }
+            volumes.push(vol_entries);
+        }
+    }
+    AlbumOverride {
+        id: id.to_string(),
+        title: json_string(val.get("title")),
+        cover_uri: val
+            .get("coverUri")
+            .or_else(|| val.pointer("/cover/uri"))
+            .and_then(Value::as_str)
+            .and_then(sanitize_cover_uri),
+        year: val
+            .get("year")
+            .and_then(Value::as_u64)
+            .and_then(|y| u32::try_from(y).ok()),
+        artists: parse_named_list(val.get("artists")),
+        volumes,
+        replace_artists_in_volumes,
+    }
+}
+
+/// Разбирает манифест формата v2 (`sources[]`) или плоского v1 (`{ track_id: url | { url, durationMs } }`).
+fn parse_manifest_str(raw: &str, out: &mut ParsedIndex) -> Result<(), String> {
+    let val: Value = serde_json::from_str(raw).map_err(|e| format!("JSON: {e}"))?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "ожидался JSON-объект манифеста".to_string())?;
+    if let Some(sources) = obj.get("sources").and_then(Value::as_array) {
+        for src in sources {
+            parse_v2_source(src, out);
+        }
+        return Ok(());
+    }
+    // Плоский формат v1.
+    for (track_id, entry_val) in obj {
+        let id = track_id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        if let Some(entry) = parse_audio_value(entry_val, None) {
+            out.audio.entry(id.to_string()).or_insert(entry);
+        }
+    }
+    Ok(())
+}
+
+fn load_local_from_disk(path: &Path) -> BTreeMap<String, LocalOverride> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_slice::<BTreeMap<String, LocalOverride>>(&bytes).unwrap_or_default()
+}
+
+fn save_local_to_disk(path: &Path, map: &BTreeMap<String, LocalOverride>) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(map).map_err(|e| format!("сериализация: {e}"))?;
+    write_atomic(path, &bytes)
+}
+
+fn load_cache_from_disk(path: &Path) -> Option<ManifestCache> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice::<ManifestCache>(&bytes).ok()
+}
+
+fn save_cache_to_disk(path: &Path, cache: &ManifestCache) {
+    if let Ok(bytes) = serde_json::to_vec(cache) {
+        if let Err(e) = write_atomic(path, &bytes) {
+            log(format!("overrides: не удалось сохранить кэш: {e}"));
+        }
+    }
+}
+
+fn fetch_manifest_text(url: &str) -> Result<String, String> {
+    let safe_url = validate_https_url(url).ok_or_else(|| "разрешены только HTTPS-ссылки".to_string())?;
+    let resp = manifest_http()
+        .get(&safe_url)
+        .send()
+        .map_err(|e| format!("сеть: {}", config::chain(&e)))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    let mut buf = Vec::new();
+    resp.take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("чтение: {e}"))?;
+    if buf.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err("манифест превышает 16 МБ".into());
+    }
+    String::from_utf8(buf).map_err(|_| "манифест не в кодировке UTF-8".into())
+}
+
+fn rebuild_from_raw(raw_manifests: &[(String, String)]) -> (ParsedIndex, u32) {
+    let mut parsed = ParsedIndex::default();
+    let mut loaded = 0u32;
+    for (_, raw) in raw_manifests {
+        if parse_manifest_str(raw, &mut parsed).is_ok() {
+            loaded += 1;
+        }
+    }
+    (parsed, loaded)
+}
+
+fn status_from_registry(reg: &Registry) -> OverrideStatus {
+    OverrideStatus {
+        sources_loaded: reg.sources_loaded,
+        sources_total: reg.sources.len() as u32,
+        audio_count: reg.remote.audio.len() as u32,
+        metadata_count: reg.remote.tracks.len() as u32,
+        album_count: reg.remote.albums.len() as u32,
+        local_count: reg.local.len() as u32,
+        last_sync_unix: reg.last_sync_unix,
+        last_error: reg.last_error.clone(),
+    }
+}
+
+fn resolve_audio_in(index: &ParsedIndex, track_id: &str) -> Option<RemoteAudioEntry> {
+    if let Some(entry) = index.audio.get(track_id) {
+        return Some(entry.clone());
+    }
+    let mut current = track_id;
+    let mut visited = HashSet::new();
+    visited.insert(current);
+    for _ in 0..MAX_ALIAS_HOPS {
+        let next = index
+            .audio_aliases
+            .get(current)
+            .map(String::as_str)
+            .or_else(|| {
+                index
+                    .tracks
+                    .get(current)
+                    .and_then(|m| m.audio_source_id.as_deref())
+            })?;
+        if !visited.insert(next) {
+            return None;
+        }
+        if let Some(entry) = index.audio.get(next) {
+            return Some(entry.clone());
+        }
+        current = next;
+    }
+    None
+}
+
+fn local_audio_path_if_exists(entry: &LocalOverride) -> Option<PathBuf> {
+    let path = PathBuf::from(entry.audio_path.trim());
+    if entry.audio_path.trim().is_empty() {
+        return None;
+    }
+    let meta = std::fs::metadata(&path).ok()?;
+    (meta.is_file() && meta.len() > 0).then_some(path)
+}
+
+/// Инициализирует реестр подмен из конфига, загружает локальные замены и кэш манифестов.
+/// При включённых подменах и непустом списке источников запускает фоновую синхронизацию.
+pub fn init_from_config(cfg: &Config) {
+    let flags = OverrideFlags::from_config(cfg);
+    let sources = normalize_source_list(&cfg.override_sources);
+    let local = load_local_from_disk(&local_file_path());
+    let cached = load_cache_from_disk(&cache_file_path()).filter(|c| c.sources == sources);
+    let (remote, sources_loaded, last_sync_unix) = match cached {
+        Some(c) if !sources.is_empty() => {
+            let (parsed, loaded) = rebuild_from_raw(&c.raw_manifests);
+            (parsed, loaded, c.last_sync_unix)
+        }
+        _ => (ParsedIndex::default(), 0, 0),
+    };
+    {
+        let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+        reg.flags = flags;
+        reg.sources = sources.clone();
+        reg.local = local;
+        reg.remote = remote;
+        reg.sources_loaded = sources_loaded;
+        reg.last_sync_unix = last_sync_unix;
+        reg.last_error.clear();
+    }
+    if flags.enabled && !sources.is_empty() {
+        let _ = std::thread::Builder::new()
+            .name("overrides-sync".into())
+            .spawn(|| {
+                let _ = sync_sources();
+            });
+    }
+}
+
+/// Обновляет флаги и список источников в памяти. Если список источников очищен, сбрасывает удалённый индекс.
+pub fn apply_config(cfg: &Config) {
+    let flags = OverrideFlags::from_config(cfg);
+    let sources = normalize_source_list(&cfg.override_sources);
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    let sources_changed = reg.sources != sources;
+    reg.flags = flags;
+    reg.sources = sources;
+    if reg.sources.is_empty() {
+        reg.remote = ParsedIndex::default();
+        reg.sources_loaded = 0;
+        reg.last_sync_unix = 0;
+        reg.last_error.clear();
+    } else if sources_changed {
+        reg.last_error.clear();
+    }
+}
+
+/// Скачивает и парсит все настроенные HTTPS-манифесты, обновляет кэш и статус.
+pub fn sync_sources() -> OverrideStatus {
+    if SYNC_IN_PROGRESS.swap(true, Ordering::AcqRel) {
+        return status();
+    }
+    let result = sync_sources_inner();
+    SYNC_IN_PROGRESS.store(false, Ordering::Release);
+    result
+}
+
+fn sync_sources_inner() -> OverrideStatus {
+    let sources = {
+        let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+        reg.sources.clone()
+    };
+    if sources.is_empty() {
+        let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+        reg.remote = ParsedIndex::default();
+        reg.sources_loaded = 0;
+        reg.last_sync_unix = 0;
+        reg.last_error.clear();
+        return status_from_registry(&reg);
+    }
+
+    let mut parsed = ParsedIndex::default();
+    let mut raw_manifests = Vec::new();
+    let mut loaded = 0u32;
+    let mut errors = Vec::new();
+
+    for url in &sources {
+        match fetch_manifest_text(url) {
+            Ok(raw) => match parse_manifest_str(&raw, &mut parsed) {
+                Ok(()) => {
+                    loaded += 1;
+                    raw_manifests.push((url.clone(), raw));
+                }
+                Err(e) => {
+                    let msg = format!("{url}: {e}");
+                    log(format!("overrides: {msg}"));
+                    errors.push(msg);
+                }
+            },
+            Err(e) => {
+                let msg = format!("{url}: {e}");
+                log(format!("overrides: {msg}"));
+                errors.push(msg);
+            }
+        }
+    }
+
+    let now = now_unix();
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    // Защита от гонки: если список источников успел измениться, пока качали, не затираем новым мусором.
+    if reg.sources == sources {
+        if loaded > 0 || errors.is_empty() {
+            reg.remote = parsed;
+            reg.sources_loaded = loaded;
+            reg.last_sync_unix = now;
+            save_cache_to_disk(
+                &cache_file_path(),
+                &ManifestCache {
+                    sources,
+                    raw_manifests,
+                    last_sync_unix: now,
+                },
+            );
+        } else {
+            reg.sources_loaded = 0;
+        }
+        reg.last_error = errors.join("; ");
+    }
+    status_from_registry(&reg)
+}
+
+pub fn status() -> OverrideStatus {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    status_from_registry(&reg)
+}
+
+/// Открывает удалённый аудиопоток по `https://` без общего таймаута на весь файл.
+pub fn open_remote_stream(url: &str, from: u64) -> Result<Response, String> {
+    let safe_url = validate_https_url(url).ok_or_else(|| "небезопасный URL аудиоподмены".to_string())?;
+    let mut req = stream_http()
+        .get(&safe_url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
+    if from > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
+    }
+    let resp = req
+        .send()
+        .map_err(|e| format!("сеть: {}", config::chain(&e)))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    if from > 0 && resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        return Err("сервер не отдаёт файл с середины".into());
+    }
+    Ok(resp)
+}
+
+/// Нужно ли сохранить трек со статусом `available: false` при разборе ответа API.
+pub fn should_keep_unavailable(track_id: &str) -> bool {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    if !reg.flags.enabled || !reg.flags.albums {
+        return false;
+    }
+    if reg.flags.local && reg.local.get(track_id).and_then(local_audio_path_if_exists).is_some() {
+        return true;
+    }
+    if reg.flags.audio && resolve_audio_in(&reg.remote, track_id).is_some() {
+        return true;
+    }
+    reg.flags.vk_fallback
+}
+
+/// Применяет метаданные локальной и/или внешней подмены к треку (не меняя `track.id`).
+pub fn apply_track_override(track: &mut Track) {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    if !reg.flags.enabled {
+        return;
+    }
+    if reg.flags.metadata {
+        if let Some(meta) = reg.remote.tracks.get(&track.id) {
+            if let Some(title) = &meta.title {
+                track.title = title.clone();
+            }
+            if let Some(artists) = &meta.artists {
+                track.artists = join_named(artists);
+                track.artist_list = artists.clone();
+            }
+            if let Some(cover) = &meta.cover_uri {
+                track.cover = Some(cover.clone());
+            }
+            if let Some(dur) = meta.duration_ms.filter(|&d| d > 0) {
+                track.duration_ms = dur;
+            }
+        }
+        if track.duration_ms == 0 {
+            if let Some(entry) = resolve_audio_in(&reg.remote, &track.id) {
+                if let Some(dur) = entry.duration_ms.filter(|&d| d > 0) {
+                    track.duration_ms = dur;
+                }
+            }
+        }
+    }
+    if reg.flags.local {
+        if let Some(loc) = reg.local.get(&track.id) {
+            if let Some(title) = loc.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                track.title = title.to_string();
+            }
+            if let Some(artists) = loc.artists.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                track.artists = artists.to_string();
+                track.artist_list = vec![Named {
+                    id: String::new(),
+                    name: artists.to_string(),
+                    cover: None,
+                    cutout: None,
+                    various: false,
+                    decomposed: Vec::new(),
+                }];
+            }
+            if let Some(cover) = loc.cover_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                track.cover = Some(if cover.starts_with("file://") {
+                    cover.to_string()
+                } else {
+                    format!("file://{cover}")
+                });
+            }
+        }
+    }
+}
+
+pub fn apply_album_meta_override(album: &mut Album) {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    if !reg.flags.enabled || !reg.flags.metadata {
+        return;
+    }
+    if let Some(ov) = reg.remote.albums.get(&album.id) {
+        apply_album_ov_fields(album, ov);
+    }
+}
+
+fn apply_album_ov_fields(album: &mut Album, ov: &AlbumOverride) {
+    if let Some(title) = &ov.title {
+        album.title = title.clone();
+    }
+    if let Some(cover) = &ov.cover_uri {
+        album.cover = Some(cover.clone());
+    }
+    if let Some(year) = ov.year {
+        album.year = Some(year);
+    }
+    if let Some(artists) = &ov.artists {
+        album.artists = join_named(artists);
+        album.artist_list = artists.clone();
+    }
+}
+
+pub fn apply_artist_meta_override(artist: &mut Artist) {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    if !reg.flags.enabled || !reg.flags.metadata {
+        return;
+    }
+    if let Some(ov) = reg.remote.artists.get(&artist.id) {
+        if let Some(name) = &ov.name {
+            artist.name = name.clone();
+        }
+        if let Some(cover) = &ov.cover_uri {
+            artist.cover = Some(cover.clone());
+        }
+    }
+}
+
+fn track_from_album_entry(entry: &AlbumTrackEntry, album: &Album) -> Track {
+    let artist_list = entry
+        .artists
+        .clone()
+        .unwrap_or_else(|| album.artist_list.clone());
+    let artists = join_named(&artist_list);
+    let mut t = Track::external(
+        entry.id.clone(),
+        entry.title.clone().unwrap_or_else(|| entry.id.clone()),
+        artists,
+        artist_list,
+        entry.duration_ms.unwrap_or(0),
+        entry.cover_uri.clone().or_else(|| album.cover.clone()),
+        false,
+        false,
+        album.title.clone(),
+    );
+    t.album_id = Some(album.id.clone());
+    t.year = album.year;
+    if entry.volume > 0 {
+        t.disk = Some(entry.volume as u32 + 1);
+    }
+    t
+}
+
+/// Встраивает отсутствующие треки альбома из манифеста (при `overrides_enabled && override_albums`).
+pub fn merge_album_tracks(album_id: &str, album: &mut Album, tracks: &mut Vec<Track>) {
+    let ov = {
+        let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+        if !reg.flags.enabled || !reg.flags.albums {
+            return;
+        }
+        reg.remote.albums.get(album_id).cloned()
+    };
+    let Some(ov) = ov else {
+        return;
+    };
+    apply_album_ov_fields(album, &ov);
+
+    let mut existing: HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+    for vol in &ov.volumes {
+        for entry in vol {
+            if let Some(pos) = tracks.iter().position(|t| t.id == entry.id) {
+                if ov.replace_artists_in_volumes {
+                    if let Some(artists) = &entry.artists {
+                        tracks[pos].artists = join_named(artists);
+                        tracks[pos].artist_list = artists.clone();
+                    }
+                }
+                continue;
+            }
+            if !existing.insert(entry.id.clone()) {
+                continue;
+            }
+            let mut tr = track_from_album_entry(entry, album);
+            apply_track_override(&mut tr);
+            match entry.insertion_index {
+                Some(idx) if idx <= tracks.len() => tracks.insert(idx, tr),
+                _ => tracks.push(tr),
+            }
+        }
+    }
+}
+
+/// Собирает альбом целиком из манифеста, если запрос к API Яндекса не удался.
+pub fn build_override_album(album_id: &str) -> Option<(Album, Vec<Track>)> {
+    let ov = {
+        let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+        if !reg.flags.enabled || !reg.flags.albums {
+            return None;
+        }
+        reg.remote.albums.get(album_id).cloned()?
+    };
+    let artist_list = ov.artists.clone().unwrap_or_default();
+    let mut album = Album {
+        id: ov.id.clone(),
+        title: ov.title.clone().unwrap_or_else(|| ov.id.clone()),
+        artists: join_named(&artist_list),
+        year: ov.year,
+        kind: "album".into(),
+        cover: ov.cover_uri.clone(),
+        likes: 0,
+        label: String::new(),
+        label_id: None,
+        artist_cover: None,
+        artist_list,
+        about: None,
+    };
+    let mut tracks = Vec::new();
+    merge_album_tracks(album_id, &mut album, &mut tracks);
+    if tracks.is_empty() && ov.title.is_none() {
+        return None;
+    }
+    Some((album, tracks))
+}
+
+/// Добавляет недостающие альбомы и популярные треки исполнителя из `artistsInsertions`.
+pub fn apply_artist_insertions(artist_id: &str, full: &mut ArtistFull) {
+    let (artist_ov, ins, albums_to_add, tracks_to_add) = {
+        let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+        if !reg.flags.enabled {
+            return;
+        }
+        let artist_ov = reg
+            .flags
+            .metadata
+            .then(|| reg.remote.artists.get(artist_id).cloned())
+            .flatten();
+        if !reg.flags.albums {
+            (artist_ov, None, HashMap::new(), HashMap::new())
+        } else {
+            let ins = reg.remote.artist_insertions.get(artist_id).cloned();
+            let mut albums_map = HashMap::new();
+            let mut tracks_map = HashMap::new();
+            if let Some(ref ins_data) = ins {
+                for (_, id) in &ins_data.albums {
+                    if let Some(a) = reg.remote.albums.get(id) {
+                        albums_map.insert(id.clone(), a.clone());
+                    }
+                }
+                for (_, id) in &ins_data.tracks {
+                    if let Some(t) = reg.remote.tracks.get(id) {
+                        tracks_map.insert(id.clone(), t.clone());
+                    }
+                }
+            }
+            (artist_ov, ins, albums_map, tracks_map)
+        }
+    };
+
+    if let Some(ov) = artist_ov {
+        if let Some(name) = ov.name {
+            full.name = name;
+        }
+        if let Some(cover) = ov.cover_uri {
+            full.cover = Some(cover);
+        }
+    }
+
+    let Some(ins) = ins else {
+        return;
+    };
+
+    for (idx, album_id) in ins.albums {
+        let target = format!("album:{album_id}");
+        if full.albums.iter().any(|c| c.target == target)
+            || full.studio.iter().any(|c| c.target == target)
+        {
+            continue;
+        }
+        let Some(ov) = albums_to_add.get(&album_id) else {
+            continue;
+        };
+        let artist_list = ov.artists.clone().unwrap_or_default();
+        let album = Album {
+            id: ov.id.clone(),
+            title: ov.title.clone().unwrap_or_else(|| ov.id.clone()),
+            artists: join_named(&artist_list),
+            year: ov.year,
+            kind: "album".into(),
+            cover: ov.cover_uri.clone(),
+            likes: 0,
+            label: String::new(),
+            label_id: None,
+            artist_cover: None,
+            artist_list,
+            about: None,
+        };
+        let card = album_card(&album);
+        match idx {
+            Some(i) if i <= full.albums.len() => full.albums.insert(i, card),
+            _ => full.albums.push(card),
+        }
+    }
+
+    for (idx, track_id) in ins.tracks {
+        if full.popular.iter().any(|t| t.id == track_id) {
+            continue;
+        }
+        let Some(meta) = tracks_to_add.get(&track_id) else {
+            continue;
+        };
+        let Some(title) = meta.title.clone() else {
+            continue;
+        };
+        let artist_list = meta.artists.clone().unwrap_or_else(|| {
+            vec![Named {
+                id: artist_id.to_string(),
+                name: full.name.clone(),
+                cover: full.cover.clone(),
+                cutout: None,
+                various: false,
+                decomposed: Vec::new(),
+            }]
+        });
+        let mut tr = Track::external(
+            track_id,
+            title,
+            join_named(&artist_list),
+            artist_list,
+            meta.duration_ms.unwrap_or(0),
+            meta.cover_uri.clone(),
+            false,
+            false,
+            String::new(),
+        );
+        apply_track_override(&mut tr);
+        match idx {
+            Some(i) if i <= full.popular.len() => full.popular.insert(i, tr),
+            _ => full.popular.push(tr),
+        }
+    }
+}
+
+/// Возвращает локальный аудиофайл подмены, если фича включена и файл существует и непустой.
+pub fn resolve_local_audio(track_id: &str) -> Option<PathBuf> {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    if !reg.flags.enabled || !reg.flags.local {
+        return None;
+    }
+    reg.local.get(track_id).and_then(local_audio_path_if_exists)
+}
+
+/// Возвращает `(https_url, duration_ms)` из удалённого манифеста с учётом `audioSourceId`.
+pub fn resolve_remote_audio(track_id: &str) -> Option<(String, Option<u64>)> {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    if !reg.flags.enabled || !reg.flags.audio {
+        return None;
+    }
+    let entry = resolve_audio_in(&reg.remote, track_id)?;
+    Some((entry.url, entry.duration_ms))
+}
+
+pub fn vk_fallback_enabled() -> bool {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    reg.flags.enabled && reg.flags.vk_fallback
+}
+
+fn normalize_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_space = true;
+    for ch in s.chars().flat_map(char::to_lowercase) {
+        if ch.is_alphanumeric() {
+            out.push(ch);
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Выбирает наиболее подходящего кандидата VK Музыки для недоступного трека Яндекса.
+pub fn pick_vk_fallback_match(target: &Track, candidates: &[Track]) -> Option<Track> {
+    let target_title = normalize_text(&target.title);
+    if target_title.is_empty() {
+        return None;
+    }
+    let target_title_tokens: HashSet<&str> = target_title.split_whitespace().collect();
+    let target_artist = normalize_text(&target.artists);
+    let target_artist_tokens: HashSet<&str> = target_artist.split_whitespace().collect();
+
+    let mut best: Option<(i32, &Track)> = None;
+    for cand in candidates {
+        let cand_title = normalize_text(&cand.title);
+        if cand_title.is_empty() {
+            continue;
+        }
+        let cand_artist = normalize_text(&cand.artists);
+        let mut score = 0i32;
+
+        if cand_title == target_title {
+            score += 50;
+        } else if cand_title.contains(&target_title) || target_title.contains(&cand_title) {
+            score += 32;
+        } else {
+            let cand_tokens: HashSet<&str> = cand_title.split_whitespace().collect();
+            let overlap = target_title_tokens.intersection(&cand_tokens).count();
+            if overlap == 0 {
+                continue;
+            }
+            let ratio = (overlap * 100) / target_title_tokens.len().max(1);
+            if ratio < 60 {
+                continue;
+            }
+            score += (ratio as i32) / 3;
+        }
+
+        if !target_artist_tokens.is_empty() {
+            if cand_artist == target_artist {
+                score += 35;
+            } else {
+                let cand_a_tokens: HashSet<&str> = cand_artist.split_whitespace().collect();
+                let overlap = target_artist_tokens.intersection(&cand_a_tokens).count();
+                if overlap > 0 {
+                    score += ((overlap * 30) / target_artist_tokens.len().max(1)) as i32;
+                } else {
+                    score -= 15;
+                }
+            }
+        }
+
+        if target.duration_ms > 0 && cand.duration_ms > 0 {
+            let diff_ms = target.duration_ms.abs_diff(cand.duration_ms);
+            if diff_ms <= 3_000 {
+                score += 20;
+            } else if diff_ms <= 10_000 {
+                score += 12;
+            } else if diff_ms <= 15_000 {
+                score += 5;
+            } else if diff_ms > 45_000 {
+                score -= 25;
+            }
+        }
+
+        if score >= 55 && best.is_none_or(|(best_score, _)| score > best_score) {
+            best = Some((score, cand));
+        }
+    }
+    best.map(|(_, c)| c.clone())
+}
+
+pub fn set_local_override(
+    track_id: String,
+    audio_path: String,
+    title: Option<String>,
+    artists: Option<String>,
+    cover_path: Option<String>,
+) -> Result<(), String> {
+    let tid = track_id.trim().to_string();
+    let path = audio_path.trim().to_string();
+    if tid.is_empty() {
+        return Err("пустой id трека".into());
+    }
+    let meta = std::fs::metadata(&path).map_err(|e| format!("файл недоступен: {e}"))?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err("выбран пустой или некорректный файл".into());
+    }
+    let clean = |s: Option<String>| {
+        s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+    };
+    let entry = LocalOverride {
+        track_id: tid.clone(),
+        audio_path: path,
+        title: clean(title),
+        artists: clean(artists),
+        cover_path: clean(cover_path),
+    };
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    reg.local.insert(tid, entry);
+    save_local_to_disk(&local_file_path(), &reg.local)
+}
+
+pub fn remove_local_override(track_id: &str) -> Result<(), String> {
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    reg.local.remove(track_id.trim());
+    save_local_to_disk(&local_file_path(), &reg.local)
+}
+
+pub fn has_local_override(track_id: &str) -> bool {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    reg.local.contains_key(track_id.trim())
+}
+
+pub fn list_local_overrides() -> Vec<LocalOverride> {
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    reg.local.values().cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn validates_https_urls_only() {
+        assert_eq!(
+            validate_https_url("https://example.com/list_v2.json").as_deref(),
+            Some("https://example.com/list_v2.json")
+        );
+        assert!(validate_https_url("http://example.com/list.json").is_none());
+        assert!(validate_https_url("file:///tmp/a.json").is_none());
+        assert!(validate_https_url("javascript:alert(1)").is_none());
+        assert!(validate_https_url("https://user:pass@example.com/a.json").is_none());
+        assert!(validate_https_url("https://example.com/with space.json").is_none());
+        assert!(validate_https_url("").is_none());
+    }
+
+    #[test]
+    fn parses_v2_manifest_with_template_direct_album_and_insertions() {
+        let raw = json!({
+            "sources": [
+                {
+                    "tracksStorages": [
+                        {
+                            "urlTemplate": "cdn.example.org/tracks/%%",
+                            "tracks": {
+                                "100": "100.mp3",
+                                "101": { "url": "101.flac", "durationMs": 215000 },
+                                "102": "http://insecure.example.org/102.mp3"
+                            }
+                        },
+                        {
+                            "tracks": {
+                                "200": "https://audio.example.org/direct.mp3",
+                                "201": { "url": "https://audio.example.org/d2.mp3", "durationMs": 180000 }
+                            }
+                        }
+                    ],
+                    "tracks": {
+                        "300": {
+                            "title": "Restored Track",
+                            "coverUri": "avatars.example.org/get/%%/orig",
+                            "artists": [{ "id": "42", "name": "Test Artist" }],
+                            "durationMs": 199000,
+                            "__fckCensor": { "audioSourceId": "100", "insertionIndex": 1 }
+                        }
+                    },
+                    "albums": {
+                        "900": {
+                            "title": "Hidden Album",
+                            "year": 2024,
+                            "coverUri": "avatars.example.org/album/%%",
+                            "artists": [{ "id": "42", "name": "Test Artist" }],
+                            "__fckCensor": { "replaceArtistsInAlbumVolumes": true },
+                            "volumes": [[
+                                {
+                                    "id": "300",
+                                    "title": "Restored Track",
+                                    "durationMs": 199000,
+                                    "__fckCensor": { "insertionIndex": 0 }
+                                }
+                            ]]
+                        }
+                    },
+                    "artists": {
+                        "42": { "name": "Updated Artist", "coverUri": "avatars.example.org/ar/%%" }
+                    },
+                    "artistsInsertions": {
+                        "42": {
+                            "tracks": [{ "index": 0, "releaseId": "300" }],
+                            "albums": [{ "index": 0, "releaseId": "900" }]
+                        }
+                    }
+                }
+            ]
+        })
+        .to_string();
+
+        let mut parsed = ParsedIndex::default();
+        parse_manifest_str(&raw, &mut parsed).unwrap();
+
+        assert_eq!(
+            parsed.audio.get("100").unwrap().url,
+            "https://cdn.example.org/tracks/100.mp3"
+        );
+        assert_eq!(parsed.audio.get("101").unwrap().duration_ms, Some(215000));
+        assert!(!parsed.audio.contains_key("102"));
+        assert_eq!(
+            parsed.audio.get("200").unwrap().url,
+            "https://audio.example.org/direct.mp3"
+        );
+        assert_eq!(parsed.audio.get("201").unwrap().duration_ms, Some(180000));
+        assert_eq!(
+            resolve_audio_in(&parsed, "300").unwrap().url,
+            "https://cdn.example.org/tracks/100.mp3"
+        );
+        assert!(parsed.albums.contains_key("900"));
+        assert_eq!(parsed.artists.get("42").unwrap().name.as_deref(), Some("Updated Artist"));
+        assert_eq!(parsed.artist_insertions.get("42").unwrap().albums.len(), 1);
+        assert_eq!(parsed.artist_insertions.get("42").unwrap().tracks.len(), 1);
+    }
+
+    #[test]
+    fn parses_v1_flat_manifest() {
+        let raw = json!({
+            "10": "https://cdn.example.org/10.mp3",
+            "11": { "url": "https://cdn.example.org/11.mp3", "durationMs": 123000 },
+            "12": "http://bad.example.org/12.mp3"
+        })
+        .to_string();
+        let mut parsed = ParsedIndex::default();
+        parse_manifest_str(&raw, &mut parsed).unwrap();
+        assert_eq!(parsed.audio.len(), 2);
+        assert_eq!(parsed.audio["10"].url, "https://cdn.example.org/10.mp3");
+        assert_eq!(parsed.audio["11"].duration_ms, Some(123000));
+    }
+
+    #[test]
+    fn alias_chain_handles_cycles_safely() {
+        let mut parsed = ParsedIndex::default();
+        parsed.audio_aliases.insert("A".into(), "B".into());
+        parsed.audio_aliases.insert("B".into(), "A".into());
+        assert!(resolve_audio_in(&parsed, "A").is_none());
+
+        parsed.audio_aliases.insert("C".into(), "D".into());
+        parsed.audio.insert(
+            "D".into(),
+            RemoteAudioEntry {
+                url: "https://cdn.example.org/d.mp3".into(),
+                duration_ms: None,
+            },
+        );
+        assert_eq!(
+            resolve_audio_in(&parsed, "C").unwrap().url,
+            "https://cdn.example.org/d.mp3"
+        );
+    }
+
+    #[test]
+    fn vk_fallback_scoring_picks_best_match_and_rejects_noise() {
+        let target = Track::external(
+            "999".into(),
+            "Midnight City".into(),
+            "M83".into(),
+            Vec::new(),
+            244_000,
+            None,
+            false,
+            false,
+            String::new(),
+        );
+        let noise = Track::external(
+            "vk:1_1".into(),
+            "Completely Different Song".into(),
+            "Other Band".into(),
+            Vec::new(),
+            244_000,
+            None,
+            false,
+            false,
+            String::new(),
+        );
+        let exact = Track::external(
+            "vk:1_2".into(),
+            "Midnight City".into(),
+            "M83".into(),
+            Vec::new(),
+            245_000,
+            None,
+            false,
+            false,
+            String::new(),
+        );
+        assert!(pick_vk_fallback_match(&target, std::slice::from_ref(&noise)).is_none());
+        assert_eq!(
+            pick_vk_fallback_match(&target, &[noise, exact]).unwrap().id,
+            "vk:1_2"
+        );
+    }
+
+    #[test]
+    fn local_override_takes_priority_and_restores_unavailable() {
+        let dir = std::env::temp_dir().join(format!("ym-ov-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("song.mp3");
+        std::fs::write(&file, b"fake audio bytes").unwrap();
+
+        let prev = {
+            let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+            let old = std::mem::replace(
+                &mut *reg,
+                Registry {
+                    flags: OverrideFlags {
+                        enabled: true,
+                        audio: true,
+                        metadata: true,
+                        albums: true,
+                        local: true,
+                        vk_fallback: false,
+                    },
+                    ..Registry::default()
+                },
+            );
+            reg.remote.tracks.insert(
+                "777".into(),
+                TrackMetaOverride {
+                    title: Some("Remote Title".into()),
+                    artists: None,
+                    cover_uri: None,
+                    duration_ms: Some(150_000),
+                    audio_source_id: None,
+                },
+            );
+            reg.local.insert(
+                "777".into(),
+                LocalOverride {
+                    track_id: "777".into(),
+                    audio_path: file.to_string_lossy().into_owned(),
+                    title: Some("Local Title".into()),
+                    artists: Some("Local Artist".into()),
+                    cover_path: None,
+                },
+            );
+            old
+        };
+
+        assert!(should_keep_unavailable("777"));
+        assert_eq!(resolve_local_audio("777").as_deref(), Some(file.as_path()));
+        let mut t = Track::external(
+            "777".into(),
+            "Original".into(),
+            "Orig Artist".into(),
+            Vec::new(),
+            100_000,
+            None,
+            false,
+            false,
+            String::new(),
+        );
+        apply_track_override(&mut t);
+        assert_eq!(t.title, "Local Title");
+        assert_eq!(t.artists, "Local Artist");
+        assert_eq!(t.duration_ms, 150_000);
+
+        *registry().write().unwrap_or_else(|e| e.into_inner()) = prev;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

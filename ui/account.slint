@@ -838,6 +838,201 @@ export component SettingsPage inherits Rectangle {
                     clicked => { App.setting("vk-logout"); }
                 }
 
+                // — Источники замен —
+                SectionTitle { text: T.t("Источники замен"); }
+                SettingItem {
+                    title: T.t("Включить подмены треков");
+                    desc: T.t("Загрузка аудио и метаданных из указанных HTTPS-манифестов или локальных файлов");
+                    toggle: true;
+                    on: App.overrides-enabled;
+                    clicked => { App.setting("overrides-enabled"); }
+                }
+                if App.overrides-enabled: VerticalLayout {
+                    spacing: 16px;
+                    SettingItem {
+                        title: T.t("Подменять аудио из источников");
+                        desc: T.t("Использовать аудиопотоки из подключённых манифестов");
+                        toggle: true;
+                        on: App.override-audio;
+                        clicked => { App.setting("overrides-audio"); }
+                    }
+                    SettingItem {
+                        title: T.t("Подменять метаданные и обложки");
+                        desc: T.t("Обновлять названия, исполнителей и обложки из источников");
+                        toggle: true;
+                        on: App.override-metadata;
+                        clicked => { App.setting("overrides-metadata"); }
+                    }
+                    SettingItem {
+                        title: T.t("Восстанавливать скрытые треки и альбомы");
+                        desc: T.t("Показывать недоступные релизы, если для них есть замена");
+                        toggle: true;
+                        on: App.override-albums;
+                        clicked => { App.setting("overrides-albums"); }
+                    }
+                    SettingItem {
+                        title: T.t("Локальные замены файлов");
+                        desc: T.t("Подмена треков локальными аудиофайлами через меню трека");
+                        toggle: true;
+                        on: App.override-local;
+                        clicked => { App.setting("overrides-local"); }
+                    }
+                    SettingItem {
+                        title: T.t("Фолбэк на VK Музыку");
+                        desc: T.t("Искать недоступный трек Яндекса в подключённом аккаунте VK");
+                        toggle: true;
+                        on: App.override-vk-fallback;
+                        clicked => { App.setting("overrides-vk-fallback"); }
+                    }
+                    VerticalLayout {
+                        spacing: 8px;
+                        Label {
+                            text: T.t("HTTPS-источники манифестов");
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: Theme.controls-color-primary-text-enabled-variant;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 38px;
+                                border-radius: 19px;
+                                border-width: 1px;
+                                border-color: Theme.outline-color-primary-disabled;
+                                background: Theme.controls-color-secondary-default-enabled;
+                                ov-url-field := Field {
+                                    x: 14px;
+                                    width: parent.width - 28px;
+                                    height: parent.height;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    font-size: 13px;
+                                    color: Theme.controls-color-primary-text-enabled-variant;
+                                    accepted => {
+                                        if self.text != "" {
+                                            App.override-add-source(self.text);
+                                            self.text = "";
+                                        }
+                                    }
+                                }
+                                if ov-url-field.text == "": Label {
+                                    x: 14px;
+                                    width: parent.width - 28px;
+                                    text: "https://.../list_v2.json";
+                                    vertical-alignment: center;
+                                    font-size: 13px;
+                                    color: Theme.controls-color-primary-text-enabled;
+                                    overflow: elide;
+                                }
+                            }
+                            PillButton {
+                                text: T.t("Добавить");
+                                primary: true;
+                                clicked => {
+                                    if ov-url-field.text != "" {
+                                        App.override-add-source(ov-url-field.text);
+                                        ov-url-field.text = "";
+                                    }
+                                }
+                            }
+                        }
+                        for url[i] in App.override-sources: Rectangle {
+                            height: 36px;
+                            border-radius: 10px;
+                            background: Theme.controls-color-secondary-default-enabled;
+                            Label {
+                                x: 12px;
+                                width: parent.width - 48px;
+                                height: parent.height;
+                                text: url;
+                                vertical-alignment: center;
+                                font-size: 12px;
+                                color: Theme.controls-color-primary-text-enabled-variant;
+                                overflow: elide;
+                            }
+                            Rectangle {
+                                x: parent.width - 34px;
+                                y: 4px;
+                                width: 28px;
+                                height: 28px;
+                                border-radius: 14px;
+                                background: rm-ta.has-hover ? Theme.controls-color-secondary-default-hovered : transparent;
+                                Icon {
+                                    source: Icons.close-small;
+                                    size: 16px;
+                                    colorize: Theme.controls-color-primary-text-enabled;
+                                }
+                                rm-ta := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { App.override-remove-source(i); }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            PillButton {
+                                text: App.overrides-syncing ? T.t("Обновление...") : T.t("Обновить источники");
+                                clicked => {
+                                    if !App.overrides-syncing {
+                                        App.override-refresh();
+                                    }
+                                }
+                            }
+                            if App.overrides-status != "": Label {
+                                horizontal-stretch: 1;
+                                text: App.overrides-status;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                font-size: 12px;
+                                color: Theme.controls-color-primary-text-enabled;
+                            }
+                        }
+                    }
+                    if App.override-local-items.length > 0: VerticalLayout {
+                        spacing: 8px;
+                        Label {
+                            text: T.t("Локальные подмены");
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: Theme.controls-color-primary-text-enabled-variant;
+                        }
+                        for item[i] in App.override-local-items: Rectangle {
+                            height: 36px;
+                            border-radius: 10px;
+                            background: Theme.controls-color-secondary-default-enabled;
+                            Label {
+                                x: 12px;
+                                width: parent.width - 48px;
+                                height: parent.height;
+                                text: item;
+                                vertical-alignment: center;
+                                font-size: 12px;
+                                color: Theme.controls-color-primary-text-enabled-variant;
+                                overflow: elide;
+                            }
+                            Rectangle {
+                                x: parent.width - 34px;
+                                y: 4px;
+                                width: 28px;
+                                height: 28px;
+                                border-radius: 14px;
+                                background: lrm-ta.has-hover ? Theme.controls-color-secondary-default-hovered : transparent;
+                                Icon {
+                                    source: Icons.close-small;
+                                    size: 16px;
+                                    colorize: Theme.controls-color-primary-text-enabled;
+                                }
+                                lrm-ta := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { App.override-remove-local(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // — Система —
                 SectionTitle { text: T.t("Система"); }
                 VerticalLayout {

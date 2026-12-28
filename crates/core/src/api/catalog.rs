@@ -102,7 +102,7 @@ impl Api {
             v.sort_by_key(|c| std::cmp::Reverse(c.year.get(..4).and_then(|y| y.parse::<u32>().ok()).unwrap_or(0)));
             v
         };
-        Ok(ArtistFull {
+        let mut full = ArtistFull {
             id: a.id.clone(),
             name: a.name.clone(),
             cover: a.cover.clone(),
@@ -118,7 +118,9 @@ impl Api {
             compilations: block("artist-compilations"),
             similar: block("similar-artists"),
             release: self.get_raw(&format!("/artists/{id}/blocks/artist-release")).ok().and_then(|v| release_card(&v)),
-        })
+        };
+        crate::data::overrides::apply_artist_insertions(id, &mut full);
+        Ok(full)
     }
 
     /// Всё содержимое блока лендинга: первая страница, 100 карточек.
@@ -282,9 +284,17 @@ impl Api {
     }
 
     pub fn album(&self, id: &str) -> Res<(Album, Vec<Track>)> {
-        let v = self.get(&format!("/albums/{id}/with-tracks"), &[])?;
-        let album = parse_album(&v).ok_or("нет данных об альбоме")?;
-        Ok((album, album_tracks(&v)))
+        let v = match self.get(&format!("/albums/{id}/with-tracks"), &[]) {
+            Ok(v) => v,
+            Err(e) => return crate::data::overrides::build_override_album(id).ok_or(e),
+        };
+        let Some(mut album) = parse_album(&v) else {
+            return crate::data::overrides::build_override_album(id)
+                .ok_or_else(|| "нет данных об альбоме".into());
+        };
+        let mut tracks = album_tracks(&v);
+        crate::data::overrides::merge_album_tracks(id, &mut album, &mut tracks);
+        Ok((album, tracks))
     }
 
     pub fn lyrics(&self, track_id: &str) -> Res<Lyrics> {

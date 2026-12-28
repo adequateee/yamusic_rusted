@@ -68,6 +68,7 @@ data/              кэш, ассеты, обложки, скачивание
   images.rs        фоновая загрузка, дисковый кэш и декодирование картинок в RGBA
   covers.rs        подбор отсутствующих обложек треков VK (Яндекс Музыка -> Deezer -> iTunes)
   offline.rs       локальная офлайн-библиотека (аудио, обложки, атомарный index.json)
+  overrides.rs     гибкая подмена треков (внешние HTTPS-манифесты v1/v2, локальные файлы, VK-фолбэк)
   assets.rs        шрифты, иконки и словари из app.asar или с сайта
   save.rs, tags.rs скачивание треков (Яндекс и VK) и теги ID3/FLAC
   palette.rs       палитра «Моей волны»
@@ -103,6 +104,7 @@ gui/               связь Slint с ядром
   covers.rs        Slint-кэш обложек с вытеснением поверх data::images::Loader
   shell.rs         окно, масштаб, тема, glass, иконки, трей, медиапанель, обновления
   nav.rs           переходы между страницами и история
+  overrides_ui.rs  управление источниками замен и локальными подменами в настройках и меню
   player_ui.rs     синхронизация плеера, стемов, анализатора, очереди, EQ и скачивания
   fullscreen.rs    полноэкранный плеер, синхронный текст, управление смещением и адаптер к core::kinetic
   menus.rs         контекстные меню
@@ -127,6 +129,7 @@ android/rust/src/
   kinetic_bridge.rs   кадры и настройки yamusic_core::kinetic с aspect_ratio
   settings_bridge.rs  настройки, 10-полосный EQ (live + пресеты), проверка обновлений GitHub
   offline_bridge.rs   офлайн-библиотека, скачивание, воспроизведение offline:, экспорт в temp
+  overrides_bridge.rs настройки подмен, обновление манифестов и локальные замены файлов
   recognize_bridge.rs распознавание PCM 16 кГц (Shazam v5)
   bin/uniffi-bindgen.rs   генератор Kotlin-биндингов (под фичей bindgen)
 
@@ -134,7 +137,7 @@ android/app/src/main/java/io/github/adequateee/yamusicrusted/
   App.kt              инициализация ndk-context, ядра, Coil 3 (VkCoverLookupFetcher) и репозиториев
   MainActivity.kt     edge-to-edge Compose host, MediaController, тема/язык, deep link recognize
   core/               NativeBridge, KeystoreSecrets, PlayerRepository, CatalogRepository,
-                      SettingsRepository, OfflineRepository, SleepTimerManager, CoverImageLoader
+                      SettingsRepository, OfflineRepository, OverridesRepository, SleepTimerManager, CoverImageLoader
   media/              MusicLibraryService (Media3), RustPlayerAdapter, AudioFocusController, AutoBrowseTree
   offline/            DownloadWorker (WorkManager), MediaStoreExporter (Scoped Storage)
   audio/              MicRecorder (AudioRecord 16 кГц моно для распознавания)
@@ -148,5 +151,5 @@ android/app/src/main/java/io/github/adequateee/yamusicrusted/
                       ArtistScreen, HistoryScreen, OfflineScreen, RecognizeScreen, PageCommon
     components/       MiniPlayerBar, TrackRow, MediaCard, TrackContextSheet, QuickPlayerSheet, CoverArt
     auth/             AuthScreen (Яндекс Custom Tabs, VK QR/auth_url/OTP)
-    settings/         SettingsScreen, EqScreen
+    settings/         SettingsScreen, OverridesSettingsSection, EqScreen
 ```

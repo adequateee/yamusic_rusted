@@ -221,6 +221,11 @@ fn disk_worker(disk_queue: Queue, net_queue: Queue, on_done: OnDone) {
     loop {
         let (key, px, ask) = pop_queue(&disk_queue);
         let src = key.rsplit_once('#').map_or(key.as_str(), |(u, _)| u);
+        if let Some(path) = src.strip_prefix("file://") {
+            let img = std::fs::read(path).ok().and_then(|b| decode(&b, px));
+            on_done(key, img);
+            continue;
+        }
         if !src.starts_with(crate::data::covers::LOOKUP_PREFIX) {
             if let Some(bytes) = disk_read(src) {
                 if let Some(img) = decode(&bytes, px) {

@@ -26,6 +26,17 @@ pub(super) fn load_track(api: Option<&Api>, vk: Option<&crate::vk_api::VkApi>, t
             }
         }
     }
+    if let Some(path) = crate::data::overrides::resolve_local_audio(&t.id) {
+        match Buf::from_file(&path).and_then(|buf| {
+            let (reader, ctrl) = buf.controlled_reader();
+            let dec = Decoded::open(reader).map_err(|e| format!("не удалось декодировать: {e}"))?;
+            let label = format!("LOCAL {}", dec.codec_label().unwrap_or("AUDIO"));
+            Ok((buf, dec, ctrl, label))
+        }) {
+            Ok(audio) => return Ok(audio),
+            Err(e) => log(format!("трек {}: локальная подмена не открылась ({e})", t.id)),
+        }
+    }
     if crate::vk_api::is_vk_track(&t.id) {
         let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
         let (buf, bitrate_kbps, fallback_format) = vk.open_track(&t.id, t.duration_ms)?;
@@ -36,15 +47,69 @@ pub(super) fn load_track(api: Option<&Api>, vk: Option<&crate::vk_api::VkApi>, t
         let format = if kbps > 0 { format!("{codec} {kbps}") } else { codec.to_string() };
         return Ok((buf, dec, ctrl, format));
     }
-    let api = api.ok_or_else(|| "Войдите в Яндекс Музыку".to_string())?;
-    let link = api.stream_url(&t.id, quality)?;
-    if !link.expects_flac() {
-        return open_track(api, t, link);
+    if let Some((url, _)) = crate::data::overrides::resolve_remote_audio(&t.id) {
+        match open_remote_override(&url) {
+            Ok(audio) => return Ok(audio),
+            Err(e) => log(format!("трек {}: внешняя подмена не открылась ({e}), откат на Яндекс", t.id)),
+        }
     }
-    open_track(api, t, link).or_else(|e| {
-        log(format!("трек {}: FLAC не открылся ({e}), играет mp3", t.id));
-        open_track(api, t, api.mp3_url(&t.id, quality)?)
-    })
+    let yandex_res = match api {
+        Some(api) => {
+            let link = api.stream_url(&t.id, quality)?;
+            if !link.expects_flac() {
+                open_track(api, t, link)
+            } else {
+                open_track(api, t, link).or_else(|e| {
+                    log(format!("трек {}: FLAC не открылся ({e}), играет mp3", t.id));
+                    open_track(api, t, api.mp3_url(&t.id, quality)?)
+                })
+            }
+        }
+        None => Err("Войдите в Яндекс Музыку".to_string()),
+    };
+    match yandex_res {
+        Ok(audio) => Ok(audio),
+        Err(orig_err) => {
+            if crate::data::overrides::vk_fallback_enabled() {
+                if let Some(vk) = vk {
+                    if let Ok(audio) = try_vk_fallback(vk, t) {
+                        return Ok(audio);
+                    }
+                }
+            }
+            Err(orig_err)
+        }
+    }
+}
+
+fn open_remote_override(url: &str) -> Res<Audio> {
+    let first = crate::data::overrides::open_remote_stream(url, 0)?;
+    let reopen_url = url.to_string();
+    let buf = Buf::download(first, move |from| {
+        crate::data::overrides::open_remote_stream(&reopen_url, from)
+    })?;
+    let (reader, ctrl) = buf.controlled_reader();
+    let dec = Decoded::open(reader).map_err(|e| format!("не удалось декодировать: {e}"))?;
+    let label = format!("EXT {}", dec.codec_label().unwrap_or("AUDIO"));
+    Ok((buf, dec, ctrl, label))
+}
+
+fn try_vk_fallback(vk: &crate::vk_api::VkApi, t: &Track) -> Res<Audio> {
+    let query = format!("{} {}", t.artists, t.title);
+    let query = query.trim();
+    if query.is_empty() {
+        return Err("пустой поисковый запрос".into());
+    }
+    let candidates = vk.search_audios(query, 15)?;
+    let matched = crate::data::overrides::pick_vk_fallback_match(t, &candidates)
+        .ok_or_else(|| "совпадение в VK не найдено".to_string())?;
+    let (buf, bitrate_kbps, fallback_format) = vk.open_track(&matched.id, matched.duration_ms)?;
+    let (reader, ctrl) = buf.controlled_reader();
+    let dec = Decoded::open(reader).map_err(|e| format!("не удалось декодировать: {e}"))?;
+    let codec = dec.codec_label().unwrap_or(fallback_format);
+    let kbps = bitrate_kbps.load(std::sync::atomic::Ordering::Acquire);
+    let format = if kbps > 0 { format!("VK {codec} {kbps}") } else { format!("VK {codec}") };
+    Ok((buf, dec, ctrl, format))
 }
 
 fn open_track(api: &Api, t: &Track, link: StreamUrl) -> Res<Audio> {

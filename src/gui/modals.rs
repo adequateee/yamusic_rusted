@@ -1019,6 +1019,12 @@ impl Ctx {
             }
             "logout" => self.logout(),
             "vk-logout" => self.vk_logout(),
+            "overrides-enabled"
+            | "overrides-audio"
+            | "overrides-metadata"
+            | "overrides-albums"
+            | "overrides-local"
+            | "overrides-vk-fallback" => self.override_toggle(id),
             _ => {
                 if let Some(mode) = id.strip_prefix("theme:") {
                     if app.get_glass() {
