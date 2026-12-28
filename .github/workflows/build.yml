@@ -167,6 +167,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Зависимости для host uniffi-bindgen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
       - name: Ключ выпуска есть
         if: startsWith(github.ref, 'refs/tags/v')
         env:
