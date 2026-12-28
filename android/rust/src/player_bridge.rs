@@ -362,6 +362,7 @@ pub struct TrackDto {
     pub mood_hue: Option<f32>,
     pub mood_energy: Option<f32>,
     pub explicit: bool,
+    pub overridden: bool,
     pub is_vk: bool,
     pub color_rgb: Option<u32>,
 }
@@ -527,6 +528,7 @@ pub(crate) fn track_to_dto(t: &Track) -> TrackDto {
         mood_hue: t.mood.map(|m| m.hue),
         mood_energy: t.mood.map(|m| m.energy),
         explicit: t.explicit,
+        overridden: yamusic_core::data::overrides::is_track_overridden(&t.id),
         is_vk: vk_api::is_vk_track(&t.id),
         color_rgb: color_to_rgb(t.color),
     }
@@ -617,7 +619,13 @@ pub fn player_snapshot() -> PlayerSnapshot {
     remember_tracks(&s.upcoming);
     let liked = s.track.as_ref().is_some_and(|t| p.is_liked(&t.id));
     let disliked = s.disliked || s.track.as_ref().is_some_and(|t| p.is_disliked(&t.id));
-    let track = s.track.as_ref().map(track_to_dto);
+    let track = s.track.as_ref().map(|t| {
+        let mut dto = track_to_dto(t);
+        if !dto.is_vk && s.format.starts_with("VK ") {
+            dto.overridden = true;
+        }
+        dto
+    });
     let upcoming = s.upcoming.iter().map(track_to_dto).collect();
     let analysis = s.analysis.as_ref().map(analysis_to_dto);
 

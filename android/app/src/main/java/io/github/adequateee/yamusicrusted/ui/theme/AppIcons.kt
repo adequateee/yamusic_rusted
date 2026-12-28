@@ -334,4 +334,50 @@ object AppIcons {
             }
         }.build()
     }
+
+    /** Жест shaka (🤙) — отметка подменённого трека. */
+    val Shaka: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Shaka",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                stroke = White,
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(8.5f, 11.2f)
+                lineTo(4.6f, 7.3f)
+                curveTo(3.9f, 6.6f, 3.9f, 5.5f, 4.6f, 4.9f)
+                curveTo(5.3f, 4.2f, 6.3f, 4.2f, 7.0f, 4.9f)
+                lineTo(10.2f, 8.1f)
+                curveTo(10.6f, 7.1f, 12.1f, 7.2f, 12.4f, 8.2f)
+                curveTo(12.8f, 7.5f, 14.3f, 7.7f, 14.5f, 8.8f)
+                curveTo(15.0f, 8.2f, 16.3f, 8.7f, 16.4f, 9.7f)
+                lineTo(18.6f, 6.2f)
+                curveTo(19.1f, 5.4f, 20.1f, 5.2f, 20.9f, 5.7f)
+                curveTo(21.6f, 6.2f, 21.7f, 7.1f, 21.2f, 7.8f)
+                lineTo(17.8f, 14.8f)
+                curveTo(16.8f, 17.9f, 14.3f, 19.8f, 11.0f, 19.8f)
+                curveTo(7.5f, 19.8f, 5.2f, 17.4f, 5.2f, 14.1f)
+                curveTo(5.2f, 12.8f, 5.7f, 11.7f, 6.5f, 11.0f)
+            }
+            path(
+                stroke = White,
+                strokeLineWidth = 1.6f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(10.2f, 11.4f)
+                lineTo(10.2f, 13.6f)
+                moveTo(12.5f, 11.2f)
+                lineTo(12.5f, 13.4f)
+                moveTo(14.8f, 11.5f)
+                lineTo(14.8f, 13.6f)
+            }
+        }.build()
+    }
 }

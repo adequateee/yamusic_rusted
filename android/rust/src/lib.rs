@@ -157,7 +157,10 @@ pub fn init_app(
     DEVICE_SAMPLE_RATE.store(effective_rate, Ordering::Relaxed);
     yamusic_core::audio::output::set_device_rate(effective_rate);
 
-    let cfg = Config::load();
+    let mut cfg = Config::load();
+    if yamusic_core::data::overrides::upgrade_default_sources(&mut cfg) {
+        cfg.save();
+    }
     yamusic_core::data::overrides::init_from_config(&cfg);
     player_bridge::init_player(&cfg);
 

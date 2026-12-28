@@ -119,7 +119,30 @@ impl Api {
             similar: block("similar-artists"),
             release: self.get_raw(&format!("/artists/{id}/blocks/artist-release")).ok().and_then(|v| release_card(&v)),
         };
-        crate::data::overrides::apply_artist_insertions(id, &mut full);
+        let missing_tracks = crate::data::overrides::artist_insertion_track_ids(id, &full.popular);
+        let fetched_tracks: std::collections::HashMap<String, Track> = if missing_tracks.is_empty() {
+            Default::default()
+        } else {
+            self.tracks(&missing_tracks)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| (t.id.clone(), t))
+                .collect()
+        };
+        let missing_albums = crate::data::overrides::artist_insertion_album_ids(id, &full);
+        let fetched_albums: std::collections::HashMap<String, Album> = if missing_albums.is_empty() {
+            Default::default()
+        } else {
+            self.get("/albums", &[("album-ids", &missing_albums.join(","))])
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .into_iter()
+                .flatten()
+                .filter_map(|item| parse_album(&item))
+                .map(|a| (a.id.clone(), a))
+                .collect()
+        };
+        crate::data::overrides::apply_artist_insertions(id, &mut full, &fetched_tracks, &fetched_albums);
         Ok(full)
     }
 
@@ -210,7 +233,15 @@ impl Api {
     /// Все альбомы исполнителя: discography-albums, direct-albums или also-albums.
     pub fn artist_albums(&self, id: &str, path: &str) -> Res<Vec<Card>> {
         let v = self.get_raw(&format!("/artists/{id}/{path}?page=0&page-size=200&sort-by=year"))?;
-        Ok(v.get("albums").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_album).map(|a| album_card(&a)).collect()).unwrap_or_default())
+        let mut cards: Vec<Card> = v
+            .get("albums")
+            .and_then(|a| a.as_array())
+            .map(|a| a.iter().filter_map(parse_album).map(|a| album_card(&a)).collect())
+            .unwrap_or_default();
+        if matches!(path, "direct-albums" | "discography-albums") {
+            crate::data::overrides::merge_artist_albums(id, &mut cards);
+        }
+        Ok(cards)
     }
 
     pub fn label_albums(&self, id: &str, limit: usize, by_popularity: bool) -> Res<Vec<Card>> {
@@ -262,7 +293,23 @@ impl Api {
 
     pub fn search(&self, text: &str, kind: &str) -> Res<Search> {
         let v = self.get("/search", &[("text", text), ("type", kind), ("page", "0"), ("nocorrect", "false")])?;
-        Ok(parse_search(&v))
+        let mut res = parse_search(&v);
+        let need_covers = crate::data::overrides::merge_search(text, kind, &mut res);
+        for aid in need_covers {
+            if let Ok(info) = self.get_raw(&format!("/artists/{aid}/info")) {
+                if let Some(fetched_artist) = info.get("artist").and_then(parse_artist) {
+                    if let Some(slot) = res.artists.iter_mut().find(|a| a.id == aid) {
+                        if fetched_artist.cover.is_some() {
+                            slot.cover = fetched_artist.cover;
+                        }
+                        if slot.color.is_none() {
+                            slot.color = fetched_artist.color;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(res)
     }
 
     /// «Знакомое вам» у исполнителя: сначала треки из коллекции, потом слышанные в Моей волне.
@@ -280,20 +327,38 @@ impl Api {
     }
 
     pub fn artist_tracks(&self, id: &str) -> Res<Vec<Track>> {
-        collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))
+        let mut tracks = collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))?;
+        crate::data::overrides::merge_artist_tracks(id, &mut tracks);
+        Ok(tracks)
     }
 
     pub fn album(&self, id: &str) -> Res<(Album, Vec<Track>)> {
+        let hydrate = |existing: &[Track]| -> std::collections::HashMap<String, Track> {
+            let missing = crate::data::overrides::album_hydration_ids(id, existing);
+            if missing.is_empty() {
+                return Default::default();
+            }
+            self.tracks(&missing)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| (t.id.clone(), t))
+                .collect()
+        };
         let v = match self.get(&format!("/albums/{id}/with-tracks"), &[]) {
             Ok(v) => v,
-            Err(e) => return crate::data::overrides::build_override_album(id).ok_or(e),
+            Err(e) => {
+                let fetched = hydrate(&[]);
+                return crate::data::overrides::build_override_album(id, &fetched).ok_or(e);
+            }
         };
         let Some(mut album) = parse_album(&v) else {
-            return crate::data::overrides::build_override_album(id)
+            let fetched = hydrate(&[]);
+            return crate::data::overrides::build_override_album(id, &fetched)
                 .ok_or_else(|| "нет данных об альбоме".into());
         };
         let mut tracks = album_tracks(&v);
-        crate::data::overrides::merge_album_tracks(id, &mut album, &mut tracks);
+        let fetched = hydrate(&tracks);
+        crate::data::overrides::merge_album_tracks(id, &mut album, &mut tracks, &fetched);
         Ok((album, tracks))
     }
 

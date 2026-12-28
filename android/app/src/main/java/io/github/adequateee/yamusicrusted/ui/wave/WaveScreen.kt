@@ -572,6 +572,15 @@ fun WaveScreen(
                                                 contentColor = Color.White,
                                             )
                                         }
+                                        if (track.overridden) {
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Icon(
+                                                imageVector = AppIcons.Shaka,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.8f),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                     }
                                 }
 
@@ -704,6 +713,15 @@ fun WaveScreen(
                                                 text = "E",
                                                 backgroundColor = Color.White.copy(alpha = 0.22f),
                                                 contentColor = Color.White,
+                                            )
+                                        }
+                                        if (track?.overridden == true) {
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Icon(
+                                                imageVector = AppIcons.Shaka,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.8f),
+                                                modifier = Modifier.size(16.dp),
                                             )
                                         }
                                     }

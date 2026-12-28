@@ -1,7 +1,7 @@
 // Полноэкранный плеер: обложка, очередь и синхронный текст песни.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
+import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, OverrideMark, Label } from "widgets.slint";
 import { KineticLyrics } from "kinetic.slint";
 import { KineticSettingsPanel } from "kinetic_settings.slint";
 import { T, App, TrackItem } from "state.slint";
@@ -78,6 +78,7 @@ component QueueRow inherits Rectangle {
             changed has-hover => { root.text-hover = self.has-hover; }
         }
         if item.explicit: ExplicitMark { y: -1px; ink: #ffffff80; }
+        if item.overridden: OverrideMark { y: -1px; ink: #ffffff80; }
         Rectangle { horizontal-stretch: 1; }
     }
     artists := Label {
@@ -238,6 +239,7 @@ component Poster inherits Rectangle {
             color: #ffffff80;
         }
         if App.track-explicit: ExplicitMark { y: 0; size: 24px; ink: #ffffff80; }
+        if App.track-overridden: OverrideMark { y: 0; size: 24px; ink: #ffffff80; }
     }
     if App.artist-list.length > 0: ArtistLinks {
         y: 448px;
@@ -613,6 +615,7 @@ export component FullscreenPlayer inherits Rectangle {
                 duration: App.format-time(App.duration),
                 cover: App.cover,
                 explicit: App.track-explicit,
+                overridden: App.track-overridden,
                 available: true,
             };
             clicked => { App.play-pause(); }

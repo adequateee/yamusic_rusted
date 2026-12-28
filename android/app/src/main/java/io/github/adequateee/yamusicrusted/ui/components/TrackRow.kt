@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.adequateee.yamusicrusted.R
+import io.github.adequateee.yamusicrusted.ui.theme.AppIcons
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
 import uniffi.yamusic.TrackDto
 
@@ -120,6 +121,14 @@ fun TrackRow(
                         text = stringResource(R.string.player_explicit_badge),
                         backgroundColor = colors.surfaceVariant,
                         contentColor = colors.onSurfaceVariant,
+                    )
+                }
+                if (track.overridden) {
+                    Icon(
+                        imageVector = AppIcons.Shaka,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
                     )
                 }
                 if (track.isVk) {

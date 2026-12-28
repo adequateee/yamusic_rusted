@@ -136,6 +136,8 @@ pub struct Config {
     pub overrides_enabled: bool,
     /// Пользовательские HTTPS-ссылки на манифесты подмен (list_v2.json или flat list.json).
     pub override_sources: Vec<String>,
+    /// Версия миграции стандартных источников подмен (`0` -> добавляет `FKCENSOR_S3_URL` один раз).
+    pub override_sources_v: u8,
     /// Подменять аудиопоток из внешних источников.
     pub override_audio: bool,
     /// Подменять метаданные и обложки треков, альбомов и исполнителей.
@@ -357,7 +359,8 @@ impl Default for Config {
             lyrics_kinetic: false,
             kinetic: KineticConfig::default(),
             overrides_enabled: true,
-            override_sources: vec![crate::data::overrides::DEFAULT_SOURCE_URL.to_string()],
+            override_sources: crate::data::overrides::default_sources(),
+            override_sources_v: 0,
             override_audio: true,
             override_metadata: true,
             override_albums: true,

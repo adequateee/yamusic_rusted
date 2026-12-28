@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.adequateee.yamusicrusted.R
+import io.github.adequateee.yamusicrusted.ui.theme.AppIcons
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -208,6 +209,14 @@ fun MiniPlayerBar(
                             text = stringResource(R.string.player_explicit_badge),
                             backgroundColor = if (isDark) Color.White.copy(alpha = 0.12f) else colors.surfaceVariant,
                             contentColor = subtitleColor,
+                        )
+                    }
+                    if (track.overridden) {
+                        Icon(
+                            imageVector = AppIcons.Shaka,
+                            contentDescription = null,
+                            tint = subtitleColor,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                     if (track.isVk) {

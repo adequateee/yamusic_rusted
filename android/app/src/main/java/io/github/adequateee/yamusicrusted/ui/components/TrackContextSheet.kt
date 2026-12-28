@@ -56,6 +56,7 @@ import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.core.CatalogRepository
 import io.github.adequateee.yamusicrusted.core.OfflineRepository
 import io.github.adequateee.yamusicrusted.core.OverridesRepository
+import io.github.adequateee.yamusicrusted.ui.theme.AppIcons
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
@@ -177,6 +178,14 @@ fun TrackContextSheet(
                                 text = stringResource(R.string.player_explicit_badge),
                                 backgroundColor = colors.surfaceVariant,
                                 contentColor = colors.onSurfaceVariant,
+                            )
+                        }
+                        if (track.overridden) {
+                            Icon(
+                                imageVector = AppIcons.Shaka,
+                                contentDescription = null,
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                         if (track.isVk) {

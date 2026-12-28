@@ -1,7 +1,7 @@
 // Поиск: вкладки «Популярное» и «История», результаты по типам.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ScrollBar, Label, ExplicitMark, PillButton } from "widgets.slint";
+import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ScrollBar, Label, ExplicitMark, OverrideMark, PillButton } from "widgets.slint";
 import { T, App, ChartRow, PlaylistCardAction, PlaylistCardState, SearchHistoryRow } from "state.slint";
 import { TrackRow, BlockHeader, Tab, ChartLine } from "rows.slint";
 import { Shelf, CarouselArrow } from "shelf.slint";
@@ -68,6 +68,7 @@ component HistoryEntityRow inherits TouchArea {
             clicked => { root.open(); }
         }
         if item.track.explicit: ExplicitMark { y: -1px; }
+        if item.track.overridden: OverrideMark { y: -1px; }
         Rectangle { horizontal-stretch: 1; }
     }
     if item.subtitle != "": Label {

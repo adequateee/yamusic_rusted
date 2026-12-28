@@ -242,7 +242,10 @@ object OverridesRepository {
 
     private fun defaultSettings() = OverrideSettingsDto(
         enabled = true,
-        sources = listOf("https://raw.githubusercontent.com/Hazzz895/FckCensorData/main/list_v2.json"),
+        sources = listOf(
+            "https://s3.spb.sprinthost.ru/s3-1030490/list_v2.json",
+            "https://raw.githubusercontent.com/Hazzz895/FckCensorData/main/list_v2.json",
+        ),
         audio = true,
         metadata = true,
         albums = true,

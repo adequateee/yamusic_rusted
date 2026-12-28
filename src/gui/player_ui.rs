@@ -203,6 +203,9 @@ impl Ctx {
             app.set_artists_longest(longest.into());
             app.set_track_version(t.version.clone().into());
             app.set_track_explicit(t.explicit);
+            let is_overridden = yamusic_core::data::overrides::is_track_overridden(&t.id)
+                || (!crate::vk_api::is_vk_track(&t.id) && s.format.starts_with("VK "));
+            app.set_track_overridden(is_overridden);
             app.set_has_lyrics(t.lyrics);
             if !t.lyrics && !t.is_nonmusic() {
                 if let Some(net) = self.st.borrow().net.clone() {

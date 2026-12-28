@@ -653,8 +653,23 @@ pub(super) fn playlist_remove_index(list: &Value, track: &Track) -> Res<usize> {
     Ok(slot.index)
 }
 
-pub fn parse_track(v: &Value) -> Option<Track> {
-    let id = s(v.get("id"))?;
+pub fn parse_track(raw: &Value) -> Option<Track> {
+    let fallback_id = s(raw.get("id"));
+    let v = match raw.get("substituted").filter(|x| x.is_object()) {
+        Some(sub) => {
+            let sub_id = s(sub.get("id")).or_else(|| fallback_id.clone());
+            if sub_id
+                .as_deref()
+                .is_some_and(crate::data::overrides::should_unwrap_substituted)
+            {
+                sub
+            } else {
+                raw
+            }
+        }
+        None => raw,
+    };
+    let id = s(v.get("id")).or(fallback_id)?;
     let raw_unavailable = v.get("available").and_then(|x| x.as_bool()) == Some(false);
     if raw_unavailable && !crate::data::overrides::should_keep_unavailable(&id) {
         return None;

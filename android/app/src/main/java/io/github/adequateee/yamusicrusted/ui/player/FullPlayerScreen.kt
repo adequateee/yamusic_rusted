@@ -524,6 +524,14 @@ fun FullPlayerScreen(
                                 contentColor = Color.White.copy(alpha = 0.9f),
                             )
                         }
+                        if (track.overridden) {
+                            Icon(
+                                imageVector = AppIcons.Shaka,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         if (formatLabel.isNotBlank()) {
                             CompactBadge(
                                 text = formatLabel,

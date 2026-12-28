@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.core.PlayerRepository
+import io.github.adequateee.yamusicrusted.ui.theme.AppIcons
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -271,6 +272,14 @@ fun QuickPlayerSheet(
                                     text = stringResource(R.string.player_explicit_badge),
                                     backgroundColor = colors.surfaceVariant,
                                     contentColor = colors.onSurfaceVariant,
+                                )
+                            }
+                            if (track.overridden) {
+                                Icon(
+                                    imageVector = AppIcons.Shaka,
+                                    contentDescription = null,
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                             if (snapshot.format.isNotBlank()) {

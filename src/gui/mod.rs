@@ -252,6 +252,7 @@ impl Ctx {
             duration: mm_ss(t.duration_ms).into(),
             cover: Image::default(),
             explicit: t.explicit,
+            overridden: yamusic_core::data::overrides::is_track_overridden(&t.id),
             best: t.best,
             available: true,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
@@ -317,7 +318,10 @@ impl Ctx {
 }
 
 pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
-    let cfg = Config::load();
+    let mut cfg = Config::load();
+    if yamusic_core::data::overrides::upgrade_default_sources(&mut cfg) {
+        cfg.save();
+    }
     yamusic_core::data::overrides::init_from_config(&cfg);
     crate::api::set_lang(&cfg.lang);
     crate::i18n::set_lang(&cfg.lang);
@@ -346,6 +350,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     }
     if let Ok(vk_mix) = slint::Image::load_from_svg_data(NAV_VK_MIX_SVG.as_bytes()) {
         ui.global::<Icons>().set_nav_vk_mix(vk_mix);
+    }
+    if let Ok(shaka) = slint::Image::load_from_svg_data(SHAKA_SVG.as_bytes()) {
+        ui.global::<Icons>().set_shaka(shaka);
     }
     crate::update::ENABLED.store(cfg.check_updates, Ordering::Relaxed);
     start_updates(&ui);
@@ -1323,6 +1330,11 @@ fn download_cancellation_belongs_to_the_selected_list() {
     assert!(likes.stop_for("10", Some("likes")).is_some());
 }
 
+const SHAKA_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <path d="M8.5 11.2 L4.6 7.3 C3.9 6.6 3.9 5.5 4.6 4.9 C5.3 4.2 6.3 4.2 7.0 4.9 L10.2 8.1 C10.6 7.1 12.1 7.2 12.4 8.2 C12.8 7.5 14.3 7.7 14.5 8.8 C15.0 8.2 16.3 8.7 16.4 9.7 L18.6 6.2 C19.1 5.4 20.1 5.2 20.9 5.7 C21.6 6.2 21.7 7.1 21.2 7.8 L17.8 14.8 C16.8 17.9 14.3 19.8 11.0 19.8 C7.5 19.8 5.2 17.4 5.2 14.1 C5.2 12.8 5.7 11.7 6.5 11.0" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M10.2 11.4 L10.2 13.6 M12.5 11.2 L12.5 13.4 M14.8 11.5 L14.8 13.6" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>
+</svg>"##;
+
 #[cfg(test)]
 #[test]
 fn vk_logo_svg_loads() {
@@ -1330,6 +1342,8 @@ fn vk_logo_svg_loads() {
     assert_eq!((img.size().width, img.size().height), (48, 48));
     let mix = slint::Image::load_from_svg_data(NAV_VK_MIX_SVG.as_bytes()).expect("valid VK Mix SVG");
     assert_eq!((mix.size().width, mix.size().height), (24, 24));
+    let shaka = slint::Image::load_from_svg_data(SHAKA_SVG.as_bytes()).expect("valid Shaka SVG");
+    assert_eq!((shaka.size().width, shaka.size().height), (24, 24));
 }
 
 #[cfg(test)]

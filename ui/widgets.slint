@@ -57,6 +57,7 @@ export global Icons {
     in property <image> pin;
     in property <image> trailer;
     in property <image> explicit;
+    in property <image> shaka;
     in property <image> plus-badge;
     in property <image> add;
     in property <image> note;
@@ -421,6 +422,21 @@ export component ArtistLinks inherits Rectangle {
             animate color { duration: App.motion ? Theme.duration-transition : 0ms; }
             clicked => { root.clicked(i); }
         }
+    }
+}
+
+// Значок «🤙» у подменённого трека (локального, из манифеста или VK-фолбэка).
+export component OverrideMark inherits Rectangle {
+    in property <brush> ink: Theme.controls-color-primary-text-enabled;
+    in property <length> size: 18px;
+    width: size;
+    height: size;
+    Image {
+        width: root.size;
+        height: root.size;
+        source: Icons.shaka;
+        colorize: root.ink;
+        image-fit: contain;
     }
 }
 
