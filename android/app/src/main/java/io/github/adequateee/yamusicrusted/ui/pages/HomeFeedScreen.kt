@@ -220,21 +220,40 @@ private fun HomeSectionBlock(
     )
 
     if (isQuickRow && section.cards.isNotEmpty()) {
-        // Компактные горизонтальные плашки сверху (без огромных квадратов и лишнего заголовка)
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            itemsIndexed(
-                items = section.cards,
-                key = { i, c -> "${i}_${c.target}_${c.title}" },
-            ) { _, card ->
-                CompactQuickTile(
-                    card = card,
-                    isDark = isDark,
-                    onClick = { if (card.target.isNotBlank()) onOpenTarget(card.target) },
-                )
+        // Компактные горизонтальные плашки сверху — 2 карточки ровно помещаются в ширину экрана
+        if (section.cards.size <= 2) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                section.cards.forEach { card ->
+                    CompactQuickTile(
+                        card = card,
+                        isDark = isDark,
+                        onClick = { if (card.target.isNotBlank()) onOpenTarget(card.target) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        } else {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                itemsIndexed(
+                    items = section.cards,
+                    key = { i, c -> "${i}_${c.target}_${c.title}" },
+                ) { _, card ->
+                    CompactQuickTile(
+                        card = card,
+                        isDark = isDark,
+                        onClick = { if (card.target.isNotBlank()) onOpenTarget(card.target) },
+                        modifier = Modifier.width(190.dp),
+                    )
+                }
             }
         }
         return
@@ -359,12 +378,12 @@ private fun CompactQuickTile(
     card: CardDto,
     isDark: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val bg = if (isDark) Color(0xFF141418) else Color(0xFFF3F2EE)
     val coverUrl = card.coverUrl?.takeIf { it.isNotBlank() } ?: card.secondaryCoverUrl
     Row(
-        modifier = Modifier
-            .width(196.dp)
+        modifier = modifier
             .height(58.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
@@ -414,10 +433,18 @@ private fun WaveBannerCard(
 
     Box(
         modifier = Modifier
-            .width(264.dp)
-            .height(68.dp)
+            .width(228.dp)
+            .height(66.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Brush.horizontalGradient(listOf(bg1, bg2)))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        bg1.copy(alpha = 0.96f),
+                        bg2.copy(alpha = 0.72f),
+                        bg1.copy(alpha = 0.88f),
+                    ),
+                ),
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -431,7 +458,19 @@ private fun WaveBannerCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f)),
+                    .background(Color.Black.copy(alpha = 0.24f)),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            0f to Color.White.copy(alpha = 0.14f),
+                            0.5f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.18f),
+                        ),
+                    ),
             )
         }
         Column(

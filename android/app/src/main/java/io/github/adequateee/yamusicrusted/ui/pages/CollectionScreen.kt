@@ -355,6 +355,8 @@ fun CollectionScreen(
                                                 CoverArt(
                                                     coverUrl = artist.coverUrl,
                                                     contentDescription = artist.title,
+                                                    isArtist = true,
+                                                    placeholderIconSize = 44.dp,
                                                     modifier = Modifier
                                                         .size(116.dp)
                                                         .clip(CircleShape),

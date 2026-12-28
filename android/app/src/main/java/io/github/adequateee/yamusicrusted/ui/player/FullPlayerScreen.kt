@@ -797,7 +797,7 @@ fun FullPlayerScreen(
                 val artistId = extras?.artistId
                 if (!artistId.isNullOrBlank() && !extras?.artistName.isNullOrBlank()) {
                     val listenersText = extras?.artistListeners?.let { count ->
-                        val formatted = NumberFormat.getIntegerInstance(Locale.getDefault()).format(count)
+                        val formatted = NumberFormat.getIntegerInstance(Locale.getDefault()).format(count.toLong())
                         if (isRu) "$formatted за месяц" else "$formatted monthly"
                     }
                     Box(

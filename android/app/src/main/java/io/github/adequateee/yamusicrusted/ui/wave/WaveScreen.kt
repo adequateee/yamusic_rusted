@@ -442,7 +442,7 @@ fun WaveScreen(
                             .weight(1f)
                             .height(58.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(Color.White.copy(alpha = 0.16f))
                             .clickable(enabled = track != null, onClick = onOpenPlayer),
                     ) {
                         if (progress > 0f && track != null) {
@@ -450,7 +450,7 @@ fun WaveScreen(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(progress)
-                                    .background(Color.White.copy(alpha = 0.14f)),
+                                    .background(Color.White.copy(alpha = 0.18f)),
                             )
                         }
                         Row(
@@ -992,24 +992,23 @@ private fun WheelItemAuraCard(
         return
     }
 
-    // Artist or mood/activity/genre item: frameless radial aura dome fading into #000000
+    // Artist or mood/activity/genre item: frameless radial aura dome fading cleanly to transparent
     Box(
         modifier = Modifier
-            .width(126.dp)
-            .height(136.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .width(124.dp)
+            .height(138.dp)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.TopCenter,
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(126.dp)
-                .align(Alignment.BottomCenter)
+                .size(124.dp)
+                .align(Alignment.Center)
                 .background(
                     Brush.radialGradient(
                         0f to glowColor.copy(alpha = 0.56f),
-                        0.58f to glowColor.copy(alpha = 0.22f),
+                        0.48f to glowColor.copy(alpha = 0.24f),
+                        0.82f to glowColor.copy(alpha = 0.04f),
                         1f to Color.Transparent,
                     ),
                 ),
@@ -1018,13 +1017,13 @@ private fun WheelItemAuraCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top,
         ) {
             Box(
                 modifier = Modifier
-                    .size(if (item.round) 68.dp else 62.dp)
+                    .size(66.dp)
                     .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
