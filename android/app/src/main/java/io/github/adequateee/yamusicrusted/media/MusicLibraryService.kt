@@ -56,6 +56,7 @@ class MusicLibraryService : MediaLibraryService() {
 
     private var lastLayoutLiked: Boolean? = null
     private var lastLayoutDisliked: Boolean? = null
+    private var wasActivelyPlaying = false
 
     private val sessionCallback = object : MediaLibrarySession.Callback {
         override fun onConnect(
@@ -318,8 +319,20 @@ class MusicLibraryService : MediaLibraryService() {
     }
 
     private fun onSnapshotUpdated(snapshot: PlayerSnapshot?) {
-        val keepAwake = snapshot != null && (snapshot.playing || snapshot.loading) && !snapshot.paused
-        if (keepAwake) {
+        val activeLocal = snapshot != null && (snapshot.playing || snapshot.loading) && !snapshot.paused
+        if (::audioFocusController.isInitialized) {
+            if (activeLocal && !audioFocusController.hasAudioFocus()) {
+                val granted = audioFocusController.requestFocus()
+                if (!granted) {
+                    PlayerRepository.pause()
+                }
+            } else if (!activeLocal && wasActivelyPlaying && !audioFocusController.willResumeOnFocusGain()) {
+                audioFocusController.abandonFocus()
+            }
+        }
+        wasActivelyPlaying = activeLocal
+
+        if (activeLocal) {
             acquireLocks()
         } else {
             releaseLocks()

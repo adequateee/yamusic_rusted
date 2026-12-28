@@ -24,14 +24,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -82,6 +74,7 @@ import io.github.adequateee.yamusicrusted.ui.pages.TrackListSource
 import io.github.adequateee.yamusicrusted.ui.player.FullPlayerScreen
 import io.github.adequateee.yamusicrusted.ui.settings.EqScreen
 import io.github.adequateee.yamusicrusted.ui.settings.SettingsScreen
+import io.github.adequateee.yamusicrusted.ui.theme.AppIcons
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
 import io.github.adequateee.yamusicrusted.ui.wave.WaveScreen
 import uniffi.yamusic.AuthState
@@ -125,10 +118,10 @@ private data class RootTab(
 )
 
 private val RootTabs = listOf(
-    RootTab(Routes.WAVE, R.string.nav_wave, Icons.Rounded.AutoAwesome, Icons.Rounded.AutoAwesome),
-    RootTab(Routes.HOME, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home),
-    RootTab(Routes.SEARCH, R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search),
-    RootTab(Routes.COLLECTION, R.string.nav_collection, Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
+    RootTab(Routes.WAVE, R.string.nav_wave, AppIcons.WaveStarburst, AppIcons.WaveStarburst),
+    RootTab(Routes.HOME, R.string.nav_home, AppIcons.HomeNoteFilled, AppIcons.HomeNoteOutlined),
+    RootTab(Routes.SEARCH, R.string.nav_search, AppIcons.SearchLensFilled, AppIcons.SearchLensOutlined),
+    RootTab(Routes.COLLECTION, R.string.nav_collection, AppIcons.CollectionHeartTrayFilled, AppIcons.CollectionHeartTrayOutlined),
 )
 
 private fun encodeRouteArg(value: String): String = Uri.encode(value)

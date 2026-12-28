@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
@@ -79,6 +81,8 @@ fun LyricsView(
     playing: Boolean,
     coverAccent: Color,
     modifier: Modifier = Modifier,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
 ) {
     val isRu = remember { Locale.getDefault().language == "ru" }
 
@@ -177,29 +181,59 @@ fun LyricsView(
                 }
             }
 
-            if (kineticMode) {
-                IconButton(
-                    onClick = { showKineticSettings = true },
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.30f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = if (isRu) "Настройки кинетики" else "Kinetic settings",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (kineticMode) {
+                    IconButton(
+                        onClick = { showKineticSettings = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.30f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = if (isRu) "Настройки кинетики" else "Kinetic settings",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else if (isSynced) {
+                    Text(
+                        text = formatOffsetLabel(timingOffsetSec),
+                        color = if (abs(timingOffsetSec) > 0.01f) YaMusicColors.YandexYellow else Color.White.copy(alpha = 0.55f),
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-            } else if (isSynced) {
-                Text(
-                    text = formatOffsetLabel(timingOffsetSec),
-                    color = if (abs(timingOffsetSec) > 0.01f) YaMusicColors.YandexYellow else Color.White.copy(alpha = 0.55f),
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                )
+
+                if (onToggleFullscreen != null) {
+                    IconButton(
+                        onClick = onToggleFullscreen,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.36f)),
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) {
+                                Icons.Rounded.CloseFullscreen
+                            } else {
+                                Icons.Rounded.OpenInFull
+                            },
+                            contentDescription = if (isFullscreen) {
+                                if (isRu) "Свернуть текст" else "Collapse lyrics"
+                            } else {
+                                if (isRu) "На весь экран" else "Expand lyrics"
+                            },
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
 

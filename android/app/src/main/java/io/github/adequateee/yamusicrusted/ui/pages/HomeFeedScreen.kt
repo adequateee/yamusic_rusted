@@ -384,26 +384,26 @@ private fun CompactQuickTile(
     val coverUrl = card.coverUrl?.takeIf { it.isNotBlank() } ?: card.secondaryCoverUrl
     Row(
         modifier = modifier
-            .height(58.dp)
+            .height(56.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         CoverArt(
             coverUrl = coverUrl,
             contentDescription = card.title,
             modifier = Modifier
-                .size(44.dp)
+                .size(40.dp)
                 .clip(RoundedCornerShape(10.dp)),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = card.title,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

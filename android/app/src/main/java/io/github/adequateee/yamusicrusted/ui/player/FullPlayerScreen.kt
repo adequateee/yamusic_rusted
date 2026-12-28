@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
-import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -43,7 +42,6 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.NightlightRound
-import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -52,8 +50,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -103,6 +99,7 @@ import io.github.adequateee.yamusicrusted.ui.components.displayTitle
 import io.github.adequateee.yamusicrusted.ui.components.formatSeconds
 import io.github.adequateee.yamusicrusted.ui.components.rgbToColor
 import io.github.adequateee.yamusicrusted.ui.components.shareUrlIntent
+import io.github.adequateee.yamusicrusted.ui.theme.AppIcons
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
 import java.text.NumberFormat
 import java.util.Locale
@@ -380,24 +377,10 @@ fun FullPlayerScreen(
                                     posSec = shownPosSec,
                                     playing = isPlaying && !isLoading,
                                     coverAccent = coverColor,
+                                    isFullscreen = false,
+                                    onToggleFullscreen = { lyricsFullscreen = true },
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                                IconButton(
-                                    onClick = { lyricsFullscreen = true },
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(6.dp)
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.45f)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OpenInFull,
-                                        contentDescription = if (isRu) "На весь экран" else "Expand lyrics",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
                             }
                         } else {
                             Box(
@@ -611,7 +594,7 @@ fun FullPlayerScreen(
                             enabled = !controllingRemote,
                         ) {
                             Icon(
-                                imageVector = if (disliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+                                imageVector = if (disliked) AppIcons.HeartDislikeFilled else AppIcons.HeartDislikeOutlined,
                                 contentDescription = if (isRu) "Не нравится" else "Dislike",
                                 tint = when {
                                     controllingRemote -> Color.White.copy(alpha = 0.25f)
@@ -817,6 +800,7 @@ fun FullPlayerScreen(
                                 model = coverUrl,
                                 contentDescription = extras?.artistName,
                                 contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1009,7 +993,25 @@ fun FullPlayerScreen(
             }
         }
 
-        // Полноэкранный текст / Кинетический режим по кнопке ⤢
+        // Мягкое затемнение под статус-баром при прокрутке вниз
+        if (scrollState.value > 24 && !lyricsFullscreen) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.92f),
+                            0.72f to Color.Black.copy(alpha = 0.72f),
+                            1f to Color.Transparent,
+                        ),
+                    )
+                    .statusBarsPadding()
+                    .height(14.dp),
+            )
+        }
+
+        // Полноэкранный текст / Кинетический режим по кнопке разворота
         if (lyricsFullscreen) {
             Box(
                 modifier = Modifier
@@ -1023,24 +1025,10 @@ fun FullPlayerScreen(
                     posSec = shownPosSec,
                     playing = isPlaying && !isLoading,
                     coverAccent = coverColor,
+                    isFullscreen = true,
+                    onToggleFullscreen = { lyricsFullscreen = false },
                     modifier = Modifier.fillMaxSize(),
                 )
-                IconButton(
-                    onClick = { lyricsFullscreen = false },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CloseFullscreen,
-                        contentDescription = if (isRu) "Свернуть текст" else "Collapse lyrics",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
             }
         }
     }
@@ -1080,7 +1068,7 @@ private fun SlimSeekBar(
     var barWidthPx by remember { mutableFloatStateOf(1f) }
     var lastDragSec by remember { mutableFloatStateOf(valueSec) }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(26.dp)
@@ -1111,6 +1099,8 @@ private fun SlimSeekBar(
             },
         contentAlignment = Alignment.CenterStart,
     ) {
+        val thumbSize = 12.dp
+        val travelDp = (maxWidth - thumbSize).coerceAtLeast(0.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1127,17 +1117,13 @@ private fun SlimSeekBar(
         }
         Box(
             modifier = Modifier
-                .fillMaxWidth(frac)
-                .height(12.dp),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(accentColor),
-            )
-        }
+                .graphicsLayer {
+                    translationX = (travelDp * frac).toPx()
+                }
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(accentColor),
+        )
     }
 }
 

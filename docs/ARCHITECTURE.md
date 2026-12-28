@@ -140,7 +140,7 @@ android/app/src/main/java/io/github/adequateee/yamusicrusted/
   audio/              MicRecorder (AudioRecord 16 кГц моно для распознавания)
   widget/             PlayerGlanceWidget (4x1/4x2), WaveQuickGlanceWidget (2x2), ActionCallbacks, WidgetUpdater
   ui/
-    theme/            YaMusicTheme (токены), WaveBackground (AGSL RuntimeShader + Canvas fallback)
+    theme/            YaMusicTheme (токены), AppIcons (векторные иконки бара и дизлайка), WaveBackground (AGSL RuntimeShader + Canvas fallback)
     navigation/       AppNavHost (NavigationBar / NavigationRail, полноэкранный оверлей плеера)
     wave/             WaveScreen, WaveSettingsSheet
     player/           FullPlayerScreen, MicroClipBackground (Media3 ExoPlayer), QueueSheet, LyricsView, KineticCanvas, KineticSettingsSheet, PlayerSheets

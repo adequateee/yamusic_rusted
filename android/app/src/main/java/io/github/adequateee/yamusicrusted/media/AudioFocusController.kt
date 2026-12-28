@@ -38,12 +38,14 @@ class AudioFocusController(
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS -> {
+                hasFocus = false
                 resumeOnFocusGain = false
                 PlayerRepository.pause()
                 abandonFocus()
             }
 
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasFocus = false
                 if (isPlayingProvider()) {
                     resumeOnFocusGain = true
                     PlayerRepository.pause()
@@ -137,8 +139,13 @@ class AudioFocusController(
         syncSystemVolume()
     }
 
+    fun hasAudioFocus(): Boolean = hasFocus
+
+    fun willResumeOnFocusGain(): Boolean = resumeOnFocusGain
+
     fun requestFocus(): Boolean {
         if (released.get()) return false
+        if (hasFocus) return true
         return try {
             val result = audioManager.requestAudioFocus(focusRequest)
             val granted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
