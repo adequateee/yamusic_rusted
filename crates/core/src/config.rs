@@ -132,7 +132,7 @@ pub struct Config {
     pub lyrics_kinetic: bool,
     /// Настройки кинетических текстов (композиции, переходы, камера, шрифты, реакция на бас, FPS).
     pub kinetic: KineticConfig,
-    /// Глобальный переключатель подмены треков и внешних источников (выключено по умолчанию).
+    /// Глобальный переключатель подмены треков и внешних источников (включено по умолчанию).
     pub overrides_enabled: bool,
     /// Пользовательские HTTPS-ссылки на манифесты подмен (list_v2.json или flat list.json).
     pub override_sources: Vec<String>,
@@ -356,8 +356,8 @@ impl Default for Config {
             cover_disk_cache: true,
             lyrics_kinetic: false,
             kinetic: KineticConfig::default(),
-            overrides_enabled: false,
-            override_sources: Vec::new(),
+            overrides_enabled: true,
+            override_sources: vec![crate::data::overrides::DEFAULT_SOURCE_URL.to_string()],
             override_audio: true,
             override_metadata: true,
             override_albums: true,

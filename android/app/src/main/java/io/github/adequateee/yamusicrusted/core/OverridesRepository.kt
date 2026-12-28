@@ -64,9 +64,10 @@ object OverridesRepository {
         scope.launch {
             try {
                 saveOverrideSettings(next)
+                val saved = getOverrideSettings()
+                _settings.value = saved
                 _status.value = getOverrideStatus()
-                val shouldAutoSync = !prev.enabled && next.enabled &&
-                    next.sources.isNotEmpty() && _status.value.sourcesLoaded == 0u
+                val shouldAutoSync = !prev.enabled && saved.enabled && saved.sources.isNotEmpty()
                 if (shouldAutoSync) {
                     refreshNowInternal()
                 }
@@ -240,8 +241,8 @@ object OverridesRepository {
     private val ALLOWED_EXTENSIONS = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav")
 
     private fun defaultSettings() = OverrideSettingsDto(
-        enabled = false,
-        sources = emptyList(),
+        enabled = true,
+        sources = listOf("https://raw.githubusercontent.com/Hazzz895/FckCensorData/main/list_v2.json"),
         audio = true,
         metadata = true,
         albums = true,

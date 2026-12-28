@@ -79,6 +79,7 @@ pub fn get_override_settings() -> OverrideSettingsDto {
 #[uniffi::export]
 pub fn save_override_settings(settings: OverrideSettingsDto) {
     let mut cfg = Config::load();
+    let was_enabled = cfg.overrides_enabled;
     let mut safe_sources = Vec::new();
     for raw in settings.sources {
         if let Some(valid) = overrides::validate_https_url(&raw) {
@@ -94,6 +95,9 @@ pub fn save_override_settings(settings: OverrideSettingsDto) {
     cfg.override_albums = settings.albums;
     cfg.override_local = settings.local;
     cfg.override_vk_fallback = settings.vk_fallback;
+    if !was_enabled && cfg.overrides_enabled {
+        overrides::ensure_default_source(&mut cfg);
+    }
     cfg.save();
     overrides::apply_config(&cfg);
 }

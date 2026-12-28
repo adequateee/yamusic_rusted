@@ -1,8 +1,8 @@
 //! Гибкая система подмены треков и внешних источников манифестов.
 //!
 //! Поддерживает форматы v2 (`{ "sources": [...] }`) и плоский v1 (`{ "<track_id>": "https://..." }`),
-//! а также локальные замены аудиофайлов пользователем. Встроенных сторонних URL в коде нет:
-//! все источники задаёт пользователь, а по умолчанию подсистема выключена.
+//! а также локальные замены аудиофайлов пользователем. По умолчанию включён стандартный источник
+//! `DEFAULT_SOURCE_URL`, который можно отключить или заменить в настройках.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read as _, Write as _};
@@ -24,6 +24,20 @@ const CACHE_FILE: &str = "overrides-cache.json";
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_ALIAS_HOPS: usize = 8;
 
+/// Стандартный внешний источник манифеста, подставляемый при включении подмен, если список пуст.
+pub const DEFAULT_SOURCE_URL: &str =
+    "https://raw.githubusercontent.com/Hazzz895/FckCensorData/main/list_v2.json";
+
+/// Если подмены включены и список источников пуст, добавляет `DEFAULT_SOURCE_URL`.
+pub fn ensure_default_source(cfg: &mut Config) -> bool {
+    if cfg.overrides_enabled && cfg.override_sources.is_empty() {
+        cfg.override_sources.push(DEFAULT_SOURCE_URL.to_string());
+        true
+    } else {
+        false
+    }
+}
+
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static SYNC_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static REGISTRY: OnceLock<RwLock<Registry>> = OnceLock::new();
@@ -43,7 +57,7 @@ pub struct OverrideFlags {
 impl Default for OverrideFlags {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             audio: true,
             metadata: true,
             albums: true,
@@ -113,7 +127,7 @@ struct AlbumTrackEntry {
     cover_uri: Option<String>,
     duration_ms: Option<u64>,
     volume: usize,
-    insertion_index: Option<usize>,
+    insertion_index: Option<i64>,
     audio_source_id: Option<String>,
 }
 
@@ -136,8 +150,8 @@ struct ArtistMetaOverride {
 
 #[derive(Clone, Debug, Default)]
 struct ArtistInsertions {
-    tracks: Vec<(Option<usize>, String)>,
-    albums: Vec<(Option<usize>, String)>,
+    tracks: Vec<(Option<i64>, String)>,
+    albums: Vec<(Option<i64>, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -230,6 +244,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Проверяет, что строка является безопасной `https://` ссылкой без учётных данных.
+/// Веб-ссылки GitHub (`.../blob/...` и `.../raw/...`) автоматически преобразуются в `raw.githubusercontent.com`.
 pub fn validate_https_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
@@ -245,7 +260,43 @@ pub fn validate_https_url(raw: &str) -> Option<String> {
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return None;
     }
+    if parsed.host_str() == Some("github.com") {
+        if let Some(raw_url) = rewrite_github_raw_url(&parsed) {
+            return Some(raw_url);
+        }
+    }
     Some(parsed.to_string())
+}
+
+fn rewrite_github_raw_url(parsed: &Url) -> Option<String> {
+    let segments: Vec<&str> = parsed.path_segments()?.collect();
+    if segments.len() < 5 {
+        return None;
+    }
+    let owner = segments[0];
+    let repo = segments[1];
+    let kind = segments[2];
+    let rest = &segments[3..];
+    if !matches!(kind, "blob" | "raw") || owner.is_empty() || repo.is_empty() || rest.is_empty() {
+        return None;
+    }
+    if segments.iter().any(|s| s.is_empty() || *s == "." || *s == "..") {
+        return None;
+    }
+    let candidate = format!("https://raw.githubusercontent.com/{owner}/{repo}/{}", rest.join("/"));
+    Url::parse(&candidate).ok().map(|u| u.to_string())
+}
+
+fn resolve_insert_pos(len: usize, idx: Option<i64>) -> usize {
+    match idx {
+        None => len,
+        Some(i) if i >= 0 => usize::try_from(i).map_or(len, |u| u.min(len)),
+        Some(i) => {
+            let back = (-i128::from(i)).saturating_sub(1);
+            let back = usize::try_from(back).unwrap_or(usize::MAX);
+            len.saturating_sub(back)
+        }
+    }
 }
 
 fn normalize_source_list(sources: &[String]) -> Vec<String> {
@@ -372,6 +423,30 @@ fn parse_v2_source(src: &Value, out: &mut ParsedIndex) {
     if let Some(storages) = src.get("tracksStorages").and_then(Value::as_array) {
         for storage in storages {
             let template = storage.get("urlTemplate").and_then(Value::as_str);
+            if let Some(track_ids) = storage.get("trackIds").and_then(Value::as_array) {
+                for item in track_ids {
+                    let (id, duration_ms) = match item {
+                        Value::Number(n) => (Some(n.to_string()), None),
+                        Value::String(s) => {
+                            let t = s.trim();
+                            ((!t.is_empty()).then(|| t.to_string()), None)
+                        }
+                        Value::Object(obj) => (
+                            json_string(obj.get("id")),
+                            obj.get("durationMs").and_then(Value::as_u64),
+                        ),
+                        _ => (None, None),
+                    };
+                    let Some(id) = id else {
+                        continue;
+                    };
+                    if let Some(url) = normalize_template_url(template, &id) {
+                        out.audio
+                            .entry(id)
+                            .or_insert(RemoteAudioEntry { url, duration_ms });
+                    }
+                }
+            }
             if let Some(tracks_obj) = storage.get("tracks").and_then(Value::as_object) {
                 for (track_id, val) in tracks_obj {
                     let id = track_id.trim();
@@ -463,7 +538,7 @@ fn parse_v2_source(src: &Value, out: &mut ParsedIndex) {
             if let Some(items) = val.get("tracks").and_then(Value::as_array) {
                 for item in items {
                     if let Some(rid) = json_string(item.get("releaseId")) {
-                        let idx = item.get("index").and_then(Value::as_u64).map(|n| n as usize);
+                        let idx = item.get("index").and_then(Value::as_i64);
                         if !entry.tracks.iter().any(|(_, existing)| existing == &rid) {
                             entry.tracks.push((idx, rid));
                         }
@@ -473,7 +548,7 @@ fn parse_v2_source(src: &Value, out: &mut ParsedIndex) {
             if let Some(items) = val.get("albums").and_then(Value::as_array) {
                 for item in items {
                     if let Some(rid) = json_string(item.get("releaseId")) {
-                        let idx = item.get("index").and_then(Value::as_u64).map(|n| n as usize);
+                        let idx = item.get("index").and_then(Value::as_i64);
                         if !entry.albums.iter().any(|(_, existing)| existing == &rid) {
                             entry.albums.push((idx, rid));
                         }
@@ -530,8 +605,7 @@ fn parse_album_override(id: &str, val: &Value) -> AlbumOverride {
                     volume: vol_idx,
                     insertion_index: tfc
                         .and_then(|o| o.get("insertionIndex"))
-                        .and_then(Value::as_u64)
-                        .map(|n| n as usize),
+                        .and_then(Value::as_i64),
                     audio_source_id: tfc.and_then(|o| json_string(o.get("audioSourceId"))),
                 });
             }
@@ -622,7 +696,12 @@ fn fetch_manifest_text(url: &str) -> Result<String, String> {
     if buf.len() as u64 > MAX_MANIFEST_BYTES {
         return Err("манифест превышает 16 МБ".into());
     }
-    String::from_utf8(buf).map_err(|_| "манифест не в кодировке UTF-8".into())
+    let text = String::from_utf8(buf).map_err(|_| "манифест не в кодировке UTF-8".to_string())?;
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('<') {
+        return Err("получена HTML-страница вместо JSON (используйте прямую raw-ссылку)".into());
+    }
+    Ok(text)
 }
 
 fn rebuild_from_raw(raw_manifests: &[(String, String)]) -> (ParsedIndex, u32) {
@@ -978,15 +1057,23 @@ fn track_from_album_entry(entry: &AlbumTrackEntry, album: &Album) -> Track {
 
 /// Встраивает отсутствующие треки альбома из манифеста (при `overrides_enabled && override_albums`).
 pub fn merge_album_tracks(album_id: &str, album: &mut Album, tracks: &mut Vec<Track>) {
-    let ov = {
+    let (ov, track_metas) = {
         let reg = registry().read().unwrap_or_else(|e| e.into_inner());
         if !reg.flags.enabled || !reg.flags.albums {
             return;
         }
-        reg.remote.albums.get(album_id).cloned()
-    };
-    let Some(ov) = ov else {
-        return;
+        let Some(ov) = reg.remote.albums.get(album_id).cloned() else {
+            return;
+        };
+        let mut metas = HashMap::new();
+        for vol in &ov.volumes {
+            for entry in vol {
+                if let Some(meta) = reg.remote.tracks.get(&entry.id) {
+                    metas.insert(entry.id.clone(), meta.clone());
+                }
+            }
+        }
+        (ov, metas)
     };
     apply_album_ov_fields(album, &ov);
 
@@ -1005,12 +1092,23 @@ pub fn merge_album_tracks(album_id: &str, album: &mut Album, tracks: &mut Vec<Tr
             if !existing.insert(entry.id.clone()) {
                 continue;
             }
-            let mut tr = track_from_album_entry(entry, album);
+            let enriched = match track_metas.get(&entry.id) {
+                Some(meta) => AlbumTrackEntry {
+                    id: entry.id.clone(),
+                    title: entry.title.clone().or_else(|| meta.title.clone()),
+                    artists: entry.artists.clone().or_else(|| meta.artists.clone()),
+                    cover_uri: entry.cover_uri.clone().or_else(|| meta.cover_uri.clone()),
+                    duration_ms: entry.duration_ms.or(meta.duration_ms),
+                    volume: entry.volume,
+                    insertion_index: entry.insertion_index,
+                    audio_source_id: entry.audio_source_id.clone(),
+                },
+                None => entry.clone(),
+            };
+            let mut tr = track_from_album_entry(&enriched, album);
             apply_track_override(&mut tr);
-            match entry.insertion_index {
-                Some(idx) if idx <= tracks.len() => tracks.insert(idx, tr),
-                _ => tracks.push(tr),
-            }
+            let pos = resolve_insert_pos(tracks.len(), entry.insertion_index);
+            tracks.insert(pos, tr);
         }
     }
 }
@@ -1120,10 +1218,8 @@ pub fn apply_artist_insertions(artist_id: &str, full: &mut ArtistFull) {
             about: None,
         };
         let card = album_card(&album);
-        match idx {
-            Some(i) if i <= full.albums.len() => full.albums.insert(i, card),
-            _ => full.albums.push(card),
-        }
+        let pos = resolve_insert_pos(full.albums.len(), idx);
+        full.albums.insert(pos, card);
     }
 
     for (idx, track_id) in ins.tracks {
@@ -1158,10 +1254,8 @@ pub fn apply_artist_insertions(artist_id: &str, full: &mut ArtistFull) {
             String::new(),
         );
         apply_track_override(&mut tr);
-        match idx {
-            Some(i) if i <= full.popular.len() => full.popular.insert(i, tr),
-            _ => full.popular.push(tr),
-        }
+        let pos = resolve_insert_pos(full.popular.len(), idx);
+        full.popular.insert(pos, tr);
     }
 }
 
@@ -1570,5 +1664,140 @@ mod tests {
 
         *registry().write().unwrap_or_else(|e| e.into_inner()) = prev;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rewrites_github_blob_and_raw_urls_to_raw_host() {
+        assert_eq!(
+            validate_https_url("https://github.com/org/repo/blob/main/list_v2.json").as_deref(),
+            Some("https://raw.githubusercontent.com/org/repo/main/list_v2.json")
+        );
+        assert_eq!(
+            validate_https_url("https://github.com/org/repo/raw/refs/heads/main/list_v2.json").as_deref(),
+            Some("https://raw.githubusercontent.com/org/repo/refs/heads/main/list_v2.json")
+        );
+        assert!(validate_https_url("http://github.com/org/repo/blob/main/list_v2.json").is_none());
+    }
+
+    #[test]
+    fn parses_track_ids_array_and_negative_insertion_indices() {
+        let raw = json!({
+            "sources": [
+                {
+                    "tracksStorages": [
+                        {
+                            "urlTemplate": "raw.githubusercontent.com/org/repo/main/tracks/%%",
+                            "trackIds": [
+                                136272297,
+                                { "id": 138629224, "durationMs": 134034 }
+                            ],
+                            "tracks": {
+                                "149360077": 149665384
+                            }
+                        }
+                    ],
+                    "tracks": {
+                        "110945082": {
+                            "title": "Restored From Tracks",
+                            "artists": [{ "id": "42", "name": "Artist" }],
+                            "durationMs": 180000
+                        }
+                    },
+                    "albums": {
+                        "24720439": {
+                            "coverUri": "avatars.yandex.net/get-music-content/1/2/%%",
+                            "volumes": [[{ "id": 110945082 }]]
+                        }
+                    },
+                    "artistsInsertions": {
+                        "42": {
+                            "tracks": [{ "releaseId": "110945082", "index": -1 }]
+                        }
+                    }
+                }
+            ]
+        })
+        .to_string();
+
+        let mut parsed = ParsedIndex::default();
+        parse_manifest_str(&raw, &mut parsed).unwrap();
+        assert_eq!(
+            parsed.audio["136272297"].url,
+            "https://raw.githubusercontent.com/org/repo/main/tracks/136272297"
+        );
+        assert_eq!(parsed.audio["138629224"].duration_ms, Some(134034));
+        assert_eq!(
+            parsed.audio["149360077"].url,
+            "https://raw.githubusercontent.com/org/repo/main/tracks/149665384"
+        );
+        assert_eq!(parsed.artist_insertions["42"].tracks[0].0, Some(-1));
+
+        assert_eq!(resolve_insert_pos(3, None), 3);
+        assert_eq!(resolve_insert_pos(3, Some(0)), 0);
+        assert_eq!(resolve_insert_pos(3, Some(-1)), 3);
+        assert_eq!(resolve_insert_pos(3, Some(-2)), 2);
+
+        let prev = {
+            let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(
+                &mut *reg,
+                Registry {
+                    flags: OverrideFlags {
+                        enabled: true,
+                        audio: true,
+                        metadata: false,
+                        albums: true,
+                        local: true,
+                        vk_fallback: false,
+                    },
+                    remote: parsed,
+                    ..Registry::default()
+                },
+            )
+        };
+
+        let mut album = Album {
+            id: "24720439".into(),
+            title: "Album".into(),
+            artists: "Artist".into(),
+            year: Some(2024),
+            kind: "album".into(),
+            cover: None,
+            likes: 0,
+            label: String::new(),
+            label_id: None,
+            artist_cover: None,
+            artist_list: Vec::new(),
+            about: None,
+        };
+        let mut tracks = Vec::new();
+        merge_album_tracks("24720439", &mut album, &mut tracks);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id, "110945082");
+        assert_eq!(tracks[0].title, "Restored From Tracks");
+        assert_eq!(tracks[0].duration_ms, 180000);
+
+        *registry().write().unwrap_or_else(|e| e.into_inner()) = prev;
+    }
+
+    #[test]
+    fn ensure_default_source_adds_only_when_enabled_and_empty() {
+        let mut cfg = Config::default();
+        assert!(cfg.overrides_enabled);
+        assert_eq!(cfg.override_sources, vec![DEFAULT_SOURCE_URL.to_string()]);
+
+        cfg.overrides_enabled = false;
+        cfg.override_sources.clear();
+        assert!(!ensure_default_source(&mut cfg));
+        assert!(cfg.override_sources.is_empty());
+
+        cfg.overrides_enabled = true;
+        assert!(ensure_default_source(&mut cfg));
+        assert_eq!(cfg.override_sources, vec![DEFAULT_SOURCE_URL.to_string()]);
+
+        let custom = "https://example.org/custom.json".to_string();
+        cfg.override_sources = vec![custom.clone()];
+        assert!(!ensure_default_source(&mut cfg));
+        assert_eq!(cfg.override_sources, vec![custom]);
     }
 }

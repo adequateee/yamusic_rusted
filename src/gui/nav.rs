@@ -146,6 +146,7 @@ impl Ctx {
                 }
                 self.refresh_grid();
             }
+            Page::Settings => self.sync_overrides_ui(),
             _ => {}
         }
     }

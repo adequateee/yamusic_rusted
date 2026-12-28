@@ -63,7 +63,11 @@ impl Ctx {
         app.set_override_albums(albums);
         app.set_override_local(local);
         app.set_override_vk_fallback(vk_fallback);
-        let src_models: Vec<SharedString> = sources.into_iter().map(Into::into).collect();
+        let src_models: Vec<SharedString> = sources
+            .into_iter()
+            .map(|raw| overrides::validate_https_url(&raw).unwrap_or(raw))
+            .map(Into::into)
+            .collect();
         app.set_override_sources(ModelRc::from(Rc::new(VecModel::from(src_models))));
         let local_models: Vec<SharedString> = overrides::list_local_overrides()
             .iter()
@@ -78,8 +82,24 @@ impl Ctx {
         let need_sync = {
             let mut st = self.st.borrow_mut();
             let c = &mut st.cfg;
+            let mut turning_on = false;
             match id {
-                "overrides-enabled" => c.overrides_enabled = !c.overrides_enabled,
+                "overrides-enabled" => {
+                    turning_on = !c.overrides_enabled;
+                    c.overrides_enabled = turning_on;
+                    if turning_on {
+                        let mut normalized = Vec::new();
+                        for raw in c.override_sources.drain(..) {
+                            if let Some(url) = overrides::validate_https_url(&raw) {
+                                if !normalized.contains(&url) {
+                                    normalized.push(url);
+                                }
+                            }
+                        }
+                        c.override_sources = normalized;
+                        overrides::ensure_default_source(c);
+                    }
+                }
                 "overrides-audio" => c.override_audio = !c.override_audio,
                 "overrides-metadata" => c.override_metadata = !c.override_metadata,
                 "overrides-albums" => c.override_albums = !c.override_albums,
@@ -89,10 +109,7 @@ impl Ctx {
             }
             c.save();
             overrides::apply_config(c);
-            let need = id == "overrides-enabled"
-                && c.overrides_enabled
-                && !c.override_sources.is_empty()
-                && overrides::status().sources_loaded == 0;
+            let need = turning_on && !c.override_sources.is_empty();
             st.list_shown = None;
             st.artist_shown = None;
             need
