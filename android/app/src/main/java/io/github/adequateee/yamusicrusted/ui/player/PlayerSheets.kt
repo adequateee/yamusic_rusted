@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +35,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,6 +44,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.adequateee.yamusicrusted.core.PlayerRepository
 import io.github.adequateee.yamusicrusted.core.SleepTimerManager
 import io.github.adequateee.yamusicrusted.ui.components.formatSeconds
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
@@ -91,11 +96,33 @@ fun DevicesSheet(
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val remoteState by PlayerRepository.remoteState.collectAsStateWithLifecycle()
+    val localSnap by PlayerRepository.snapshot.collectAsStateWithLifecycle()
+    val controllingRemote = PlayerRepository.isControllingRemote(localSnap, remoteState)
+
     var reloadTick by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var transferringId by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var devices by remember { mutableStateOf<List<YnisonDeviceDto>>(emptyList()) }
+    var remoteVolDragging by remember { mutableStateOf(false) }
+    var remoteVolValue by remember(remoteState.deviceId) {
+        mutableFloatStateOf(remoteState.volume.coerceIn(0f, 1f))
+    }
+
+    LaunchedEffect(remoteState.volume, remoteVolDragging) {
+        if (!remoteVolDragging) {
+            remoteVolValue = remoteState.volume.coerceIn(0f, 1f)
+        }
+    }
+
+    LaunchedEffect(remoteState.devices) {
+        if (remoteState.devices.isNotEmpty()) {
+            devices = remoteState.devices
+            loading = false
+            error = null
+        }
+    }
 
     LaunchedEffect(reloadTick) {
         loading = true
@@ -195,10 +222,73 @@ fun DevicesSheet(
                 title = if (isRu) "Это устройство" else "This device",
                 subtitle = if (isRu) "Локальное воспроизведение" else "Local playback",
                 icon = Icons.Rounded.PhoneAndroid,
-                active = devices.none { it.active },
+                active = !controllingRemote && devices.none { it.active },
                 busy = transferringId == "__self__",
                 onClick = { selectDevice(null) },
             )
+
+            if (controllingRemote && remoteState.deviceId.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, YaMusicColors.YandexYellow.copy(alpha = 0.35f)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VolumeUp,
+                                contentDescription = null,
+                                tint = YaMusicColors.YandexYellow,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = if (isRu) {
+                                    "Громкость: ${remoteState.deviceTitle}"
+                                } else {
+                                    "Volume: ${remoteState.deviceTitle}"
+                                },
+                                color = colors.onSurface,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${(remoteVolValue * 100f).roundToInt()}%",
+                                color = YaMusicColors.YandexYellow,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Slider(
+                            value = remoteVolValue,
+                            onValueChange = {
+                                remoteVolDragging = true
+                                remoteVolValue = it
+                            },
+                            onValueChangeFinished = {
+                                remoteVolDragging = false
+                                PlayerRepository.setRemoteVolume(remoteState.deviceId, remoteVolValue)
+                            },
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = YaMusicColors.YandexYellow,
+                                activeTrackColor = YaMusicColors.YandexYellow,
+                                inactiveTrackColor = colors.outline,
+                            ),
+                        )
+                    }
+                }
+            }
 
             HorizontalDivider(color = colors.outline.copy(alpha = 0.4f))
 

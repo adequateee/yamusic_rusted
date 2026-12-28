@@ -14,9 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
@@ -28,7 +33,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -40,13 +44,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,8 +59,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.core.CatalogRepository
 import io.github.adequateee.yamusicrusted.core.OfflineRepository
-import io.github.adequateee.yamusicrusted.ui.components.CompactBadge
 import io.github.adequateee.yamusicrusted.ui.components.CoverArt
+import io.github.adequateee.yamusicrusted.ui.components.TrackRow
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -75,6 +79,7 @@ fun CollectionScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
     val errorTemplate = stringResource(R.string.collection_error)
     val isRu = remember { Locale.getDefault().language == "ru" }
@@ -173,107 +178,199 @@ fun CollectionScreen(
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(top = 6.dp, bottom = bottomContentPadding + 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(24.dp),
                     ) {
-                        item(key = "quick_tiles") {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    QuickCollectionTile(
-                                        title = stringResource(R.string.collection_likes),
-                                        subtitle = if (data != null && data.likesCount > 0UL) {
-                                            stringResource(R.string.common_tracks_count, data.likesCount.toInt())
-                                        } else {
-                                            ""
-                                        },
-                                        icon = Icons.Rounded.Favorite,
-                                        gradient = Brush.linearGradient(
-                                            listOf(Color(0xFFFF5E62), Color(0xFFFF9966)),
-                                        ),
-                                        coverUrl = data?.likesCover,
-                                        onClick = { onOpenTarget("likes") },
-                                        modifier = Modifier.weight(1f),
-                                    )
-
-                                    if (authState.vkLoggedIn) {
-                                        QuickCollectionTile(
-                                            title = stringResource(R.string.collection_vk_audios),
-                                            subtitle = if (data != null && data.vkAudiosCount > 0UL) {
-                                                stringResource(
-                                                    R.string.common_tracks_count,
-                                                    data.vkAudiosCount.toInt(),
+                        // Hero "Мне нравится >" с горизонтальными колонками по 3 последних трека
+                        if (authState.yandexLoggedIn && data != null) {
+                            item(key = "hero_likes") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onOpenTarget("likes") }
+                                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Color(0xFF2B1717)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (!data.likesCover.isNullOrBlank()) {
+                                                CoverArt(
+                                                    coverUrl = data.likesCover,
+                                                    contentDescription = stringResource(R.string.collection_likes),
+                                                    modifier = Modifier.fillMaxSize(),
                                                 )
                                             } else {
-                                                ""
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Favorite,
+                                                    contentDescription = null,
+                                                    tint = YaMusicColors.HeartRed,
+                                                    modifier = Modifier.size(28.dp),
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = stringResource(R.string.collection_likes),
+                                                    color = colors.onBackground,
+                                                    fontSize = 22.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ChevronRight,
+                                                    contentDescription = null,
+                                                    tint = colors.onSurfaceVariant,
+                                                    modifier = Modifier.size(24.dp),
+                                                )
+                                            }
+                                            if (data.likesCount > 0UL) {
+                                                Text(
+                                                    text = stringResource(R.string.common_tracks_count, data.likesCount.toInt()),
+                                                    color = colors.onSurfaceVariant,
+                                                    fontSize = 13.sp,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (data.likesPreview.isNotEmpty()) {
+                                        val columns = remember(data.likesPreview) {
+                                            data.likesPreview.chunked(3)
+                                        }
+                                        val previewIds = remember(data.likesPreview) {
+                                            data.likesPreview.map { it.id }
+                                        }
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            itemsIndexed(columns) { colIdx, colTracks ->
+                                                Column(modifier = Modifier.width(308.dp)) {
+                                                    colTracks.forEachIndexed { rowIdx, track ->
+                                                        val globalIdx = colIdx * 3 + rowIdx
+                                                        TrackRow(
+                                                            track = track,
+                                                            isCurrent = false,
+                                                            isPlaying = false,
+                                                            onClick = {
+                                                                CatalogRepository.playList(
+                                                                    kind = "likes",
+                                                                    id = "likes",
+                                                                    title = if (isRu) "Мне нравится" else "Liked",
+                                                                    trackIds = previewIds,
+                                                                    startIndex = globalIdx,
+                                                                )
+                                                            },
+                                                            onMenuClick = { onOpenTarget("likes") },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Компактная полоса быстрого доступа без дыр в сетке
+                        item(key = "quick_strip") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (authState.vkLoggedIn) {
+                                    item(key = "vk_audios") {
+                                        CompactCollectionPill(
+                                            title = stringResource(R.string.collection_vk_audios),
+                                            subtitle = if (data != null && data.vkAudiosCount > 0UL) {
+                                                stringResource(R.string.common_tracks_count, data.vkAudiosCount.toInt())
+                                            } else {
+                                                "VK"
                                             },
                                             icon = Icons.Rounded.LibraryMusic,
-                                            gradient = Brush.linearGradient(
-                                                listOf(Color(0xFF1D4ED8), YaMusicColors.VkBlue),
-                                            ),
-                                            coverUrl = data?.vkAudiosPreview?.firstOrNull()?.coverUrl,
+                                            iconTint = YaMusicColors.VkBlue,
+                                            isDark = isDark,
                                             onClick = { onOpenTarget("vk:my_audios") },
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    } else {
-                                        QuickCollectionTile(
-                                            title = stringResource(R.string.collection_history),
-                                            subtitle = "",
-                                            icon = Icons.Rounded.History,
-                                            gradient = Brush.linearGradient(
-                                                listOf(Color(0xFF334155), Color(0xFF64748B)),
-                                            ),
-                                            coverUrl = null,
-                                            onClick = { onOpenTarget("history") },
-                                            modifier = Modifier.weight(1f),
                                         )
                                     }
                                 }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    if (authState.vkLoggedIn) {
-                                        QuickCollectionTile(
-                                            title = stringResource(R.string.collection_history),
-                                            subtitle = "",
-                                            icon = Icons.Rounded.History,
-                                            gradient = Brush.linearGradient(
-                                                listOf(Color(0xFF334155), Color(0xFF64748B)),
-                                            ),
-                                            coverUrl = null,
-                                            onClick = { onOpenTarget("history") },
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-
-                                    QuickCollectionTile(
+                                item(key = "offline") {
+                                    CompactCollectionPill(
                                         title = stringResource(R.string.collection_offline),
                                         subtitle = if (offlineTracks.isNotEmpty()) {
-                                            val countText = stringResource(
-                                                R.string.common_tracks_count,
-                                                offlineTracks.size,
-                                            )
-                                            "$countText · ${formatStorageSize(offlineBytes, isRu)}"
+                                            "${offlineTracks.size} · ${formatStorageSize(offlineBytes, isRu)}"
                                         } else {
                                             stringResource(R.string.collection_offline_subtitle)
                                         },
                                         icon = Icons.Rounded.DownloadForOffline,
-                                        gradient = Brush.linearGradient(
-                                            listOf(Color(0xFF065F46), Color(0xFF10B981)),
-                                        ),
-                                        coverUrl = null,
+                                        iconTint = Color(0xFF10B981),
+                                        isDark = isDark,
                                         onClick = { onOpenTarget("offline") },
-                                        modifier = Modifier.weight(1f),
                                     )
+                                }
+                                item(key = "history") {
+                                    CompactCollectionPill(
+                                        title = stringResource(R.string.collection_history),
+                                        subtitle = if (isRu) "Недавно" else "Recent",
+                                        icon = Icons.Rounded.History,
+                                        iconTint = colors.onSurface,
+                                        isDark = isDark,
+                                        onClick = { onOpenTarget("history") },
+                                    )
+                                }
+                            }
+                        }
 
-                                    if (!authState.vkLoggedIn) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                        // Крупные круглые портреты любимых исполнителей (как в оригинале)
+                        if (data != null && data.yandexArtists.isNotEmpty()) {
+                            item(key = "artists") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    SectionHeader(
+                                        title = stringResource(R.string.collection_section_artists),
+                                        count = data.yandexArtists.size,
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        itemsIndexed(
+                                            items = data.yandexArtists,
+                                            key = { idx, a -> "${idx}_${a.target}_${a.title}" },
+                                        ) { _, artist ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(120.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .clickable {
+                                                        if (artist.target.isNotBlank()) onOpenTarget(artist.target)
+                                                    },
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                            ) {
+                                                CoverArt(
+                                                    coverUrl = artist.coverUrl,
+                                                    contentDescription = artist.title,
+                                                    modifier = Modifier
+                                                        .size(116.dp)
+                                                        .clip(CircleShape),
+                                                )
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                Text(
+                                                    text = artist.title,
+                                                    color = colors.onBackground,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -323,22 +420,6 @@ fun CollectionScreen(
                                 }
                             }
                         }
-
-                        if (data != null && data.yandexArtists.isNotEmpty()) {
-                            item(key = "artists") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    SectionHeader(
-                                        title = stringResource(R.string.collection_section_artists),
-                                        count = data.yandexArtists.size,
-                                    )
-                                    CardShelf(
-                                        cards = data.yandexArtists,
-                                        onCardClick = { if (it.target.isNotBlank()) onOpenTarget(it.target) },
-                                        cardSize = 132.dp,
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -347,85 +428,46 @@ fun CollectionScreen(
 }
 
 @Composable
-private fun QuickCollectionTile(
+private fun CompactCollectionPill(
     title: String,
     subtitle: String,
     icon: ImageVector,
-    gradient: Brush,
-    coverUrl: String?,
+    iconTint: Color,
+    isDark: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    badge: String? = null,
 ) {
-    Surface(
-        modifier = modifier
-            .height(104.dp)
-            .alpha(if (enabled) 1f else 0.62f)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = Color.Transparent,
+    val bg = if (isDark) Color(0xFF141418) else Color(0xFFF3F2EE)
+    Row(
+        modifier = Modifier
+            .height(58.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(gradient),
-        ) {
-            if (!coverUrl.isNullOrBlank()) {
-                CoverArt(
-                    coverUrl = coverUrl,
-                    contentDescription = title,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(0.32f),
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(22.dp),
+        )
+        Column {
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    maxLines = 1,
                 )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp),
-                    )
-                    if (badge != null) {
-                        CompactBadge(
-                            text = badge,
-                            backgroundColor = Color.White.copy(alpha = 0.22f),
-                            contentColor = Color.White,
-                        )
-                    }
-                }
-                Column {
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (subtitle.isNotBlank()) {
-                        Text(
-                            text = subtitle,
-                            color = Color.White.copy(alpha = 0.82f),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
             }
         }
     }

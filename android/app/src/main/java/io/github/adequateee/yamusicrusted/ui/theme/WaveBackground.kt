@@ -108,18 +108,18 @@ private val WAVE_AGSL_SHADER = """
         col += tint2 * half(f2 * 0.78 * boost);
         col += tint3 * half(f3 * 0.62 * boost);
 
-        // Soft top/bottom vignette to preserve text contrast on OLED screens.
-        float vignette = smoothstep(0.0, 0.38, uv.y) * smoothstep(0.0, 0.52, 1.0 - uv.y);
-        float dim = 0.62 + 0.38 * vignette;
-        col *= half(dim);
+        // Soft top vignette + smooth fade to pure OLED #000000 toward the bottom.
+        float topDim = 0.72 + 0.28 * smoothstep(0.0, 0.28, uv.y);
+        float bottomFade = 1.0 - smoothstep(0.46, 0.76, uv.y);
+        col *= half(topDim * bottomFade);
 
-        // Tiny radial center glow reacting to bass.
-        float coreGlow = exp(-dot(p + float2(0.0, 0.06), p + float2(0.0, 0.06)) * 2.4);
-        col += mix(uC1.rgb, uC2.rgb, half(0.5)) * half(coreGlow * (0.08 + 0.14 * b));
+        // Radial upper-center glow reacting to bass.
+        float coreGlow = exp(-dot(p + float2(0.0, 0.16), p + float2(0.0, 0.16)) * 2.2);
+        col += mix(uC1.rgb, uC2.rgb, half(0.5)) * half(coreGlow * (0.10 + 0.18 * b) * bottomFade);
 
         // Subtle anti-banding dither.
         float grain = fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453);
-        col += half((grain - 0.5) * 0.008);
+        col += half((grain - 0.5) * 0.006 * bottomFade);
 
         return half4(clamp(col, half3(0.0), half3(1.0)), 1.0);
     }
@@ -132,10 +132,11 @@ fun WaveBackground(
     bass: Float,
     paletteKind: WavePaletteKind = WavePaletteKind.YandexWave,
     trackColorRgb: UInt? = null,
+    moodHue: Float? = null,
     modifier: Modifier = Modifier,
 ) {
-    val targetPalette = remember(paletteKind, trackColorRgb) {
-        buildWavePalette(paletteKind = paletteKind, trackColorRgb = trackColorRgb)
+    val targetPalette = remember(paletteKind, trackColorRgb, moodHue) {
+        buildWavePalette(paletteKind = paletteKind, trackColorRgb = trackColorRgb, moodHue = moodHue)
     }
 
     val base by animateColorAsState(targetPalette.base, tween(PALETTE_ANIM_MS), label = "waveBase")
@@ -318,14 +319,16 @@ private fun WaveFallbackCanvas(
             ),
         )
 
-        // Vertical contrast scrim matching the AGSL vignette.
+        // Vertical contrast scrim matching the AGSL fade to pure #000000.
         drawRect(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0f to Color.Black.copy(alpha = 0.42f),
-                    0.35f to Color.Transparent,
-                    0.68f to Color.Transparent,
-                    1f to Color.Black.copy(alpha = 0.56f),
+                    0f to Color.Black.copy(alpha = 0.28f),
+                    0.26f to Color.Transparent,
+                    0.46f to Color.Black.copy(alpha = 0.18f),
+                    0.66f to Color.Black.copy(alpha = 0.78f),
+                    0.78f to Color.Black,
+                    1f to Color.Black,
                 ),
             ),
         )
@@ -335,6 +338,7 @@ private fun WaveFallbackCanvas(
 private fun buildWavePalette(
     paletteKind: WavePaletteKind,
     trackColorRgb: UInt?,
+    moodHue: Float?,
 ): WavePalette {
     if (trackColorRgb != null) {
         val rgb = trackColorRgb.toInt() and 0x00FFFFFF
@@ -344,16 +348,28 @@ private fun buildWavePalette(
         val lum = sqrt(0.299f * r * r + 0.587f * g * g + 0.114f * b * b)
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(0xFF000000.toInt() or rgb, hsv)
-        val hue = hsv[0]
-        val sat = hsv[1].coerceIn(0.42f, 0.92f)
-        val baseV = if (lum > 0.7f) 0.11f else 0.08f
+        val hue = moodHue ?: hsv[0]
+        val sat = hsv[1].coerceIn(0.55f, 0.94f)
+        val baseV = if (lum > 0.7f) 0.10f else 0.06f
         return WavePalette(
-            base = hsvColor(hue, (sat * 0.55f).coerceAtMost(0.5f), baseV),
-            c1 = hsvColor(hue, sat, 0.86f),
-            c2 = hsvColor((hue + 34f) % 360f, (sat * 0.95f).coerceAtMost(0.95f), 0.76f),
-            c3 = hsvColor((hue + 328f) % 360f, (sat * 0.88f).coerceAtMost(0.90f), 0.62f),
-            c4 = hsvColor((hue + 18f) % 360f, (sat * 0.80f).coerceAtMost(0.88f), 0.92f),
-            c5 = hsvColor((hue + 56f) % 360f, (sat * 0.72f).coerceAtMost(0.85f), 0.66f),
+            base = hsvColor(hue, (sat * 0.6f).coerceAtMost(0.55f), baseV),
+            c1 = hsvColor(hue, sat, 0.92f),
+            c2 = hsvColor((hue + 28f) % 360f, (sat * 0.95f).coerceAtMost(0.95f), 0.80f),
+            c3 = hsvColor((hue + 332f) % 360f, (sat * 0.90f).coerceAtMost(0.92f), 0.68f),
+            c4 = hsvColor((hue + 14f) % 360f, (sat * 0.82f).coerceAtMost(0.90f), 0.96f),
+            c5 = hsvColor((hue + 48f) % 360f, (sat * 0.75f).coerceAtMost(0.86f), 0.72f),
+        )
+    }
+
+    if (moodHue != null && moodHue.isFinite()) {
+        val hue = ((moodHue % 360f) + 360f) % 360f
+        return WavePalette(
+            base = hsvColor(hue, 0.45f, 0.06f),
+            c1 = hsvColor(hue, 0.82f, 0.88f),
+            c2 = hsvColor((hue + 28f) % 360f, 0.78f, 0.76f),
+            c3 = hsvColor((hue + 332f) % 360f, 0.76f, 0.64f),
+            c4 = hsvColor((hue + 14f) % 360f, 0.70f, 0.92f),
+            c5 = hsvColor((hue + 48f) % 360f, 0.68f, 0.68f),
         )
     }
 

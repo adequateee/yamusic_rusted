@@ -157,6 +157,7 @@ pub fn yandex_logout() -> Result<(), BridgeError> {
     cfg.token_expires = None;
     cfg.save();
 
+    player_bridge::stop_ynison_remote();
     player_bridge::set_yandex_api(None);
     player_bridge::set_yandex_uid(String::new());
     player_bridge::send_cmd(Cmd::Logout);

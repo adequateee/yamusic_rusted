@@ -47,18 +47,41 @@ pub struct WaveSettingGroupDto {
 pub struct CardDto {
     pub title: String,
     pub subtitle: String,
+    pub extra: String,
     pub cover_url: Option<String>,
+    pub secondary_cover_url: Option<String>,
     pub round: bool,
     pub explicit: bool,
+    pub bg_rgb: Option<u32>,
+    pub bg2_rgb: Option<u32>,
+    pub fg_rgb: Option<u32>,
     pub target: String,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SectionTabDto {
+    pub title: String,
+    pub cards: Vec<CardDto>,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct SectionDto {
     pub id: String,
+    pub kind: String,
     pub title: String,
     pub cards: Vec<CardDto>,
+    pub tabs: Vec<SectionTabDto>,
     pub tracks: Vec<TrackDto>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PlayerTrackExtrasDto {
+    pub artist_id: Option<String>,
+    pub artist_name: String,
+    pub artist_cover_url: Option<String>,
+    pub artist_listeners: Option<u64>,
+    pub similar_tracks: Vec<TrackDto>,
+    pub user_playlists: Vec<CardDto>,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -153,7 +176,13 @@ fn resolve_yandex_uid(api: &Api) -> Result<String, BridgeError> {
 fn resolve_cover_url(raw: Option<&str>) -> Option<String> {
     let s = raw.map(str::trim).filter(|s| !s.is_empty())?;
     if s.starts_with("http://") || s.starts_with("https://") {
-        Some(s.to_string())
+        if s.contains("%%") {
+            Some(api::pic_wide(s))
+        } else {
+            Some(s.to_string())
+        }
+    } else if s.contains("/get-music-feed-promotion/") {
+        Some(api::pic_wide(s))
     } else {
         Some(api::pic(s, COVER_PX))
     }
@@ -196,9 +225,14 @@ fn card_to_dto(c: &Card) -> CardDto {
     CardDto {
         title: c.title.clone(),
         subtitle,
+        extra: String::new(),
         cover_url: first_cover(&c.covers),
+        secondary_cover_url: c.covers.get(1).and_then(|s| resolve_cover_url(Some(s.as_str()))),
         round: c.round,
         explicit: c.explicit,
+        bg_rgb: None,
+        bg2_rgb: None,
+        fg_rgb: None,
         target: normalize_card_target(&c.target),
     }
 }
@@ -214,9 +248,14 @@ fn lcard_to_dto(c: &LCard) -> CardDto {
     CardDto {
         title: c.title.clone(),
         subtitle,
+        extra: c.extra.clone(),
         cover_url: first_cover(&c.covers),
+        secondary_cover_url: c.covers.get(1).and_then(|s| resolve_cover_url(Some(s.as_str()))),
         round: c.round,
         explicit: c.explicit,
+        bg_rgb: player_bridge::color_to_rgb(c.bg),
+        bg2_rgb: player_bridge::color_to_rgb(c.bg2),
+        fg_rgb: player_bridge::color_to_rgb(c.fg),
         target: normalize_card_target(&c.target),
     }
 }
@@ -240,9 +279,14 @@ fn playlist_to_card(p: &Playlist) -> CardDto {
     CardDto {
         title: p.title.clone(),
         subtitle,
+        extra: String::new(),
         cover_url: first_cover(&p.covers),
+        secondary_cover_url: None,
         round: false,
         explicit: false,
+        bg_rgb: None,
+        bg2_rgb: None,
+        fg_rgb: None,
         target: normalize_card_target(&format!("playlist:{}:{}", p.uid, p.kind)),
     }
 }
@@ -258,9 +302,14 @@ fn vk_playlist_to_card(p: &Playlist) -> CardDto {
     CardDto {
         title: p.title.clone(),
         subtitle,
+        extra: String::new(),
         cover_url: first_cover(&p.covers),
+        secondary_cover_url: None,
         round: false,
         explicit: false,
+        bg_rgb: None,
+        bg2_rgb: None,
+        fg_rgb: None,
         target: vk_playlist_target(p),
     }
 }
@@ -277,8 +326,10 @@ fn explore_sections_to_dtos(prefix: &str, sections: Vec<ExploreSection>) -> Vec<
             }
             Some(SectionDto {
                 id: format!("{prefix}_{i}"),
+                kind: "EXPLORE".into(),
                 title: sec.title,
                 cards,
+                tabs: Vec::new(),
                 tracks,
             })
         })
@@ -315,8 +366,10 @@ fn search_landing_sections(sl: api::SearchLanding) -> (Vec<String>, Vec<SectionD
     if !mixes.is_empty() {
         sections.push(SectionDto {
             id: "ym_mixes".into(),
+            kind: "MIXES".into(),
             title: "Подборки".into(),
             cards: mixes,
+            tabs: Vec::new(),
             tracks: Vec::new(),
         });
     }
@@ -324,8 +377,10 @@ fn search_landing_sections(sl: api::SearchLanding) -> (Vec<String>, Vec<SectionD
     if !new_playlists.is_empty() {
         sections.push(SectionDto {
             id: "ym_new_playlists".into(),
+            kind: "PLAYLISTS".into(),
             title: "Новые плейлисты".into(),
             cards: new_playlists,
+            tabs: Vec::new(),
             tracks: Vec::new(),
         });
     }
@@ -333,8 +388,10 @@ fn search_landing_sections(sl: api::SearchLanding) -> (Vec<String>, Vec<SectionD
     if !missed.is_empty() {
         sections.push(SectionDto {
             id: "ym_missed".into(),
+            kind: "EDITORIAL".into(),
             title: "Редакция рекомендует".into(),
             cards: missed,
+            tabs: Vec::new(),
             tracks: Vec::new(),
         });
     }
@@ -342,8 +399,10 @@ fn search_landing_sections(sl: api::SearchLanding) -> (Vec<String>, Vec<SectionD
     if !chart_tracks.is_empty() {
         sections.push(SectionDto {
             id: "ym_chart".into(),
+            kind: "CHART_TRACKS".into(),
             title: "Чарт".into(),
             cards: Vec::new(),
+            tabs: Vec::new(),
             tracks: tracks_to_dtos(&chart_tracks),
         });
     }
@@ -390,41 +449,46 @@ fn fetch_yandex_home(api: &Api) -> Result<Vec<SectionDto>, String> {
                     let uri = def.uri.as_deref()?;
                     let raw = api.get_raw(uri).ok()?;
                     let block = landing::parse_block(&def.kind, &raw);
-                    let mut cards: Vec<CardDto> = block
+                    let cards: Vec<CardDto> = block
                         .cards
                         .iter()
                         .filter(|c| !c.title.is_empty() && !c.target.is_empty())
                         .map(lcard_to_dto)
                         .collect();
-                    if cards.is_empty() && !block.tabs.is_empty() {
-                        for (_, _, tab_cards) in &block.tabs {
-                            cards.extend(
-                                tab_cards
-                                    .iter()
-                                    .filter(|c| !c.title.is_empty() && !c.target.is_empty())
-                                    .map(lcard_to_dto),
-                            );
-                        }
-                    }
+                    let tabs: Vec<SectionTabDto> = block
+                        .tabs
+                        .iter()
+                        .filter_map(|(tab_title, _, tab_cards)| {
+                            let tc: Vec<CardDto> = tab_cards
+                                .iter()
+                                .filter(|c| !c.title.is_empty() && !c.target.is_empty())
+                                .map(lcard_to_dto)
+                                .collect();
+                            if tc.is_empty() {
+                                None
+                            } else {
+                                Some(SectionTabDto {
+                                    title: tab_title.clone(),
+                                    cards: tc,
+                                })
+                            }
+                        })
+                        .collect();
                     let tracks = tracks_to_dtos(&block.tracks);
-                    if cards.is_empty() && tracks.is_empty() {
+                    if cards.is_empty() && tabs.is_empty() && tracks.is_empty() {
                         return None;
                     }
-                    let title = if !def.title.is_empty() {
-                        def.title.clone()
-                    } else if def.kind == "LIKES_AND_HISTORY" {
-                        "Быстрый доступ".to_string()
-                    } else {
-                        String::new()
-                    };
+                    let title = def.title.clone();
                     Some(SectionDto {
                         id: if def.id.is_empty() {
                             format!("ym_{}", def.kind.to_lowercase())
                         } else {
                             format!("ym_{}", def.id)
                         },
+                        kind: def.kind.clone(),
                         title,
                         cards,
+                        tabs,
                         tracks,
                     })
                 })
@@ -1141,4 +1205,87 @@ pub fn fetch_history_page() -> Result<Vec<HistoryDayDto>, BridgeError> {
         });
     }
     Ok(out)
+}
+
+/// Загружает дополнительные данные для нижней шторки полного плеера: артист, похожие треки и плейлисты пользователя.
+#[uniffi::export]
+pub fn fetch_player_track_extras(
+    track_id: String,
+    artist_id: Option<String>,
+) -> Result<PlayerTrackExtrasDto, BridgeError> {
+    let api = require_yandex_api()?;
+    let resolved_artist_id = artist_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            player_bridge::find_track(&track_id)
+                .and_then(|t| t.artist_list.into_iter().next())
+                .map(|a| a.id)
+                .filter(|id| !id.is_empty())
+        });
+    let uid = resolve_yandex_uid(&api).unwrap_or_default();
+
+    let (artist_res, similar_res, playlists_res) = thread::scope(|scope| {
+        let a_ref = &api;
+        let aid_ref = resolved_artist_id.as_deref();
+        let tid_ref = track_id.as_str();
+        let uid_ref = uid.as_str();
+
+        let ah = aid_ref.map(|aid| scope.spawn(move || a_ref.artist_brief(aid).ok()));
+        let sh = if !yamusic_core::vk_api::is_vk_track(tid_ref) {
+            Some(scope.spawn(move || a_ref.similar_tracks(tid_ref).ok()))
+        } else {
+            None
+        };
+        let ph = if !uid_ref.is_empty() {
+            Some(scope.spawn(move || a_ref.playlists(uid_ref).ok()))
+        } else {
+            None
+        };
+
+        (
+            ah.and_then(|h| h.join().ok().flatten()),
+            sh.and_then(|h| h.join().ok().flatten()),
+            ph.and_then(|h| h.join().ok().flatten()),
+        )
+    });
+
+    let (artist_name, artist_cover_url, artist_listeners) = match artist_res {
+        Some((a, listeners)) => (a.name, resolve_cover_url(a.cover.as_deref()), listeners),
+        None => (String::new(), None, None),
+    };
+
+    let similar_tracks = similar_res
+        .map(|list| {
+            let sliced: Vec<Track> = list.into_iter().take(8).collect();
+            tracks_to_dtos(&sliced)
+        })
+        .unwrap_or_default();
+
+    let user_playlists = playlists_res
+        .map(|list| list.iter().take(20).map(playlist_to_card).collect())
+        .unwrap_or_default();
+
+    Ok(PlayerTrackExtrasDto {
+        artist_id: resolved_artist_id,
+        artist_name,
+        artist_cover_url,
+        artist_listeners,
+        similar_tracks,
+        user_playlists,
+    })
+}
+
+/// Добавляет трек в пользовательский плейлист Яндекс Музыки.
+#[uniffi::export]
+pub fn add_track_to_yandex_playlist(
+    uid: String,
+    kind: String,
+    track_id: String,
+) -> Result<(), BridgeError> {
+    let api = require_yandex_api()?;
+    let track = player_bridge::find_track(&track_id)
+        .ok_or_else(|| BridgeError::msg("Не найден трек для добавления"))?;
+    api.add_to_playlist(&uid, &kind, &[track])
+        .map_err(BridgeError::msg)
 }

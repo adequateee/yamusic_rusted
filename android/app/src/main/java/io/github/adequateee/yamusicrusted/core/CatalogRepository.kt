@@ -11,11 +11,13 @@ import uniffi.yamusic.ArtistPageDto
 import uniffi.yamusic.CollectionDto
 import uniffi.yamusic.HistoryDayDto
 import uniffi.yamusic.HomeFeedDto
+import uniffi.yamusic.PlayerTrackExtrasDto
 import uniffi.yamusic.SearchExploreDto
 import uniffi.yamusic.SearchResultDto
 import uniffi.yamusic.TrackListPageDto
 import uniffi.yamusic.WaveSettingGroupDto
 import uniffi.yamusic.WheelItemDto
+import uniffi.yamusic.addTrackToYandexPlaylist
 import uniffi.yamusic.fetchActiveWaveSeeds
 import uniffi.yamusic.fetchAlbumPage
 import uniffi.yamusic.fetchArtistPage
@@ -23,6 +25,7 @@ import uniffi.yamusic.fetchCollection
 import uniffi.yamusic.fetchHistoryPage
 import uniffi.yamusic.fetchHomeFeed
 import uniffi.yamusic.fetchLikesPage
+import uniffi.yamusic.fetchPlayerTrackExtras
 import uniffi.yamusic.fetchPlaylistPage
 import uniffi.yamusic.fetchSearchExplore
 import uniffi.yamusic.fetchVkAudiosPage
@@ -159,6 +162,25 @@ object CatalogRepository {
         return cached(KEY_HISTORY_PAGE, WAVE_TTL_MS, forceRefresh) {
             fetchHistoryPage()
         }
+    }
+
+    suspend fun getPlayerTrackExtras(
+        trackId: String,
+        artistId: String? = null,
+        forceRefresh: Boolean = false,
+    ): PlayerTrackExtrasDto {
+        return cached("player_extras:$trackId", FEED_TTL_MS, forceRefresh) {
+            fetchPlayerTrackExtras(trackId, artistId)
+        }
+    }
+
+    suspend fun addTrackToPlaylist(
+        uid: String,
+        kind: String,
+        trackId: String,
+    ) = withContext(Dispatchers.IO) {
+        addTrackToYandexPlaylist(uid, kind, trackId)
+        invalidate("page:playlist:$uid:$kind")
     }
 
     fun clearCache() {

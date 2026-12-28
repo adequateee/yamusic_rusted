@@ -1,5 +1,7 @@
 package io.github.adequateee.yamusicrusted.core
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +56,26 @@ object SettingsRepository {
 
     private val _settings = MutableStateFlow(defaultSettings())
     val settings: StateFlow<AppSettingsDto> = _settings.asStateFlow()
+
+    private const val PREFS_NAME = "ym_ui_prefs"
+    private const val KEY_MICRO_CLIPS = "micro_clips_enabled"
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    private val _microClipsEnabled = MutableStateFlow(true)
+    val microClipsEnabled: StateFlow<Boolean> = _microClipsEnabled.asStateFlow()
+
+    fun attach(context: Context) {
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs = sp
+        _microClipsEnabled.value = sp.getBoolean(KEY_MICRO_CLIPS, true)
+    }
+
+    fun setMicroClipsEnabled(enabled: Boolean) {
+        _microClipsEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_MICRO_CLIPS, enabled)?.apply()
+    }
 
     fun load() {
         try {

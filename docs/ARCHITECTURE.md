@@ -21,7 +21,7 @@ api/               клиент и модели Яндекс Музыки
   history.rs       история прослушиваний
   wave.rs          ротор «Моей волны», настройки волны, правила станций
   ynison.rs        синхронизация состояния, поиск устройств и перевод воспроизведения через Ynison
-  ynison/          постоянная WebSocket-сессия Ynison (session.rs и тесты)
+  ynison/          постоянная WebSocket-сессия Ynison (session.rs и тесты) и теневой пульт (remote.rs)
   links.rs         ссылки на music.yandex.ru и HTML-код плеера для вставки
   lrclib.rs        автоматический фолбэк синхронных LRC-текстов через lrclib.net
   target.rs        ключи страниц: album:ID, artist:ID, playlist:UID:KIND
@@ -143,7 +143,7 @@ android/app/src/main/java/io/github/adequateee/yamusicrusted/
     theme/            YaMusicTheme (токены), WaveBackground (AGSL RuntimeShader + Canvas fallback)
     navigation/       AppNavHost (NavigationBar / NavigationRail, полноэкранный оверлей плеера)
     wave/             WaveScreen, WaveSettingsSheet
-    player/           FullPlayerScreen, QueueSheet, LyricsView, KineticCanvas, KineticSettingsSheet, PlayerSheets
+    player/           FullPlayerScreen, MicroClipBackground (Media3 ExoPlayer), QueueSheet, LyricsView, KineticCanvas, KineticSettingsSheet, PlayerSheets
     pages/            HomeFeedScreen, SearchScreen, CollectionScreen, TrackListScreen,
                       ArtistScreen, HistoryScreen, OfflineScreen, RecognizeScreen, PageCommon
     components/       MiniPlayerBar, TrackRow, MediaCard, TrackContextSheet, QuickPlayerSheet, CoverArt

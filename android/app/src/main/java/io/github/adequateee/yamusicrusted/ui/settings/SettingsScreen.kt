@@ -101,6 +101,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val isRu = remember { Locale.getDefault().language == "ru" }
     val settings by SettingsRepository.settings.collectAsStateWithLifecycle()
+    val microClipsEnabled by SettingsRepository.microClipsEnabled.collectAsStateWithLifecycle()
     val presets = remember { SettingsRepository.getPresets() }
     val offlineBytes by OfflineRepository.storageBytes.collectAsStateWithLifecycle()
     val offlineTracks by OfflineRepository.tracks.collectAsStateWithLifecycle()
@@ -592,6 +593,17 @@ fun SettingsScreen(
                                 it.copy(lyricsKinetic = checked)
                             }
                         },
+                    )
+                    SettingsDivider()
+                    SwitchSettingRow(
+                        title = if (isRu) "Микро-клипы в плеере" else "Micro-clips in player",
+                        subtitle = if (isRu) {
+                            "Короткие зацикленные видео на фоне вместо обложки"
+                        } else {
+                            "Short looping background videos instead of cover art"
+                        },
+                        checked = microClipsEnabled,
+                        onCheckedChange = { SettingsRepository.setMicroClipsEnabled(it) },
                     )
                 }
             }

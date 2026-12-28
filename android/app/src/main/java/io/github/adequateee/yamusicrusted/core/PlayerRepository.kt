@@ -15,7 +15,10 @@ import uniffi.yamusic.AuthState
 import uniffi.yamusic.MeterSnapshot
 import uniffi.yamusic.PlayerObserver
 import uniffi.yamusic.PlayerSnapshot
+import uniffi.yamusic.RemoteObserver
+import uniffi.yamusic.RemoteStateDto
 import uniffi.yamusic.RepeatDto
+import uniffi.yamusic.SourceDto
 import uniffi.yamusic.VkPollResult
 import uniffi.yamusic.VkQrSessionInfo
 import uniffi.yamusic.YandexDeviceCode
@@ -44,6 +47,17 @@ import uniffi.yamusic.playerStartWave
 import uniffi.yamusic.playerToggleDislike
 import uniffi.yamusic.playerToggleLike
 import uniffi.yamusic.setPlayerObserver
+import uniffi.yamusic.setRemoteObserver
+import uniffi.yamusic.ynisonRemoteJumpQueue
+import uniffi.yamusic.ynisonRemoteNext
+import uniffi.yamusic.ynisonRemotePlayPause
+import uniffi.yamusic.ynisonRemotePrev
+import uniffi.yamusic.ynisonRemoteSeek
+import uniffi.yamusic.ynisonRemoteSetForeground
+import uniffi.yamusic.ynisonRemoteSetRepeat
+import uniffi.yamusic.ynisonRemoteSetShuffle
+import uniffi.yamusic.ynisonRemoteSetVolume
+import uniffi.yamusic.ynisonRemoteState
 import uniffi.yamusic.vkLogout as nativeVkLogout
 import uniffi.yamusic.vkPollQrLogin as nativeVkPollQrLogin
 import uniffi.yamusic.vkStartQrLogin as nativeVkStartQrLogin
@@ -78,11 +92,52 @@ object PlayerRepository {
     private val _meter = MutableStateFlow(MeterSnapshot(energy = 0f, bass = 0f, beat = 0f))
     val meter: StateFlow<MeterSnapshot> = _meter.asStateFlow()
 
+    private val _remoteState = MutableStateFlow(
+        RemoteStateDto(
+            connected = false,
+            active = false,
+            deviceId = "",
+            deviceTitle = "",
+            deviceKind = "",
+            volume = 1f,
+            track = null,
+            playing = false,
+            positionSec = 0f,
+            durationSec = 0f,
+            repeat = RepeatDto.OFF,
+            shuffled = false,
+            queue = emptyList(),
+            queueIndex = 0u,
+            devices = emptyList(),
+            updatedAtMs = 0uL,
+        ),
+    )
+    val remoteState: StateFlow<RemoteStateDto> = _remoteState.asStateFlow()
+
     // Strong reference prevents GC while Rust holds the callback interface handle.
     private val observer = object : PlayerObserver {
         override fun onStateChanged(snapshot: PlayerSnapshot) {
             _snapshot.value = snapshot
         }
+    }
+
+    private val remoteObserver = object : RemoteObserver {
+        override fun onRemoteChanged(state: RemoteStateDto) {
+            _remoteState.value = state
+        }
+    }
+
+    fun isControllingRemote(
+        snap: PlayerSnapshot? = _snapshot.value,
+        remote: RemoteStateDto = _remoteState.value,
+    ): Boolean {
+        if (!remote.active || remote.track == null) return false
+        if (snap?.playing == true) return false
+        val isLocalVkOrOffline = snap?.source is SourceDto.VkMix ||
+            snap?.source is SourceDto.MixedWave ||
+            (snap?.source as? SourceDto.List)?.id?.startsWith("offline:") == true ||
+            snap?.track?.isVk == true
+        return !isLocalVkOrOffline
     }
 
     fun initialize(context: Context) {
@@ -96,9 +151,21 @@ object PlayerRepository {
         }
 
         try {
+            setRemoteObserver(remoteObserver)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to register remote observer", t)
+        }
+
+        try {
             _snapshot.value = playerSnapshot()
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to read initial player snapshot", t)
+        }
+
+        try {
+            _remoteState.value = ynisonRemoteState()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to read initial remote state", t)
         }
 
         try {
@@ -172,6 +239,71 @@ object PlayerRepository {
     }
 
     fun leave() = dispatch("leave") { playerLeave() }
+
+    fun setRemoteForeground(foreground: Boolean) = dispatch("setRemoteForeground") {
+        ynisonRemoteSetForeground(foreground)
+    }
+
+    fun setRemoteVolume(deviceId: String, volume: Float) = dispatch("setRemoteVolume") {
+        ynisonRemoteSetVolume(deviceId, volume.coerceIn(0f, 1f))
+    }
+
+    fun playPauseSmart() {
+        if (isControllingRemote()) {
+            dispatch("remotePlayPause") { ynisonRemotePlayPause() }
+        } else {
+            playPause()
+        }
+    }
+
+    fun nextSmart() {
+        if (isControllingRemote()) {
+            dispatch("remoteNext") { ynisonRemoteNext() }
+        } else {
+            next()
+        }
+    }
+
+    fun prevSmart() {
+        if (isControllingRemote()) {
+            dispatch("remotePrev") { ynisonRemotePrev() }
+        } else {
+            prev()
+        }
+    }
+
+    fun seekSmart(seconds: Float) {
+        if (isControllingRemote()) {
+            dispatch("remoteSeek") { ynisonRemoteSeek(seconds.coerceAtLeast(0f)) }
+        } else {
+            seek(seconds)
+        }
+    }
+
+    fun jumpQueueSmart(index: Int) {
+        if (index < 0) return
+        if (isControllingRemote()) {
+            dispatch("remoteJumpQueue") { ynisonRemoteJumpQueue(index.toUInt()) }
+        } else {
+            jumpQueue(index)
+        }
+    }
+
+    fun setRepeatSmart(repeat: RepeatDto) {
+        if (isControllingRemote()) {
+            dispatch("remoteSetRepeat") { ynisonRemoteSetRepeat(repeat) }
+        } else {
+            setRepeat(repeat)
+        }
+    }
+
+    fun setShuffleSmart(enabled: Boolean) {
+        if (isControllingRemote()) {
+            dispatch("remoteSetShuffle") { ynisonRemoteSetShuffle(enabled) }
+        } else {
+            setShuffle(enabled)
+        }
+    }
 
     suspend fun fetchCoverBytes(
         coverUrl: String,

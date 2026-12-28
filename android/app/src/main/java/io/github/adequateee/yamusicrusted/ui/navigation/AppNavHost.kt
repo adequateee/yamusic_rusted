@@ -8,6 +8,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,38 +19,43 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Waves
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -111,14 +120,15 @@ private object Routes {
 private data class RootTab(
     val route: String,
     val labelRes: Int,
-    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
 )
 
 private val RootTabs = listOf(
-    RootTab(Routes.WAVE, R.string.nav_wave, Icons.Rounded.Waves),
-    RootTab(Routes.HOME, R.string.nav_home, Icons.Rounded.Home),
-    RootTab(Routes.SEARCH, R.string.nav_search, Icons.Rounded.Search),
-    RootTab(Routes.COLLECTION, R.string.nav_collection, Icons.Rounded.LibraryMusic),
+    RootTab(Routes.WAVE, R.string.nav_wave, Icons.Rounded.AutoAwesome, Icons.Rounded.AutoAwesome),
+    RootTab(Routes.HOME, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home),
+    RootTab(Routes.SEARCH, R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search),
+    RootTab(Routes.COLLECTION, R.string.nav_collection, Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
 )
 
 private fun encodeRouteArg(value: String): String = Uri.encode(value)
@@ -195,9 +205,12 @@ fun AppNavHost(
     val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
 
     val snapshot by PlayerRepository.snapshot.collectAsStateWithLifecycle()
-    val currentTrackId = snapshot?.track?.id
-    val isPlaying = snapshot?.playing == true
-    val hasActiveTrack = snapshot?.track != null
+    val remoteState by PlayerRepository.remoteState.collectAsStateWithLifecycle()
+    val isControllingRemote = PlayerRepository.isControllingRemote(snapshot, remoteState)
+    val effectiveTrack = if (isControllingRemote) remoteState.track else snapshot?.track
+    val currentTrackId = effectiveTrack?.id
+    val isPlaying = if (isControllingRemote) remoteState.playing else (snapshot?.playing == true)
+    val hasActiveTrack = effectiveTrack != null
     val isOnWave = currentRoute == Routes.WAVE
     val showMiniPlayer = hasActiveTrack && !isOnWave
 
@@ -253,27 +266,23 @@ fun AppNavHost(
         navigateToRootTab(navController, Routes.WAVE)
     }
 
-    val barContainerColor = if (isOnWave) {
-        Color(0xFF0A0A0D)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val barContainerColor = if (isOnWave || isDark) {
+        Color.Black
     } else {
-        MaterialTheme.colorScheme.surface
+        MaterialTheme.colorScheme.background
     }
-    val barUnselectedColor = if (isOnWave) {
-        Color.White.copy(alpha = 0.6f)
+    val barUnselectedColor = if (isOnWave || isDark) {
+        Color.White.copy(alpha = 0.42f)
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val barSelectedTextColor = if (isOnWave) {
-        YaMusicColors.YandexYellow
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
 
     val bottomContentPadding = when {
-        showMiniPlayer && isWideScreen -> 96.dp
-        showMiniPlayer -> 78.dp
+        showMiniPlayer && isWideScreen -> 92.dp
+        showMiniPlayer -> 74.dp
         isWideScreen -> 20.dp
-        else -> 0.dp
+        else -> 8.dp
     }
 
     val contentPane: @Composable (Modifier) -> Unit = { paneModifier ->
@@ -286,6 +295,8 @@ fun AppNavHost(
                 composable(Routes.WAVE) {
                     WaveScreen(
                         onOpenAccounts = onOpenAccounts,
+                        onOpenSearch = { navigateToRootTab(navController, Routes.SEARCH) },
+                        onOpenPlayer = { if (hasActiveTrack) showFullPlayer = true },
                         onOpenTarget = openTarget,
                     )
                 }
@@ -499,15 +510,36 @@ fun AppNavHost(
                     .then(if (isWideScreen) Modifier.navigationBarsPadding() else Modifier)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                val snap = snapshot
-                if (snap != null) {
+                val activeTrack = effectiveTrack
+                if (activeTrack != null) {
+                    val posSec = if (isControllingRemote) {
+                        val elapsed = if (remoteState.playing && remoteState.updatedAtMs > 0uL) {
+                            ((System.currentTimeMillis().toLong() - remoteState.updatedAtMs.toLong()).coerceAtLeast(0L)) / 1000f
+                        } else {
+                            0f
+                        }
+                        remoteState.positionSec + elapsed
+                    } else {
+                        snapshot?.positionSec ?: 0f
+                    }
+                    val durSec = if (isControllingRemote) {
+                        remoteState.durationSec
+                    } else {
+                        snapshot?.durationSec ?: 0f
+                    }
                     MiniPlayerBar(
-                        snapshot = snap,
+                        track = activeTrack,
+                        isPlaying = isPlaying,
+                        isLoading = !isControllingRemote && (snapshot?.loading == true),
+                        liked = !isControllingRemote && (snapshot?.liked == true),
+                        positionSec = posSec,
+                        durationSec = durSec,
+                        remoteDeviceTitle = if (isControllingRemote) remoteState.deviceTitle else null,
                         onOpenPlayer = { showFullPlayer = true },
-                        onTogglePlayPause = { PlayerRepository.playPause() },
+                        onTogglePlayPause = { PlayerRepository.playPauseSmart() },
                         onToggleLike = { PlayerRepository.toggleLike() },
-                        onNext = { PlayerRepository.next() },
-                        onPrev = { PlayerRepository.prev() },
+                        onNext = { PlayerRepository.nextSmart() },
+                        onPrev = { PlayerRepository.prevSmart() },
                     )
                 }
             }
@@ -527,29 +559,25 @@ fun AppNavHost(
                     Spacer(modifier = Modifier.weight(1f))
                     RootTabs.forEach { tab ->
                         val selected = activeTabRoute == tab.route
+                        val tint = when {
+                            selected && tab.route == Routes.WAVE -> YaMusicColors.YandexYellow
+                            selected -> if (isDark || isOnWave) Color.White else MaterialTheme.colorScheme.onSurface
+                            else -> barUnselectedColor
+                        }
                         NavigationRailItem(
                             selected = selected,
                             onClick = { navigateToRootTab(navController, tab.route) },
                             icon = {
                                 Icon(
-                                    imageVector = tab.icon,
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                     contentDescription = stringResource(tab.labelRes),
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(tab.labelRes),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    modifier = Modifier.size(26.dp),
                                 )
                             },
                             colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = Color(0xFF141414),
-                                selectedTextColor = barSelectedTextColor,
-                                indicatorColor = YaMusicColors.YandexYellow,
+                                selectedIconColor = tint,
+                                indicatorColor = Color.Transparent,
                                 unselectedIconColor = barUnselectedColor,
-                                unselectedTextColor = barUnselectedColor,
                             ),
                         )
                     }
@@ -570,37 +598,51 @@ fun AppNavHost(
                         .fillMaxWidth(),
                 )
 
-                NavigationBar(
-                    containerColor = barContainerColor,
-                    tonalElevation = 0.dp,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(barContainerColor)
+                        .navigationBarsPadding(),
                 ) {
-                    RootTabs.forEach { tab ->
-                        val selected = activeTabRoute == tab.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { navigateToRootTab(navController, tab.route) },
-                            icon = {
+                    if (!isDark && !isOnWave) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RootTabs.forEach { tab ->
+                            val selected = activeTabRoute == tab.route
+                            val label = stringResource(tab.labelRes)
+                            val tint = when {
+                                selected && tab.route == Routes.WAVE -> YaMusicColors.YandexYellow
+                                selected -> if (isDark || isOnWave) Color.White else MaterialTheme.colorScheme.onSurface
+                                else -> barUnselectedColor
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .semantics { contentDescription = label }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.Tab,
+                                        onClick = { navigateToRootTab(navController, tab.route) },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = stringResource(tab.labelRes),
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = label,
+                                    tint = tint,
+                                    modifier = Modifier.size(26.dp),
                                 )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(tab.labelRes),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color(0xFF141414),
-                                selectedTextColor = barSelectedTextColor,
-                                indicatorColor = YaMusicColors.YandexYellow,
-                                unselectedIconColor = barUnselectedColor,
-                                unselectedTextColor = barUnselectedColor,
-                            ),
-                        )
+                            }
+                        }
                     }
                 }
             }

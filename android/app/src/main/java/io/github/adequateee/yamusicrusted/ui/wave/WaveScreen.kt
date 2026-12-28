@@ -1,10 +1,9 @@
 package io.github.adequateee.yamusicrusted.ui.wave
 
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,15 +25,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.ManageAccounts
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbDownOffAlt
@@ -42,11 +43,11 @@ import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,11 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -66,9 +69,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
+import coil3.compose.SubcomposeAsyncImage
 import io.github.adequateee.yamusicrusted.core.CatalogRepository
 import io.github.adequateee.yamusicrusted.core.PlayerRepository
+import io.github.adequateee.yamusicrusted.ui.components.CompactBadge
+import io.github.adequateee.yamusicrusted.ui.components.CoverArt
+import io.github.adequateee.yamusicrusted.ui.components.displayTitle
+import io.github.adequateee.yamusicrusted.ui.components.rgbToColor
+import io.github.adequateee.yamusicrusted.ui.player.DevicesSheet
 import io.github.adequateee.yamusicrusted.ui.theme.WaveBackground
 import io.github.adequateee.yamusicrusted.ui.theme.WavePaletteKind
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
@@ -89,6 +97,8 @@ private const val METER_POLL_MS = 60L
 @Composable
 fun WaveScreen(
     onOpenAccounts: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenPlayer: () -> Unit,
     onOpenTarget: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -96,21 +106,62 @@ fun WaveScreen(
     val scope = rememberCoroutineScope()
 
     val snapshot by PlayerRepository.snapshot.collectAsStateWithLifecycle()
+    val remoteState by PlayerRepository.remoteState.collectAsStateWithLifecycle()
     val authState by PlayerRepository.authState.collectAsStateWithLifecycle()
     val meter by PlayerRepository.meter.collectAsStateWithLifecycle()
 
-    val track = snapshot?.track
+    val isControllingRemote = PlayerRepository.isControllingRemote(snapshot, remoteState)
+    val track = if (isControllingRemote) remoteState.track else snapshot?.track
     val source = snapshot?.source
-    val isPlaying = snapshot?.playing == true
-    val isLoading = snapshot?.loading == true
+    val isPlaying = if (isControllingRemote) remoteState.playing else (snapshot?.playing == true)
+    val isLoading = !isControllingRemote && (snapshot?.loading == true)
+
+    val rawPosSec = if (isControllingRemote) {
+        val elapsed = if (remoteState.playing && remoteState.updatedAtMs > 0uL) {
+            ((System.currentTimeMillis() - remoteState.updatedAtMs.toLong()).coerceAtLeast(0L)) / 1000f
+        } else {
+            0f
+        }
+        remoteState.positionSec + elapsed
+    } else {
+        snapshot?.positionSec ?: 0f
+    }
+    val rawDurSec = if (isControllingRemote) remoteState.durationSec else (snapshot?.durationSec ?: 0f)
+    val safeDurSec = maxOf(
+        if (rawDurSec.isFinite()) rawDurSec.coerceAtLeast(0f) else 0f,
+        ((track?.durationMs ?: 0uL).toDouble() / 1000.0).toFloat().coerceAtLeast(0f),
+    )
+
+    var displayPosSec by remember(track?.id) {
+        mutableFloatStateOf(if (rawPosSec.isFinite()) rawPosSec.coerceAtLeast(0f) else 0f)
+    }
+    LaunchedEffect(rawPosSec, track?.id) {
+        if (rawPosSec.isFinite()) {
+            displayPosSec = rawPosSec.coerceAtLeast(0f)
+        }
+    }
+    LaunchedEffect(isPlaying, isLoading, safeDurSec, track?.id) {
+        if (isPlaying && !isLoading) {
+            var lastTickMs = SystemClock.elapsedRealtime()
+            while (isActive) {
+                delay(250L)
+                val now = SystemClock.elapsedRealtime()
+                val delta = (now - lastTickMs) / 1000f
+                lastTickMs = now
+                val next = displayPosSec + delta
+                displayPosSec = if (safeDurSec > 0f) next.coerceAtMost(safeDurSec) else next
+            }
+        }
+    }
+    val progress = if (safeDurSec > 0f) (displayPosSec / safeDurSec).coerceIn(0f, 1f) else 0f
 
     var wheelItems by remember { mutableStateOf<List<WheelItemDto>>(emptyList()) }
     var wheelLoading by remember { mutableStateOf(false) }
-    var wheelError by remember { mutableStateOf<String?>(null) }
 
     var activeSeeds by remember { mutableStateOf<List<String>>(emptyList()) }
 
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showDevicesSheet by remember { mutableStateOf(false) }
     var settingGroups by remember { mutableStateOf<List<WaveSettingGroupDto>>(emptyList()) }
     var settingsLoading by remember { mutableStateOf(false) }
     var settingsError by remember { mutableStateOf<String?>(null) }
@@ -128,13 +179,11 @@ fun WaveScreen(
     fun loadWheel(forceRefresh: Boolean = false) {
         if (!authState.yandexLoggedIn) {
             wheelItems = emptyList()
-            wheelError = null
             wheelLoading = false
             return
         }
         scope.launch {
             wheelLoading = true
-            wheelError = null
             try {
                 val seeds = try {
                     CatalogRepository.getActiveWaveSeeds()
@@ -150,8 +199,8 @@ fun WaveScreen(
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (t: Throwable) {
-                wheelError = t.message
+            } catch (_: Throwable) {
+                // Keep previous wheel items on transient failure.
             } finally {
                 wheelLoading = false
             }
@@ -190,8 +239,8 @@ fun WaveScreen(
         }
     }
 
-    LaunchedEffect(isPlaying, isLoading) {
-        if (isPlaying && !isLoading) {
+    LaunchedEffect(isPlaying, isLoading, isControllingRemote) {
+        if (isPlaying && !isLoading && !isControllingRemote) {
             while (isActive) {
                 PlayerRepository.pollMeter()
                 delay(METER_POLL_MS)
@@ -205,37 +254,35 @@ fun WaveScreen(
         else -> WavePaletteKind.YandexWave
     }
 
-    val headerSubtitle = when (source) {
-        is SourceDto.Seed -> source.header.ifBlank {
-            if (isRu) "Волна по подборке" else "Seed wave"
-        }
-        is SourceDto.VkMix -> if (isRu) "Поток ВКонтакте" else "VK stream"
-        is SourceDto.MixedWave -> if (isRu) "Яндекс + ВКонтакте" else "Yandex + VK"
-        else -> if (isRu) "Бесконечный поток для вас" else "Endless stream for you"
-    }
-
-    val heroTitle = when (source) {
-        is SourceDto.Seed -> source.title.ifBlank {
-            if (isRu) "Моя волна" else "My Wave"
-        }
-        is SourceDto.VkMix -> if (isRu) "VK Микс" else "VK Mix"
-        is SourceDto.MixedWave -> if (isRu) "Микс волн" else "Mixed Wave"
+    val hasActiveCustomSeed = (source is SourceDto.Seed) || activeSeeds.any { it != YANDEX_WAVE_STATION }
+    val chipLabel = when {
+        source is SourceDto.Seed && source.title.isNotBlank() -> source.title
+        source is SourceDto.VkMix -> if (isRu) "VK Микс" else "VK Mix"
+        source is SourceDto.MixedWave -> if (isRu) "Микс волн" else "Mixed Wave"
+        hasActiveCustomSeed -> if (isRu) "Настроена" else "Tuned"
         else -> if (isRu) "Моя волна" else "My Wave"
     }
 
-    val accentColor = when (paletteKind) {
-        WavePaletteKind.VkMix -> YaMusicColors.VkBlue
-        WavePaletteKind.MixedWave -> YaMusicColors.YandexYellow
-        WavePaletteKind.YandexWave -> YaMusicColors.YandexYellow
+    val heroTitle = when {
+        track != null && track.artists.isNotBlank() -> track.artists.uppercase(Locale.getDefault())
+        source is SourceDto.Seed && source.title.isNotBlank() -> source.title
+        source is SourceDto.VkMix -> if (isRu) "VK МИКС" else "VK MIX"
+        source is SourceDto.MixedWave -> if (isRu) "МИКС ВОЛН" else "MIXED WAVE"
+        else -> if (isRu) "МОЯ ВОЛНА" else "MY WAVE"
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
         WaveBackground(
-            playing = isPlaying && !isLoading,
+            playing = isPlaying && !isLoading && !isControllingRemote,
             energy = meter.energy,
             bass = meter.bass,
             paletteKind = paletteKind,
             trackColorRgb = track?.colorRgb,
+            moodHue = track?.moodHue,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -243,120 +290,281 @@ fun WaveScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(bottom = 12.dp),
+                .padding(bottom = 6.dp),
         ) {
             WaveTopBar(
                 authState = authState,
+                chipLabel = chipLabel,
+                hasReset = hasActiveCustomSeed && authState.yandexLoggedIn,
+                activeSource = source,
+                isControllingRemote = isControllingRemote,
                 isRu = isRu,
-                hasActiveSettings = activeSeeds.any { it != YANDEX_WAVE_STATION },
                 onOpenSettings = {
                     showSettingsSheet = true
                     if (settingGroups.isEmpty() || settingsError != null) {
                         loadWaveSettings(forceRefresh = false)
                     }
                 },
-                onOpenAccounts = onOpenAccounts,
+                onResetWave = {
+                    activeSeeds = emptyList()
+                    CatalogRepository.tuneWave(emptyList())
+                    loadWheel(forceRefresh = true)
+                },
+                onSelectWave = { PlayerRepository.startWave() },
+                onSelectVkMix = { PlayerRepository.startVkMix() },
+                onSelectMixed = { PlayerRepository.startMixedWave() },
+                onOpenSearch = onOpenSearch,
+                onOpenAccountsOrDevices = {
+                    if (isControllingRemote) {
+                        showDevicesSheet = true
+                    } else {
+                        onOpenAccounts()
+                    }
+                },
             )
 
+            if (isControllingRemote) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.36f))
+                        .clickable { showDevicesSheet = true }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CastConnected,
+                        contentDescription = null,
+                        tint = YaMusicColors.YandexYellow,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (isRu) {
+                            "играет на ${remoteState.deviceTitle}"
+                        } else {
+                            "playing on ${remoteState.deviceTitle}"
+                        },
+                        color = YaMusicColors.YandexYellow,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Central Hero Stage: Artist Title + Cutout/Cover + Triple Translucent Bar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = headerSubtitle,
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
                     text = heroTitle,
                     color = Color.White,
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 29.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.4.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
+                    lineHeight = 32.sp,
                 )
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                WaveHeroPlayButton(
-                    isPlaying = isPlaying,
-                    isLoading = isLoading,
-                    bass = if (isPlaying && !isLoading) meter.bass else 0f,
-                    accentColor = accentColor,
-                    isRu = isRu,
+                HeroVisualStage(
+                    track = track,
+                    bass = if (isPlaying && !isLoading && !isControllingRemote) meter.bass else 0f,
                     onClick = {
                         if (track != null) {
-                            PlayerRepository.playPause()
+                            onOpenPlayer()
+                        } else if (authState.yandexLoggedIn) {
+                            PlayerRepository.startWave()
+                        } else if (authState.vkLoggedIn) {
+                            PlayerRepository.startVkMix()
                         } else {
-                            when {
-                                authState.yandexLoggedIn -> PlayerRepository.startWave()
-                                authState.vkLoggedIn -> PlayerRepository.startVkMix()
-                                else -> onOpenAccounts()
-                            }
+                            onOpenAccounts()
                         }
                     },
                 )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                if (track != null) {
-                    CurrentTrackBlock(
-                        track = track,
-                        liked = snapshot?.liked == true,
-                        disliked = snapshot?.disliked == true,
-                        isRu = isRu,
-                        onOpenAlbum = {
-                            if (!track.isVk && track.albumId.isNotBlank()) {
-                                onOpenTarget("album:${track.albumId}")
-                            }
-                        },
-                        onToggleLike = { PlayerRepository.toggleLike() },
-                        onToggleDislike = { PlayerRepository.toggleDislike() },
-                        onNext = { PlayerRepository.next() },
-                    )
-                } else {
-                    Text(
-                        text = if (isRu) {
-                            "Нажмите Play, чтобы запустить поток"
+                // Triple Translucent Control Bar: [Play/Pause] [Track Pill w/ Progress] [Like]
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable {
+                                if (track != null) {
+                                    PlayerRepository.playPauseSmart()
+                                } else {
+                                    when {
+                                        authState.yandexLoggedIn -> PlayerRepository.startWave()
+                                        authState.vkLoggedIn -> PlayerRepository.startVkMix()
+                                        else -> onOpenAccounts()
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = Color.White,
+                                strokeWidth = 2.5.dp,
+                            )
                         } else {
-                            "Tap Play to start your stream"
-                        },
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
-                    )
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isRu) "Воспроизведение" else "Play or pause",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                    }
+
+                    // Center Track-Title Pill with embedded progress fill
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable(enabled = track != null, onClick = onOpenPlayer),
+                    ) {
+                        if (progress > 0f && track != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(progress)
+                                    .background(Color.White.copy(alpha = 0.14f)),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = track?.displayTitle()?.uppercase(Locale.getDefault())
+                                    ?: if (isRu) "ЗАПУСТИТЬ ПОТОК" else "START STREAM",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (track?.explicit == true) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                CompactBadge(
+                                    text = "E",
+                                    backgroundColor = Color.White.copy(alpha = 0.2f),
+                                    contentColor = Color.White,
+                                )
+                            }
+                        }
+                    }
+
+                    // Right circular action: Like (local) or Devices (remote)
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable {
+                                if (isControllingRemote) {
+                                    showDevicesSheet = true
+                                } else if (track != null) {
+                                    PlayerRepository.toggleLike()
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isControllingRemote) {
+                            Icon(
+                                imageVector = Icons.Rounded.CastConnected,
+                                contentDescription = if (isRu) "Устройства" else "Devices",
+                                tint = YaMusicColors.YandexYellow,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        } else {
+                            val liked = snapshot?.liked == true
+                            Icon(
+                                imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (isRu) "Нравится" else "Like",
+                                tint = if (liked) YaMusicColors.HeartRed else Color.White,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
-
-                WaveSourceSwitcher(
-                    authState = authState,
-                    activeSource = source,
-                    isRu = isRu,
-                    onSelectWave = { PlayerRepository.startWave() },
-                    onSelectVkMix = { PlayerRepository.startVkMix() },
-                    onSelectMixed = { PlayerRepository.startMixedWave() },
-                )
+                // Compact secondary row: Dislike / Next / VK Mix quick switch
+                Row(
+                    modifier = Modifier.padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!isControllingRemote && track != null) {
+                        IconButton(
+                            onClick = { PlayerRepository.toggleDislike() },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            val disliked = snapshot?.disliked == true
+                            Icon(
+                                imageVector = if (disliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+                                contentDescription = if (isRu) "Не нравится" else "Dislike",
+                                tint = if (disliked) YaMusicColors.ErrorRed else Color.White.copy(alpha = 0.62f),
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    if (track != null) {
+                        IconButton(
+                            onClick = { PlayerRepository.nextSmart() },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = if (isRu) "Дальше" else "Next",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(23.dp),
+                            )
+                        }
+                    }
+                    if (authState.vkLoggedIn && authState.yandexLoggedIn) {
+                        CompactSourceToggle(
+                            activeSource = source,
+                            isRu = isRu,
+                            onSelectWave = { PlayerRepository.startWave() },
+                            onSelectVkMix = { PlayerRepository.startVkMix() },
+                            onSelectMixed = { PlayerRepository.startMixedWave() },
+                        )
+                    }
+                }
             }
 
-            if (authState.yandexLoggedIn) {
-                WaveWheelSection(
+            // Frameless Wave Wheel directly on OLED #000000 (no header text or refresh button clutter)
+            if (authState.yandexLoggedIn && (wheelItems.isNotEmpty() || wheelLoading)) {
+                WaveWheelStrip(
                     items = wheelItems,
                     loading = wheelLoading,
-                    error = wheelError,
-                    isRu = isRu,
-                    onRefresh = { loadWheel(forceRefresh = true) },
                     onSelectItem = { item ->
                         handleWheelItemClick(item) { newSeeds ->
                             activeSeeds = newSeeds
@@ -390,443 +598,333 @@ fun WaveScreen(
             onDismiss = { showSettingsSheet = false },
         )
     }
+
+    if (showDevicesSheet) {
+        DevicesSheet(onDismiss = { showDevicesSheet = false })
+    }
 }
 
 @Composable
 private fun WaveTopBar(
     authState: AuthState,
+    chipLabel: String,
+    hasReset: Boolean,
+    activeSource: SourceDto?,
+    isControllingRemote: Boolean,
     isRu: Boolean,
-    hasActiveSettings: Boolean,
     onOpenSettings: () -> Unit,
-    onOpenAccounts: () -> Unit,
+    onResetWave: () -> Unit,
+    onSelectWave: () -> Unit,
+    onSelectVkMix: () -> Unit,
+    onSelectMixed: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenAccountsOrDevices: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (authState.yandexLoggedIn) {
-            Surface(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenSettings),
-                shape = RoundedCornerShape(999.dp),
-                color = Color.Black.copy(alpha = 0.34f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            IconButton(onClick = onOpenAccountsOrDevices) {
+                Icon(
+                    imageVector = if (isControllingRemote) Icons.Rounded.CastConnected else Icons.Rounded.ManageAccounts,
+                    contentDescription = if (isRu) "Аккаунты и устройства" else "Accounts and devices",
+                    tint = if (isControllingRemote) YaMusicColors.YandexYellow else Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(23.dp),
+                )
+            }
+            if (authState.yandexLoggedIn && !hasReset && activeSource !is SourceDto.VkMix && activeSource !is SourceDto.MixedWave) {
+                IconButton(onClick = onOpenSettings) {
                     Icon(
                         imageVector = Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
+                        contentDescription = if (isRu) "Настройка волны" else "Tune wave",
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(21.dp),
                     )
-                    Text(
-                        text = if (isRu) "Настройка волны" else "Tune wave",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (hasActiveSettings) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(YaMusicColors.YandexYellow),
+                }
+            }
+        }
+
+        if (authState.yandexLoggedIn) {
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(horizontal = 6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.Black.copy(alpha = 0.34f))
+                    .clickable(onClick = onOpenSettings)
+                    .padding(start = 14.dp, end = if (hasReset) 6.dp else 14.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = chipLabel,
+                    color = if (hasReset) YaMusicColors.YandexYellow else Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (hasReset) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(YaMusicColors.YandexYellow)
+                            .clickable(onClick = onResetWave),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = if (isRu) "Сбросить" else "Reset",
+                            tint = Color(0xFF141414),
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
             }
+        } else if (authState.vkLoggedIn) {
+            CompactSourceToggle(
+                activeSource = activeSource,
+                isRu = isRu,
+                onSelectWave = onSelectWave,
+                onSelectVkMix = onSelectVkMix,
+                onSelectMixed = onSelectMixed,
+            )
         } else {
             Spacer(modifier = Modifier.width(8.dp))
         }
 
-        Surface(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .clickable(onClick = onOpenAccounts),
-            shape = RoundedCornerShape(999.dp),
-            color = Color.Black.copy(alpha = 0.34f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    if (authState.yandexLoggedIn) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(YaMusicColors.YandexYellow),
-                        )
-                    }
-                    if (authState.vkLoggedIn) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(YaMusicColors.VkBlue),
-                        )
-                    }
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ManageAccounts,
-                    contentDescription = if (isRu) "Аккаунты" else "Accounts",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+        IconButton(onClick = onOpenSearch) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = if (isRu) "Поиск" else "Search",
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun WaveHeroPlayButton(
-    isPlaying: Boolean,
-    isLoading: Boolean,
+private fun HeroVisualStage(
+    track: TrackDto?,
     bass: Float,
-    accentColor: Color,
-    isRu: Boolean,
     onClick: () -> Unit,
 ) {
-    val pulseScale = 1f + (bass.coerceIn(0f, 1.2f) * 0.06f)
+    val pulseScale = 1f + (bass.coerceIn(0f, 1.0f) * 0.03f)
+    val cutoutUrl = track?.cutoutUrl?.trim()?.takeIf { it.isNotEmpty() }
 
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(104.dp)
-            .graphicsLayer {
-                scaleX = pulseScale
-                scaleY = pulseScale
-            }
-            .shadow(
-                elevation = 24.dp,
-                shape = CircleShape,
-                ambientColor = accentColor.copy(alpha = 0.45f),
-                spotColor = accentColor.copy(alpha = 0.45f),
-            )
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.28f),
-                        Color.Black.copy(alpha = 0.36f),
-                    ),
-                ),
-            )
-            .border(
-                width = 1.5.dp,
-                color = Color.White.copy(alpha = 0.38f),
-                shape = CircleShape,
-            )
-            .clickable(onClick = onClick),
-    ) {
-        if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(40.dp),
-                color = Color.White,
-                strokeWidth = 3.dp,
-            )
-        } else {
-            Icon(
-                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (isPlaying) {
-                    if (isRu) "Пауза" else "Pause"
-                } else {
-                    if (isRu) "Воспроизвести" else "Play"
-                },
-                tint = Color.White,
-                modifier = Modifier.size(50.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun CurrentTrackBlock(
-    track: TrackDto,
-    liked: Boolean,
-    disliked: Boolean,
-    isRu: Boolean,
-    onOpenAlbum: () -> Unit,
-    onToggleLike: () -> Unit,
-    onToggleDislike: () -> Unit,
-    onNext: () -> Unit,
-) {
-    val displayTitle = remember(track.title, track.version) {
-        if (track.version.isNotBlank()) "${track.title} (${track.version})" else track.title
-    }
-    val canOpenAlbum = !track.isVk && track.albumId.isNotBlank()
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = displayTitle,
-            color = Color.White,
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = if (canOpenAlbum) {
-                Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onOpenAlbum)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            } else {
-                Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-            },
-        )
-        Text(
-            text = track.artists,
-            color = Color.White.copy(alpha = 0.72f),
-            fontSize = 14.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
-
-        Row(
-            modifier = Modifier.padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    if (cutoutUrl != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(250.dp)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.BottomCenter,
         ) {
-            IconButton(onClick = onToggleDislike) {
-                Icon(
-                    imageVector = if (disliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
-                    contentDescription = if (isRu) "Не нравится" else "Dislike",
-                    tint = if (disliked) YaMusicColors.ErrorRed else Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            IconButton(onClick = onToggleLike) {
-                Icon(
-                    imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = if (isRu) "Нравится" else "Like",
-                    tint = if (liked) YaMusicColors.YandexYellow else Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            IconButton(onClick = onNext) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = if (isRu) "Следующий трек" else "Next track",
-                    tint = Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier.size(26.dp),
-                )
-            }
+            SubcomposeAsyncImage(
+                model = cutoutUrl,
+                contentDescription = track.artists,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(246.dp)
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Black,
+                                0.65f to Color.Black,
+                                1f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            )
+            CoverArt(
+                coverUrl = track.coverUrl,
+                contentDescription = track.title,
+                isVk = track.isVk,
+                accentColor = rgbToColor(track.colorRgb),
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .size(104.dp)
+                    .graphicsLayer {
+                        scaleX = pulseScale
+                        scaleY = pulseScale
+                    }
+                    .shadow(16.dp, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp)),
+            )
+        }
+    } else if (track != null) {
+        Box(
+            modifier = Modifier
+                .size(196.dp)
+                .graphicsLayer {
+                    scaleX = pulseScale
+                    scaleY = pulseScale
+                }
+                .shadow(24.dp, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            CoverArt(
+                coverUrl = track.coverUrl,
+                contentDescription = track.title,
+                isVk = track.isVk,
+                accentColor = rgbToColor(track.colorRgb),
+                placeholderIconSize = 52.dp,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .size(164.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.08f))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = YaMusicColors.YandexYellow,
+                modifier = Modifier.size(64.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun WaveSourceSwitcher(
-    authState: AuthState,
+private fun CompactSourceToggle(
     activeSource: SourceDto?,
     isRu: Boolean,
     onSelectWave: () -> Unit,
     onSelectVkMix: () -> Unit,
     onSelectMixed: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = Color.Black.copy(alpha = 0.34f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            WaveSourcePill(
-                label = if (isRu) "Моя волна" else "My Wave",
-                icon = Icons.Rounded.Waves,
-                selected = activeSource == null || activeSource is SourceDto.Wave || activeSource is SourceDto.Seed,
-                enabled = authState.yandexLoggedIn,
-                selectedColor = YaMusicColors.YandexYellow,
-                selectedContentColor = Color(0xFF141414),
-                onClick = onSelectWave,
-            )
-            WaveSourcePill(
-                label = if (isRu) "VK Микс" else "VK Mix",
-                icon = Icons.Rounded.GraphicEq,
-                selected = activeSource is SourceDto.VkMix,
-                enabled = authState.vkLoggedIn,
-                selectedColor = YaMusicColors.VkBlue,
-                selectedContentColor = Color.White,
-                onClick = onSelectVkMix,
-            )
-            WaveSourcePill(
-                label = if (isRu) "Микс" else "Mixed",
-                icon = Icons.Rounded.AutoAwesome,
-                selected = activeSource is SourceDto.MixedWave,
-                enabled = authState.yandexLoggedIn && authState.vkLoggedIn,
-                selectedColor = YaMusicColors.YandexOrange,
-                selectedContentColor = Color.White,
-                onClick = onSelectMixed,
-            )
-        }
-    }
-}
-
-@Composable
-private fun WaveSourcePill(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    enabled: Boolean,
-    selectedColor: Color,
-    selectedContentColor: Color,
-    onClick: () -> Unit,
-) {
-    val bg by animateColorAsState(
-        targetValue = if (selected) selectedColor else Color.Transparent,
-        animationSpec = tween(250),
-        label = "sourcePillBg",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = when {
-            selected -> selectedContentColor
-            enabled -> Color.White.copy(alpha = 0.86f)
-            else -> Color.White.copy(alpha = 0.34f)
-        },
-        animationSpec = tween(250),
-        label = "sourcePillFg",
-    )
-
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(bg)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .background(Color.Black.copy(alpha = 0.34f))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(16.dp),
+        val isWave = activeSource == null || activeSource is SourceDto.Wave || activeSource is SourceDto.Seed
+        val isVk = activeSource is SourceDto.VkMix
+        val isMixed = activeSource is SourceDto.MixedWave
+
+        MiniPill(
+            label = if (isRu) "Яндекс" else "Ya",
+            selected = isWave,
+            selectedBg = YaMusicColors.YandexYellow,
+            selectedFg = Color(0xFF141414),
+            onClick = onSelectWave,
         )
-        Text(
-            text = label,
-            color = contentColor,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
+        MiniPill(
+            label = "VK",
+            selected = isVk,
+            selectedBg = YaMusicColors.VkBlue,
+            selectedFg = Color.White,
+            onClick = onSelectVkMix,
+        )
+        MiniPill(
+            label = if (isRu) "Микс" else "Mix",
+            selected = isMixed,
+            selectedBg = YaMusicColors.YandexOrange,
+            selectedFg = Color.White,
+            onClick = onSelectMixed,
         )
     }
 }
 
 @Composable
-private fun WaveWheelSection(
+private fun MiniPill(
+    label: String,
+    selected: Boolean,
+    selectedBg: Color,
+    selectedFg: Color,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) selectedBg else Color.Transparent,
+        animationSpec = tween(220),
+        label = "miniPillBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) selectedFg else Color.White.copy(alpha = 0.65f),
+        animationSpec = tween(220),
+        label = "miniPillFg",
+    )
+    Text(
+        text = label,
+        color = fg,
+        fontSize = 11.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun WaveWheelStrip(
     items: List<WheelItemDto>,
     loading: Boolean,
-    error: String?,
-    isRu: Boolean,
-    onRefresh: () -> Unit,
     onSelectItem: (WheelItemDto) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
+    if (items.isEmpty() && loading) {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .height(126.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = if (isRu) "Колесо волн" else "Wave wheel",
-                color = Color.White.copy(alpha = 0.9f),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                color = YaMusicColors.YandexYellow,
+                strokeWidth = 2.dp,
             )
-            IconButton(
-                onClick = onRefresh,
-                enabled = !loading,
-                modifier = Modifier.size(32.dp),
-            ) {
-                if (loading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = Color.White.copy(alpha = 0.8f),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = if (isRu) "Обновить" else "Refresh",
-                        tint = Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
         }
-
-        when {
-            items.isEmpty() && error != null -> {
-                Text(
-                    text = if (isRu) "Не удалось загрузить колесо волн" else "Couldn't load wave wheel",
-                    color = Color.White.copy(alpha = 0.6f),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-            items.isEmpty() && loading -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(112.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        color = YaMusicColors.YandexYellow,
-                        strokeWidth = 2.dp,
-                    )
-                }
-            }
-            items.isNotEmpty() -> {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    itemsIndexed(
-                        items = items,
-                        key = { index, item -> "${index}_${item.name}_${item.seeds.joinToString(",")}" },
-                    ) { _, item ->
-                        WheelItemCard(
-                            item = item,
-                            onClick = { onSelectItem(item) },
-                        )
-                    }
-                }
-            }
+        return
+    }
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        itemsIndexed(
+            items = items,
+            key = { index, item -> "${index}_${item.name}_${item.seeds.joinToString(",")}" },
+        ) { _, item ->
+            WheelItemAuraCard(
+                item = item,
+                onClick = { onSelectItem(item) },
+            )
         }
     }
 }
 
 @Composable
-private fun WheelItemCard(
+private fun WheelItemAuraCard(
     item: WheelItemDto,
     onClick: () -> Unit,
 ) {
@@ -835,86 +933,148 @@ private fun WheelItemCard(
         when {
             rgb != null -> Color((rgb.toLong() and 0xFFFFFFL) or 0xFF000000L)
             item.controlAccent -> YaMusicColors.YandexYellow
-            else -> YaMusicColors.YandexOrange
+            else -> Color(0xFF536DFE)
         }
     }
-    val coverShape = if (item.round) CircleShape else RoundedCornerShape(16.dp)
     val coverUrl = item.coverUrl?.trim()?.takeIf { it.isNotEmpty() }
 
-    Column(
+    if (item.controlAccent) {
+        // Pure transparent icon + yellow label directly on #000000 (no gray square!)
+        Column(
+            modifier = Modifier
+                .width(114.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier.size(58.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (coverUrl != null) {
+                    SubcomposeAsyncImage(
+                        model = coverUrl,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Fit,
+                        error = {
+                            Icon(
+                                imageVector = Icons.Rounded.Waves,
+                                contentDescription = null,
+                                tint = YaMusicColors.YandexYellow,
+                                modifier = Modifier.size(40.dp),
+                            )
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Waves,
+                        contentDescription = null,
+                        tint = YaMusicColors.YandexYellow,
+                        modifier = Modifier.size(40.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = item.name,
+                color = YaMusicColors.YandexYellow,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                lineHeight = 15.sp,
+                textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
+
+    // Artist or mood/activity/genre item: frameless radial aura dome fading into #000000
+    Box(
         modifier = Modifier
-            .width(108.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = if (item.round) Alignment.CenterHorizontally else Alignment.Start,
+            .width(126.dp)
+            .height(136.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.TopCenter,
     ) {
         Box(
             modifier = Modifier
-                .size(96.dp)
-                .shadow(
-                    elevation = 12.dp,
-                    shape = coverShape,
-                    ambientColor = glowColor.copy(alpha = 0.55f),
-                    spotColor = glowColor.copy(alpha = 0.55f),
-                )
-                .clip(coverShape)
+                .fillMaxWidth()
+                .height(126.dp)
+                .align(Alignment.BottomCenter)
                 .background(
-                    Brush.linearGradient(
-                        listOf(
-                            glowColor.copy(alpha = 0.85f),
-                            glowColor.copy(alpha = 0.35f),
-                            Color(0xFF141414),
-                        ),
+                    Brush.radialGradient(
+                        0f to glowColor.copy(alpha = 0.56f),
+                        0.58f to glowColor.copy(alpha = 0.22f),
+                        1f to Color.Transparent,
                     ),
-                )
-                .border(
-                    width = 1.dp,
-                    color = glowColor.copy(alpha = 0.5f),
-                    shape = coverShape,
                 ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = if (item.round) Icons.Rounded.Person else Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.7f),
-                modifier = Modifier.size(32.dp),
-            )
-            if (coverUrl != null) {
-                AsyncImage(
-                    model = coverUrl,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Text(
-            text = item.name,
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            lineHeight = 14.sp,
-            textAlign = if (item.round) TextAlign.Center else TextAlign.Start,
-            modifier = Modifier.fillMaxWidth(),
         )
 
-        if (item.description.isNotBlank()) {
-            Spacer(modifier = Modifier.height(1.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (item.round) 68.dp else 62.dp)
+                    .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (coverUrl != null) {
+                    SubcomposeAsyncImage(
+                        model = coverUrl,
+                        contentDescription = item.name,
+                        contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
+                        error = {
+                            Icon(
+                                imageVector = if (item.round) Icons.Rounded.Person else Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(32.dp),
+                            )
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (item.round) Icons.Rounded.Person else Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (item.description.isNotBlank()) {
+                Text(
+                    text = item.description,
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
             Text(
-                text = item.description,
-                color = Color.White.copy(alpha = 0.6f),
-                fontSize = 10.sp,
-                maxLines = 1,
+                text = item.name,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                lineHeight = 15.sp,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = if (item.round) TextAlign.Center else TextAlign.Start,
-                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
             )
         }
     }

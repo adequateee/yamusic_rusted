@@ -22,12 +22,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
+import coil3.compose.SubcomposeAsyncImage
 import io.github.adequateee.yamusicrusted.R
 import io.github.adequateee.yamusicrusted.ui.theme.YaMusicColors
 import java.util.Locale
@@ -44,38 +45,52 @@ fun CoverArt(
     placeholderIconSize: Dp = 24.dp,
 ) {
     val cleanUrl = coverUrl?.trim()?.takeIf { it.isNotEmpty() }
-    val bgBrush = when {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val fallbackBg = when {
         accentColor != null -> Brush.linearGradient(
             listOf(
-                accentColor.copy(alpha = 0.85f),
-                accentColor.copy(alpha = 0.4f),
+                accentColor.copy(alpha = 0.72f),
+                accentColor.copy(alpha = 0.35f),
                 YaMusicColors.BgSecondaryDark,
             ),
         )
         isVk -> Brush.linearGradient(
             listOf(Color(0xFF1D3B8B), YaMusicColors.VkBlue, Color(0xFF0E172A)),
         )
-        else -> Brush.linearGradient(
-            listOf(Color(0xFF332A0D), Color(0xFF6B5312), Color(0xFF18181D)),
-        )
+        isDark -> Brush.linearGradient(listOf(Color(0xFF1D1D22), Color(0xFF16161A)))
+        else -> Brush.linearGradient(listOf(Color(0xFFEAE8E3), Color(0xFFDFDDD7)))
+    }
+    val placeholderTint = if (isDark || accentColor != null || isVk) {
+        Color.White.copy(alpha = 0.36f)
+    } else {
+        Color.Black.copy(alpha = 0.30f)
     }
 
     Box(
-        modifier = modifier.background(bgBrush),
+        modifier = modifier.background(fallbackBg),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = if (isArtist) Icons.Rounded.Person else Icons.Rounded.MusicNote,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.6f),
-            modifier = Modifier.size(placeholderIconSize),
-        )
         if (cleanUrl != null) {
-            AsyncImage(
+            SubcomposeAsyncImage(
                 model = cleanUrl,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
+                error = {
+                    Icon(
+                        imageVector = if (isArtist) Icons.Rounded.Person else Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = placeholderTint,
+                        modifier = Modifier.size(placeholderIconSize),
+                    )
+                },
                 modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                imageVector = if (isArtist) Icons.Rounded.Person else Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = placeholderTint,
+                modifier = Modifier.size(placeholderIconSize),
             )
         }
     }

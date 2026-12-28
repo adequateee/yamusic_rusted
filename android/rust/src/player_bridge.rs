@@ -37,6 +37,26 @@ static TRACK_CACHE: OnceLock<Mutex<HashMap<String, Track>>> = OnceLock::new();
 static YANDEX_API: OnceLock<RwLock<Option<Api>>> = OnceLock::new();
 static VK_API: OnceLock<RwLock<Option<VkApi>>> = OnceLock::new();
 static YANDEX_UID: OnceLock<RwLock<String>> = OnceLock::new();
+static REMOTE_CONTROLLER: OnceLock<Mutex<Option<api::ynison::RemoteController>>> = OnceLock::new();
+static REMOTE_OBSERVER: OnceLock<Mutex<Option<Arc<dyn RemoteObserver>>>> = OnceLock::new();
+static REMOTE_LAST: OnceLock<Mutex<api::ynison::RemoteSnapshot>> = OnceLock::new();
+static REMOTE_FETCHING: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+
+fn remote_controller_slot() -> &'static Mutex<Option<api::ynison::RemoteController>> {
+    REMOTE_CONTROLLER.get_or_init(|| Mutex::new(None))
+}
+
+fn remote_observer_slot() -> &'static Mutex<Option<Arc<dyn RemoteObserver>>> {
+    REMOTE_OBSERVER.get_or_init(|| Mutex::new(None))
+}
+
+fn remote_last_slot() -> &'static Mutex<api::ynison::RemoteSnapshot> {
+    REMOTE_LAST.get_or_init(|| Mutex::new(api::ynison::RemoteSnapshot::default()))
+}
+
+fn remote_fetching_slot() -> &'static Mutex<std::collections::HashSet<String>> {
+    REMOTE_FETCHING.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
 
 fn observer_slot() -> &'static Mutex<Option<Arc<dyn PlayerObserver>>> {
     OBSERVER.get_or_init(|| Mutex::new(None))
@@ -337,6 +357,10 @@ pub struct TrackDto {
     pub album_title: String,
     pub duration_ms: u64,
     pub cover_url: Option<String>,
+    pub cutout_url: Option<String>,
+    pub background_video_uri: Option<String>,
+    pub mood_hue: Option<f32>,
+    pub mood_energy: Option<f32>,
     pub explicit: bool,
     pub is_vk: bool,
     pub color_rgb: Option<u32>,
@@ -429,6 +453,31 @@ pub struct YnisonDeviceDto {
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
+pub struct RemoteStateDto {
+    pub connected: bool,
+    pub active: bool,
+    pub device_id: String,
+    pub device_title: String,
+    pub device_kind: String,
+    pub volume: f32,
+    pub track: Option<TrackDto>,
+    pub playing: bool,
+    pub position_sec: f32,
+    pub duration_sec: f32,
+    pub repeat: RepeatDto,
+    pub shuffled: bool,
+    pub queue: Vec<TrackDto>,
+    pub queue_index: u32,
+    pub devices: Vec<YnisonDeviceDto>,
+    pub updated_at_ms: u64,
+}
+
+#[uniffi::export(callback_interface)]
+pub trait RemoteObserver: Send + Sync {
+    fn on_remote_changed(&self, state: RemoteStateDto);
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
 pub struct PlayerSnapshot {
     pub status: PlayerStatusDto,
     pub uid: String,
@@ -473,6 +522,10 @@ pub(crate) fn track_to_dto(t: &Track) -> TrackDto {
         album_title: t.album_title.clone(),
         duration_ms: t.duration_ms,
         cover_url: covers::track_url(t, TRACK_COVER_PX),
+        cutout_url: t.cutout_url(),
+        background_video_uri: t.background_video_uri.clone(),
+        mood_hue: t.mood.map(|m| m.hue),
+        mood_energy: t.mood.map(|m| m.energy),
         explicit: t.explicit,
         is_vk: vk_api::is_vk_track(&t.id),
         color_rgb: color_to_rgb(t.color),
@@ -1037,4 +1090,285 @@ pub fn transfer_to_device(device_id: Option<String>) -> Result<(), BridgeError> 
         Ok(Err(e)) => Err(BridgeError::msg(e)),
         Err(_) => Err(BridgeError::msg("Таймаут передачи воспроизведения")),
     }
+}
+
+fn empty_remote_state() -> RemoteStateDto {
+    RemoteStateDto {
+        connected: false,
+        active: false,
+        device_id: String::new(),
+        device_title: String::new(),
+        device_kind: String::new(),
+        volume: 1.0,
+        track: None,
+        playing: false,
+        position_sec: 0.0,
+        duration_sec: 0.0,
+        repeat: RepeatDto::Off,
+        shuffled: false,
+        queue: Vec::new(),
+        queue_index: 0,
+        devices: Vec::new(),
+        updated_at_ms: 0,
+    }
+}
+
+fn build_remote_state_dto(snap: &api::ynison::RemoteSnapshot) -> RemoteStateDto {
+    let devices = snap
+        .devices
+        .iter()
+        .map(|d| YnisonDeviceDto {
+            id: d.id.clone(),
+            title: d.title.clone(),
+            kind: d.kind.clone(),
+            active: d.active,
+        })
+        .collect();
+
+    let Some(ref dev) = snap.active_device else {
+        return RemoteStateDto {
+            connected: snap.connected,
+            devices,
+            updated_at_ms: snap.observed_at_ms,
+            ..empty_remote_state()
+        };
+    };
+
+    let mut queue = Vec::new();
+    let mut track = None;
+    let mut playing = false;
+    let mut position_sec = 0.0f32;
+    let mut duration_sec = (snap.duration_ms as f32) / 1000.0;
+    let mut repeat = RepeatDto::Off;
+    let mut shuffled = false;
+    let mut queue_index = 0u32;
+
+    if let Some(ref p) = snap.playing {
+        playing = !p.paused;
+        position_sec = (p.progress_ms as f32) / 1000.0;
+        repeat = p.repeat.into();
+        shuffled = p.shuffle_indices.is_some();
+        queue_index = p.index as u32;
+
+        // Строим очередь из кэшированных метаданных (без сетевых запросов на горячем пути).
+        for tid in &p.track_ids {
+            if let Some(t) = cached_track(tid) {
+                queue.push(track_to_dto(&t));
+            }
+        }
+        if let Some(tid) = p.track_id() {
+            if let Some(t) = cached_track(tid) {
+                if duration_sec <= 0.0 && t.duration_ms > 0 {
+                    duration_sec = (t.duration_ms as f32) / 1000.0;
+                }
+                track = Some(track_to_dto(&t));
+            }
+        }
+    }
+
+    RemoteStateDto {
+        connected: snap.connected,
+        active: true,
+        device_id: dev.id.clone(),
+        device_title: dev.title.clone(),
+        device_kind: dev.kind.clone(),
+        volume: snap.active_volume,
+        track,
+        playing,
+        position_sec,
+        duration_sec,
+        repeat,
+        shuffled,
+        queue,
+        queue_index,
+        devices,
+        updated_at_ms: snap.observed_at_ms,
+    }
+}
+
+fn emit_remote_snapshot(snap: &api::ynison::RemoteSnapshot) {
+    let obs = remote_observer_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(obs) = obs {
+        obs.on_remote_changed(build_remote_state_dto(snap));
+    }
+}
+
+fn maybe_fetch_missing_remote_tracks(snap: &api::ynison::RemoteSnapshot) {
+    let Some(ref p) = snap.playing else { return };
+    if p.track_ids.is_empty() {
+        return;
+    }
+    let missing: Vec<String> = {
+        let mut fetching = remote_fetching_slot().lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = Vec::new();
+        // Сначала текущий трек, затем ближайшие до 30 штук.
+        if let Some(cur) = p.track_id() {
+            if cached_track(cur).is_none() && fetching.insert(cur.to_string()) {
+                out.push(cur.to_string());
+            }
+        }
+        let start = p.index.saturating_sub(2);
+        let end = (p.index + 25).min(p.track_ids.len());
+        for tid in &p.track_ids[start..end] {
+            if cached_track(tid).is_none() && fetching.insert(tid.clone()) {
+                out.push(tid.clone());
+            }
+        }
+        out
+    };
+    if missing.is_empty() {
+        return;
+    }
+    let Some(api) = yandex_api() else {
+        let mut fetching = remote_fetching_slot().lock().unwrap_or_else(|e| e.into_inner());
+        for id in &missing {
+            fetching.remove(id);
+        }
+        return;
+    };
+    let _ = thread::Builder::new()
+        .name("ynison-tracks".into())
+        .spawn(move || {
+            let res = api.tracks(&missing);
+            {
+                let mut fetching = remote_fetching_slot().lock().unwrap_or_else(|e| e.into_inner());
+                for id in &missing {
+                    fetching.remove(id);
+                }
+            }
+            if let Ok(tracks) = res {
+                if !tracks.is_empty() {
+                    remember_tracks(&tracks);
+                    let latest = remote_last_slot()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    emit_remote_snapshot(&latest);
+                }
+            }
+        });
+}
+
+pub(crate) fn stop_ynison_remote() {
+    let old = remote_controller_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(ctrl) = old {
+        ctrl.stop();
+    }
+    let empty = api::ynison::RemoteSnapshot::default();
+    *remote_last_slot().lock().unwrap_or_else(|e| e.into_inner()) = empty.clone();
+    emit_remote_snapshot(&empty);
+}
+
+/// Устанавливает наблюдатель удалённого состояния Ynison и сразу отправляет текущий снимок.
+#[uniffi::export]
+pub fn set_remote_observer(observer: Option<Box<dyn RemoteObserver>>) {
+    let arc = observer.map(Arc::from);
+    *remote_observer_slot().lock().unwrap_or_else(|e| e.into_inner()) = arc.clone();
+    if let Some(obs) = arc {
+        let snap = remote_last_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        obs.on_remote_changed(build_remote_state_dto(&snap));
+    }
+}
+
+/// Включает или выключает живой теневой WebSocket-пульт Ynison (при открытии/сворачивании приложения).
+#[uniffi::export]
+pub fn ynison_remote_set_foreground(foreground: bool) {
+    if !foreground {
+        stop_ynison_remote();
+        return;
+    }
+    let Some(api) = yandex_api() else {
+        stop_ynison_remote();
+        return;
+    };
+    let token = api.token();
+    if token.trim().is_empty() {
+        stop_ynison_remote();
+        return;
+    }
+    let mut slot = remote_controller_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_some() {
+        return;
+    }
+    let my_id = api::ynison::device_id();
+    let ctrl = api::ynison::RemoteController::start(
+        token,
+        my_id,
+        Arc::new(|snap| {
+            *remote_last_slot().lock().unwrap_or_else(|e| e.into_inner()) = snap.clone();
+            maybe_fetch_missing_remote_tracks(&snap);
+            emit_remote_snapshot(&snap);
+        }),
+    );
+    *slot = Some(ctrl);
+}
+
+/// Возвращает актуальный снимок удалённого состояния Ynison.
+#[uniffi::export]
+pub fn ynison_remote_state() -> RemoteStateDto {
+    let snap = remote_last_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    build_remote_state_dto(&snap)
+}
+
+fn send_remote_cmd(cmd: api::ynison::RemoteCmd) {
+    if let Some(ctrl) = remote_controller_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        ctrl.send(cmd);
+    }
+}
+
+#[uniffi::export]
+pub fn ynison_remote_play_pause() {
+    send_remote_cmd(api::ynison::RemoteCmd::PlayPause);
+}
+
+#[uniffi::export]
+pub fn ynison_remote_next() {
+    send_remote_cmd(api::ynison::RemoteCmd::Next);
+}
+
+#[uniffi::export]
+pub fn ynison_remote_prev() {
+    send_remote_cmd(api::ynison::RemoteCmd::Prev);
+}
+
+#[uniffi::export]
+pub fn ynison_remote_seek(seconds: f32) {
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    send_remote_cmd(api::ynison::RemoteCmd::Seek(ms));
+}
+
+#[uniffi::export]
+pub fn ynison_remote_jump_queue(index: u32) {
+    send_remote_cmd(api::ynison::RemoteCmd::JumpIndex(index as usize));
+}
+
+#[uniffi::export]
+pub fn ynison_remote_set_repeat(repeat: RepeatDto) {
+    send_remote_cmd(api::ynison::RemoteCmd::SetRepeat(repeat.into()));
+}
+
+#[uniffi::export]
+pub fn ynison_remote_set_shuffle(enabled: bool) {
+    send_remote_cmd(api::ynison::RemoteCmd::SetShuffle(enabled));
+}
+
+#[uniffi::export]
+pub fn ynison_remote_set_volume(device_id: String, volume: f32) {
+    send_remote_cmd(api::ynison::RemoteCmd::SetVolume { device_id, volume });
 }

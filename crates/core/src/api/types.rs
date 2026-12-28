@@ -80,6 +80,9 @@ pub struct Track {
     /// Фото без фона, выпущенное к самому релизу (`cutoutCover` трека); есть не у всех.
     #[cfg_attr(target_os = "android", allow(dead_code))]
     pub cutout: Option<String>,
+    /// Короткий фоновый видеоролик (микро-клип) трека (`backgroundVideoUri`).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub background_video_uri: Option<String>,
     pub explicit: bool,
     pub lyrics: bool,
     /// Популярный трек альбома (`bests`): у оригинала молния в строке.
@@ -141,6 +144,7 @@ impl Track {
             duration_ms,
             cover,
             cutout: None,
+            background_video_uri: None,
             explicit,
             lyrics,
             best: false,
@@ -666,6 +670,7 @@ pub fn parse_track(v: &Value) -> Option<Track> {
         duration_ms: v.get("durationMs").and_then(|d| d.as_u64()).unwrap_or(0),
         cover: v.get("coverUri").and_then(|c| c.as_str()).map(String::from),
         cutout: v.pointer("/cutoutCover/uri").and_then(|c| c.as_str()).map(String::from),
+        background_video_uri: normalize_media_url(v.get("backgroundVideoUri").and_then(Value::as_str)),
         explicit: v.get("contentWarning").and_then(|c| c.as_str()) == Some("explicit")
             || v.get("explicit").and_then(|c| c.as_bool()).unwrap_or(false),
         lyrics: flag("hasAvailableSyncLyrics") || flag("hasAvailableTextLyrics"),
@@ -685,6 +690,23 @@ pub fn parse_track(v: &Value) -> Option<Track> {
         remember_position: v.get("rememberPosition").and_then(Value::as_bool).unwrap_or(false),
         stream_progress: v.pointer("/streamProgress/endPositionSec").and_then(Value::as_f64).map(|s| s as f32),
     })
+}
+
+/// Нормализует URL медиа-ресурса (микро-клипа): обрезает пробелы, отбрасывает пустое и приводит схему к `https://`.
+fn normalize_media_url(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s.starts_with("https://") {
+        Some(s.to_string())
+    } else if let Some(rest) = s.strip_prefix("http://") {
+        Some(format!("https://{rest}"))
+    } else if let Some(rest) = s.strip_prefix("//") {
+        Some(format!("https://{rest}"))
+    } else {
+        Some(format!("https://{s}"))
+    }
 }
 
 /// День по местному времени из даты ISO 8601 с поясом; без времени — как есть.
@@ -1329,6 +1351,41 @@ mod tests {
         assert_eq!(release_only.cutout_url().as_deref(), Some("https://avatars.yandex.net/release/orig"));
         let none = parse_track(&json!({"id": 1, "title": "A"})).unwrap();
         assert_eq!(none.cutout_url(), None);
+    }
+
+    #[test]
+    fn parse_track_normalizes_background_video_uri() {
+        let https = parse_track(&json!({
+            "id": 1,
+            "title": "Clip",
+            "backgroundVideoUri": " https://video.music.yandex.net/abc/1.mp4 "
+        }))
+        .unwrap();
+        assert_eq!(https.background_video_uri.as_deref(), Some("https://video.music.yandex.net/abc/1.mp4"));
+
+        let http = parse_track(&json!({
+            "id": 2,
+            "title": "Clip",
+            "backgroundVideoUri": "http://video.music.yandex.net/abc/2.mp4"
+        }))
+        .unwrap();
+        assert_eq!(http.background_video_uri.as_deref(), Some("https://video.music.yandex.net/abc/2.mp4"));
+
+        let bare = parse_track(&json!({
+            "id": 3,
+            "title": "Clip",
+            "backgroundVideoUri": "video.music.yandex.net/abc/3.mp4"
+        }))
+        .unwrap();
+        assert_eq!(bare.background_video_uri.as_deref(), Some("https://video.music.yandex.net/abc/3.mp4"));
+
+        let empty = parse_track(&json!({
+            "id": 4,
+            "title": "NoClip",
+            "backgroundVideoUri": "   "
+        }))
+        .unwrap();
+        assert_eq!(empty.background_video_uri, None);
     }
 
     #[test]

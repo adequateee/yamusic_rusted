@@ -27,6 +27,7 @@ object YaMusicColors {
     val YandexYellow = Color(0xFFFFDB4D)
     val YandexOrange = Color(0xFFFF5500)
     val VkBlue = Color(0xFF3A71F9)
+    val HeartRed = Color(0xFFFF4B3A)
     val ErrorRed = Color(0xFFE5312E)
     val GoodGreen = Color(0xFF3BB33B)
 }

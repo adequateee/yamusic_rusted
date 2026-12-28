@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
         val bootstrapError = App.bootstrapError
 
         SleepTimerManager.attach(applicationContext)
+        SettingsRepository.attach(applicationContext)
         if (info != null) {
             SettingsRepository.load()
         }
@@ -152,6 +153,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         connectMediaController()
         if (App.bootstrap != null) {
+            PlayerRepository.setRemoteForeground(true)
             lifecycleScope.launch {
                 try {
                     PlayerRepository.refreshAuthState()
@@ -165,6 +167,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        PlayerRepository.setRemoteForeground(false)
         mediaController = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
