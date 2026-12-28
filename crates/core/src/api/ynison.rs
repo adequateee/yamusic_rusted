@@ -2,7 +2,10 @@
 //! трек и позицию. По нему приложение продолжает с того места, где остановились здесь или в
 //! другом клиенте.
 
+mod remote;
 mod session;
+
+pub use remote::{RemoteCmd, RemoteController, RemoteSnapshot};
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;

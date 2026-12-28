@@ -5,6 +5,7 @@ pub mod audio;
 pub mod config;
 pub mod data;
 pub mod fmt;
+pub mod kinetic;
 pub mod player;
 pub mod update;
 pub mod vk_api;

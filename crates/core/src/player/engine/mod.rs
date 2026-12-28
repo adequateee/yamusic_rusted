@@ -121,6 +121,7 @@ pub(super) struct Engine {
     loaded: bool,
     paused: bool,
     volume: f32,
+    ducked: bool,
     loudness: Loudness,
     prefetch: Option<(PrefetchKey, Audio)>,
     prefetching: Option<PrefetchKey>,
@@ -203,6 +204,7 @@ impl Engine {
             loaded: false,
             paused: true,
             volume: 0.6,
+            ducked: false,
             loudness: Loudness::Square,
             prefetch: None,
             prefetching: None,
@@ -763,6 +765,8 @@ impl Engine {
                 | Cmd::Next
                 | Cmd::Prev
                 | Cmd::Jump(_)
+                | Cmd::MoveQueue { .. }
+                | Cmd::RemoveQueue(_)
                 | Cmd::Wave(_)
                 | Cmd::VkMix
                 | Cmd::MixedWave
@@ -891,6 +895,12 @@ impl Engine {
                     self.ynison.volume_due = Some(Instant::now() + Duration::from_millis(250));
                 }
             }
+            Cmd::Duck(on) => {
+                if self.ducked != on {
+                    self.ducked = on;
+                    self.apply_volume();
+                }
+            }
             Cmd::Loudness(l) => {
                 self.loudness = l;
                 self.apply_volume();
@@ -995,6 +1005,32 @@ impl Engine {
                     self.play_from_queue();
                     self.refresh_wave();
                     self.wave.flush_feedback(self.api.clone(), &self.bg);
+                }
+            }
+            Cmd::MoveQueue { from, to } => {
+                if self.q.move_item(from, to) {
+                    if from == 0 || to == 0 {
+                        self.prefetch = None;
+                        self.prefetching = None;
+                        if self.loaded {
+                            self.prefetch_next();
+                        }
+                    }
+                    self.sh().upcoming = self.q.upcoming(30);
+                    self.publish_queue();
+                }
+            }
+            Cmd::RemoveQueue(idx) => {
+                if self.q.remove_item(idx) {
+                    if idx == 0 {
+                        self.prefetch = None;
+                        self.prefetching = None;
+                        if self.loaded {
+                            self.prefetch_next();
+                        }
+                    }
+                    self.sh().upcoming = self.q.upcoming(30);
+                    self.publish_queue();
                 }
             }
             Cmd::Repeat(r) => {

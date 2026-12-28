@@ -280,6 +280,20 @@ fn json_id(v: Option<serde_json::Value>) -> Option<String> {
     }
 }
 
+/// Строит матрицу модулей QR-кода (`size`, `modules` длиной `size * size`, `1` = тёмный, `0` = светлый) для нативного рендера.
+pub fn qr_matrix(url: &str) -> Result<(u32, Vec<u8>), String> {
+    let qr = qrcodegen::QrCode::encode_text(url, qrcodegen::QrCodeEcc::Medium)
+        .map_err(|e| format!("QR: {e:?}"))?;
+    let size = qr.size();
+    let mut modules = Vec::with_capacity((size * size) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            modules.push(u8::from(qr.get_module(x, y)));
+        }
+    }
+    Ok((size as u32, modules))
+}
+
 /// Строит контрастный SVG для QR-кода, чтобы Slint отрендерил его без размытия.
 pub fn qr_svg(url: &str) -> Result<Vec<u8>, String> {
     let qr = qrcodegen::QrCode::encode_text(url, qrcodegen::QrCodeEcc::Medium)
@@ -313,5 +327,15 @@ mod tests {
         assert!(s.starts_with("<svg "));
         assert!(s.contains("<path "));
         assert!(s.ends_with("</svg>"));
+    }
+
+    #[test]
+    fn qr_matrix_builds_square_modules() {
+        let (size, modules) = qr_matrix("https://qr.vk.ru/ca?q=abc").unwrap();
+        assert!(size >= 21);
+        assert_eq!(modules.len(), (size * size) as usize);
+        assert!(modules.iter().all(|&m| m == 0 || m == 1));
+        assert!(modules.contains(&1));
+        assert!(modules.contains(&0));
     }
 }

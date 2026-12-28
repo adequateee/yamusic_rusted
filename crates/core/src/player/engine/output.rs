@@ -65,7 +65,9 @@ fn open_output() -> Result<Output, rodio::StreamError> {
 
 #[cfg(windows)]
 pub(super) const NO_OUTPUT: &str = "Не найдено аудиоустройство";
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+pub(super) const NO_OUTPUT: &str = "Не удалось открыть аудиовыход устройства";
+#[cfg(all(not(windows), not(target_os = "android")))]
 pub(super) const NO_OUTPUT: &str = "Не открылся звуковой выход по умолчанию. Для PipeWire нужен pipewire-alsa";
 
 /// Сколько позиция может стоять на месте у играющего скачанного трека.
@@ -180,11 +182,12 @@ impl Engine {
 
     pub(super) fn gain(&self) -> f32 {
         let v = self.volume;
-        match self.loudness {
+        let base = match self.loudness {
             Loudness::Square => v * v,
             Loudness::Decibels if v <= 0.0 => 0.0,
             Loudness::Decibels => 10f32.powf((v - 1.0) * 50.0 / 20.0),
-        }
+        };
+        base * if self.ducked { 0.25 } else { 1.0 }
     }
 
     pub(super) fn apply_volume(&self) {

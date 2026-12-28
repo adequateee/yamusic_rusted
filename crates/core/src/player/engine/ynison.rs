@@ -54,7 +54,14 @@ impl Engine {
     /// Играет ли сейчас источник или трек VK Музыки (их нельзя публиковать в Ynison).
     pub(super) fn is_vk_playback(&self) -> bool {
         matches!(self.q.source, Source::VkMix | Source::MixedWave)
-            || matches!(&self.q.source, Source::List { id, .. } if id.starts_with("vk_") || id.starts_with("vk:"))
+            || matches!(
+                &self.q.source,
+                Source::List { id, .. }
+                    if id.starts_with("vk_")
+                        || id.starts_with("vk:")
+                        || id.starts_with("offline:")
+                        || id.starts_with("vk-sec-")
+            )
             || self.q.current.as_ref().is_some_and(|t| crate::vk_api::is_vk_track(&t.id))
     }
 

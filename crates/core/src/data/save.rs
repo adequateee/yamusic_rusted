@@ -130,6 +130,27 @@ fn read_head16(path: &std::path::Path) -> Result<[u8; 16], String> {
 /// готовое имя. Обрыв оставит лишь `.part`, который следующая попытка перезапишет.
 /// Скачать трек в `dir`. Поднятый `stop` прерывает загрузку, недокачанный файл удаляется.
 pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, flac: bool, stop: &AtomicBool) -> Result<std::path::PathBuf, String> {
+    save_track_with_quality(
+        api,
+        dir,
+        t,
+        naming,
+        crate::api::QUALITY.load(Ordering::Relaxed),
+        flac,
+        stop,
+    )
+}
+
+/// Скачать трек в `dir` с явно заданным качеством (не мутируя глобальный `api::QUALITY`).
+pub fn save_track_with_quality(
+    api: &Api,
+    dir: &std::path::Path,
+    t: &Track,
+    naming: Naming,
+    quality: u8,
+    flac: bool,
+    stop: &AtomicBool,
+) -> Result<std::path::PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stem = track_file_stem(t, naming);
     let uniq = unique_tag();
@@ -148,7 +169,7 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
                 }
             }
             // Без «Скачивать в FLAC» файл — mp3, даже если плеер играет lossless.
-            api.mp3_url(&t.id, crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed)).map(|link| link.url)
+            api.mp3_url(&t.id, quality).map(|link| link.url)
         };
         match url().and_then(|u| api.download_to(&u, &part, stop)) {
             Ok(n) if n > 0 => {

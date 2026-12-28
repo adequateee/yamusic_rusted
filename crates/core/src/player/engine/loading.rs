@@ -13,6 +13,19 @@ use crate::player::{Audio, Msg, PrefetchKey};
 use super::Engine;
 
 pub(super) fn load_track(api: Option<&Api>, vk: Option<&crate::vk_api::VkApi>, t: &Track, quality: u8) -> Res<Audio> {
+    if let Some((path, format)) = crate::data::offline::resolve(&t.id) {
+        if let Ok(buf) = Buf::from_file(&path) {
+            let (reader, ctrl) = buf.controlled_reader();
+            if let Ok(dec) = Decoded::open(reader) {
+                let label = if format.is_empty() {
+                    dec.codec_label().unwrap_or("OFFLINE").to_string()
+                } else {
+                    format
+                };
+                return Ok((buf, dec, ctrl, label));
+            }
+        }
+    }
     if crate::vk_api::is_vk_track(&t.id) {
         let vk = vk.ok_or_else(|| "Войдите в VK Музыку".to_string())?;
         let (buf, bitrate_kbps, fallback_format) = vk.open_track(&t.id, t.duration_ms)?;

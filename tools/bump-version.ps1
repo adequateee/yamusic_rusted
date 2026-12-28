@@ -1,7 +1,7 @@
 ﻿# Автоматическое поднятие версии yamusic_rusted (Kitsune Edition):
-# - обновляет Cargo.toml, crates/core/Cargo.toml, android/Cargo.toml,
-#   android/AndroidManifest.xml (versionCode + versionName),
-#   packaging/aur/PKGBUILD, Cargo.lock и android/Cargo.lock;
+# - обновляет Cargo.toml, crates/core/Cargo.toml, android/rust/Cargo.toml,
+#   android/app/build.gradle.kts (versionCode + versionName),
+#   packaging/aur/PKGBUILD, Cargo.lock и android/rust/Cargo.lock;
 # - сверяет все манифесты по тем же правилам, что и CI;
 # - прогоняет tools/check-all.ps1 (если не задан -SkipCheck);
 # - создаёт коммит «Обновлена версия до X.Y.Z» и аннотированный тег vX.Y.Z.
@@ -78,11 +78,11 @@ try {
     $files = @(
         'Cargo.toml',
         'crates/core/Cargo.toml',
-        'android/Cargo.toml',
-        'android/AndroidManifest.xml',
+        'android/rust/Cargo.toml',
+        'android/app/build.gradle.kts',
         'packaging/aur/PKGBUILD',
         'Cargo.lock',
-        'android/Cargo.lock'
+        'android/rust/Cargo.lock'
     )
 
     if ($DryRun) {
@@ -91,18 +91,18 @@ try {
         exit 0
     }
 
-    foreach ($toml in @('Cargo.toml', 'crates/core/Cargo.toml', 'android/Cargo.toml')) {
+    foreach ($toml in @('Cargo.toml', 'crates/core/Cargo.toml', 'android/rust/Cargo.toml')) {
         $p = Join-Path $root $toml
         $t = Read-Utf8 $p
         $t = Replace-Once $t '^version = "[^"]+"' "version = `"$Version`"" "$toml version"
         Write-Utf8 $p $t
     }
 
-    $manifestPath = Join-Path $root 'android/AndroidManifest.xml'
-    $m = Read-Utf8 $manifestPath
-    $m = Replace-Once $m 'android:versionCode="\d+"' "android:versionCode=`"$versionCode`"" 'AndroidManifest versionCode'
-    $m = Replace-Once $m 'android:versionName="[^"]+"' "android:versionName=`"$Version`"" 'AndroidManifest versionName'
-    Write-Utf8 $manifestPath $m
+    $gradlePath = Join-Path $root 'android/app/build.gradle.kts'
+    $g = Read-Utf8 $gradlePath
+    $g = Replace-Once $g 'versionCode = \d+' "versionCode = $versionCode" 'build.gradle.kts versionCode'
+    $g = Replace-Once $g 'versionName = "[^"]+"' "versionName = `"$Version`"" 'build.gradle.kts versionName'
+    Write-Utf8 $gradlePath $g
 
     $pkgPath = Join-Path $root 'packaging/aur/PKGBUILD'
     $pkg = Read-Utf8 $pkgPath
@@ -116,20 +116,20 @@ try {
     }
     Write-Utf8 $lockPath $lk
 
-    $aLockPath = Join-Path $root 'android/Cargo.lock'
+    $aLockPath = Join-Path $root 'android/rust/Cargo.lock'
     $alk = Read-Utf8 $aLockPath
     foreach ($crate in @('yamusic-core', 'yamusic_rusted_android')) {
-        $alk = Replace-Once $alk "(name = `"$crate`"\r?\nversion = )`"[^`"]+`"" "`${1}`"$Version`"" "android/Cargo.lock $crate"
+        $alk = Replace-Once $alk "(name = `"$crate`"\r?\nversion = )`"[^`"]+`"" "`${1}`"$Version`"" "android/rust/Cargo.lock $crate"
     }
     Write-Utf8 $aLockPath $alk
 
     # Проверка манифестов, идентичная шагу в .github/workflows/build.yml.
-    foreach ($toml in @('Cargo.toml', 'crates/core/Cargo.toml', 'android/Cargo.toml')) {
+    foreach ($toml in @('Cargo.toml', 'crates/core/Cargo.toml', 'android/rust/Cargo.toml')) {
         $v = (Select-String -Path (Join-Path $root $toml) -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
         if ($v -ne $Version) { throw "Проверка не прошла: в $toml версия '$v' != '$Version'" }
     }
-    $av = (Select-String -Path $manifestPath -Pattern 'android:versionName="([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-    if ($av -ne $Version) { throw "Проверка не прошла: в AndroidManifest.xml версия '$av' != '$Version'" }
+    $av = (Select-String -Path $gradlePath -Pattern 'versionName = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+    if ($av -ne $Version) { throw "Проверка не прошла: в android/app/build.gradle.kts версия '$av' != '$Version'" }
 
     Write-Host '==> Проверка Cargo.lock (--locked)' -ForegroundColor Cyan
     & cargo metadata --locked --format-version 1 > $null

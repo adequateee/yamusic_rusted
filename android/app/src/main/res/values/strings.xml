@@ -1,0 +1,274 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YaMusic Rusted</string>
+    <string name="diag_badge">MILESTONE 1 · CORE DIAGNOSTICS</string>
+    <string name="diag_status_ready">Rust core initialized</string>
+    <string name="diag_status_error">Initialization error</string>
+    <string name="diag_section_core">Core &amp; Runtime</string>
+    <string name="diag_section_tokens">Accounts &amp; Tokens</string>
+    <string name="diag_section_prefs">Preferences</string>
+    <string name="diag_label_version">Version</string>
+    <string name="diag_label_config_dir">Config directory</string>
+    <string name="diag_label_cache_dir">Cache directory</string>
+    <string name="diag_label_sample_rate">Audio output rate</string>
+    <string name="diag_unit_hz">%1$d Hz</string>
+    <string name="diag_label_yandex_token">Yandex Music</string>
+    <string name="diag_label_vk_token">VK Music</string>
+    <string name="diag_token_present">Connected</string>
+    <string name="diag_token_missing">Not signed in</string>
+    <string name="diag_label_theme">Theme</string>
+    <string name="diag_label_lang">Language</string>
+
+    <!-- Auth screen -->
+    <string name="auth_title">Accounts</string>
+    <string name="auth_subtitle">Connect Yandex Music, VK Music, or both</string>
+    <string name="auth_done">Done</string>
+    <string name="auth_back_to_player">Back to player</string>
+    <string name="auth_cd_back">Back</string>
+
+    <!-- Yandex auth -->
+    <string name="auth_yandex_title">Yandex Music</string>
+    <string name="auth_yandex_hint">Open ya.ru/device and enter this code to sign in</string>
+    <string name="auth_yandex_open_url">Open ya.ru/device</string>
+    <string name="auth_yandex_copy_code">Copy code</string>
+    <string name="auth_yandex_code_copied">Code copied</string>
+    <string name="auth_yandex_new_code">Get a new code</string>
+    <string name="auth_yandex_loading">Getting code…</string>
+    <string name="auth_yandex_waiting">Waiting for confirmation…</string>
+    <string name="auth_yandex_connected_as">Connected as %1$s</string>
+    <string name="auth_yandex_connected_fallback">Yandex account</string>
+    <string name="auth_yandex_logout">Sign out</string>
+    <string name="auth_yandex_expired">Code expired. Request a new code to try again.</string>
+    <string name="auth_yandex_open_failed">Could not open browser</string>
+    <string name="auth_yandex_error_start">Could not get sign-in code: %1$s</string>
+    <string name="auth_yandex_error_poll">Sign-in error: %1$s</string>
+
+    <!-- VK auth -->
+    <string name="auth_vk_title">VK Music</string>
+    <string name="auth_vk_hint">Scan this QR code in the VK app or open the link on this device</string>
+    <string name="auth_vk_open_app">Open in VK / browser</string>
+    <string name="auth_vk_loading">Generating QR code…</string>
+    <string name="auth_vk_waiting">Waiting for confirmation…</string>
+    <string name="auth_vk_scanned">Scanned - confirm sign-in in VK</string>
+    <string name="auth_vk_otp_hint">Enter the 6-digit confirmation code</string>
+    <string name="auth_vk_otp_label">6-digit code</string>
+    <string name="auth_vk_otp_submit">Confirm</string>
+    <string name="auth_vk_refresh_qr">Refresh QR code</string>
+    <string name="auth_vk_expired">QR code expired. Refresh it to try again.</string>
+    <string name="auth_vk_connected_as">Connected as %1$s</string>
+    <string name="auth_vk_connected_fallback">VK account</string>
+    <string name="auth_vk_logout">Sign out</string>
+    <string name="auth_vk_open_failed">Could not open VK or browser</string>
+    <string name="auth_vk_error_start">Could not start VK sign-in: %1$s</string>
+    <string name="auth_vk_error_poll">VK sign-in error: %1$s</string>
+    <string name="auth_vk_error_otp">Confirmation failed: %1$s</string>
+    <string name="auth_vk_qr_cd">VK sign-in QR code</string>
+
+    <!-- Player Milestone 2 -->
+    <string name="player_source_wave">My Wave</string>
+    <string name="player_source_vk_mix">VK Mix</string>
+    <string name="player_source_mixed_wave">Mixed Wave</string>
+    <string name="player_accounts">Accounts</string>
+    <string name="player_up_next">Up next</string>
+    <string name="player_queue_empty">Queue is empty</string>
+    <string name="player_nothing_playing">Nothing playing</string>
+    <string name="player_choose_source">Pick a wave or mix to start listening</string>
+    <string name="player_status_connecting">Connecting…</string>
+    <string name="player_status_loading">Loading track…</string>
+    <string name="player_status_error">Playback error</string>
+    <string name="player_plus_active">Yandex Plus</string>
+    <string name="player_plus_inactive">No Plus</string>
+    <string name="player_chip_yandex">Yandex</string>
+    <string name="player_chip_vk">VK</string>
+    <string name="player_source_badge_vk">VK</string>
+    <string name="player_source_badge_ya">YA</string>
+    <string name="player_explicit_badge">E</string>
+    <string name="player_meter_energy">Energy</string>
+    <string name="player_meter_bass">Bass</string>
+    <string name="player_repeat_off">Repeat off</string>
+    <string name="player_repeat_all">Repeat all</string>
+    <string name="player_repeat_one">Repeat one</string>
+    <string name="player_cd_cover">Track artwork</string>
+    <string name="player_cd_play">Play</string>
+    <string name="player_cd_pause">Pause</string>
+    <string name="player_cd_next">Next track</string>
+    <string name="player_cd_prev">Previous track</string>
+    <string name="player_cd_like">Like</string>
+    <string name="player_cd_dislike">Dislike</string>
+    <string name="player_cd_shuffle">Shuffle</string>
+    <string name="player_cd_repeat">Repeat mode</string>
+    <string name="player_cd_remove_queue">Remove from queue</string>
+    <string name="player_cd_accounts">Accounts</string>
+
+    <!-- Navigation Milestone 3 -->
+    <string name="nav_wave">Wave</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_collection">Collection</string>
+
+    <!-- Common Milestone 3 -->
+    <string name="common_retry">Retry</string>
+    <string name="common_refresh">Refresh</string>
+    <string name="common_back">Back</string>
+    <string name="common_share">Share</string>
+    <string name="common_play">Play</string>
+    <string name="common_shuffle">Shuffle</string>
+    <string name="common_artist_wave">Artist Wave</string>
+    <string name="common_error_generic">Failed to load data</string>
+    <string name="common_loading">Loading…</string>
+    <string name="common_soon">Soon</string>
+    <string name="common_tracks_count">%1$d tracks</string>
+    <string name="common_share_error">No link available to share</string>
+    <string name="common_close">Close</string>
+
+    <!-- Home feed -->
+    <string name="home_title">Home</string>
+    <string name="home_empty">Nothing to show yet</string>
+    <string name="home_error">Could not load feed: %1$s</string>
+
+    <!-- Search -->
+    <string name="search_title">Search</string>
+    <string name="search_placeholder">Tracks, artists, albums…</string>
+    <string name="search_clear">Clear search</string>
+    <string name="search_filter_all">All</string>
+    <string name="search_filter_yandex">Yandex</string>
+    <string name="search_filter_vk">VK</string>
+    <string name="search_history_title">Recent searches</string>
+    <string name="search_explore_yandex">Yandex Music</string>
+    <string name="search_explore_vk">VK Music</string>
+    <string name="search_section_best">Best match</string>
+    <string name="search_section_tracks">Tracks</string>
+    <string name="search_section_albums">Albums</string>
+    <string name="search_section_artists">Artists</string>
+    <string name="search_section_playlists">Playlists</string>
+    <string name="search_section_vk_tracks">VK Tracks</string>
+    <string name="search_section_vk_playlists">VK Playlists</string>
+    <string name="search_empty_results">Nothing found for \"%1$s\"</string>
+    <string name="search_empty_explore">Start typing to search</string>
+    <string name="search_error">Search failed: %1$s</string>
+
+    <!-- Collection -->
+    <string name="collection_title">Collection</string>
+    <string name="collection_likes">Liked</string>
+    <string name="collection_vk_audios">VK Audios</string>
+    <string name="collection_history">History</string>
+    <string name="collection_offline">Offline</string>
+    <string name="collection_offline_subtitle">Downloaded tracks</string>
+    <string name="collection_section_yandex_playlists">Yandex Playlists</string>
+    <string name="collection_section_vk_playlists">VK Playlists</string>
+    <string name="collection_section_albums">Albums</string>
+    <string name="collection_section_artists">Artists</string>
+    <string name="collection_empty">Your collection is empty</string>
+    <string name="collection_error">Could not load collection: %1$s</string>
+
+    <!-- Track list page -->
+    <string name="tracklist_empty">No tracks here yet</string>
+    <string name="tracklist_error">Could not load list: %1$s</string>
+
+    <!-- Artist page -->
+    <string name="artist_popular">Popular</string>
+    <string name="artist_albums">Albums</string>
+    <string name="artist_singles">Singles</string>
+    <string name="artist_similar">Similar artists</string>
+    <string name="artist_empty">No tracks available</string>
+    <string name="artist_error">Could not load artist: %1$s</string>
+    <string name="artist_wave_header">Artist</string>
+
+    <!-- History page -->
+    <string name="history_title">History</string>
+    <string name="history_empty">Listening history is empty</string>
+    <string name="history_error">Could not load history: %1$s</string>
+
+    <!-- Track context sheet -->
+    <string name="track_menu_cd">Track options</string>
+    <string name="track_menu_play_next">Play next</string>
+    <string name="track_menu_add_queue">Add to queue</string>
+    <string name="track_menu_like">Like</string>
+    <string name="track_menu_unlike">Remove like</string>
+    <string name="track_menu_dislike">Dislike</string>
+    <string name="track_menu_open_album">Go to album</string>
+    <string name="track_menu_share">Share</string>
+    <string name="track_menu_added_next">Will play next</string>
+    <string name="track_menu_added_queue">Added to queue</string>
+
+    <!-- Mini player & Quick player sheet -->
+    <string name="mini_player_cd_open">Open player</string>
+    <string name="quick_player_title">Now playing</string>
+    <string name="quick_player_queue_title">Up next</string>
+    <string name="quick_player_open_album">Open album</string>
+
+    <!-- Settings Milestone 4 -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_cd_open">Settings</string>
+    <string name="settings_section_profile">Profile</string>
+    <string name="settings_manage_accounts">Manage accounts</string>
+    <string name="settings_status_connected">Connected: %1$s</string>
+    <string name="settings_status_not_connected">Not signed in</string>
+
+    <string name="settings_section_audio">Audio</string>
+    <string name="settings_quality_title">Audio quality</string>
+    <string name="settings_quality_superb">Superb</string>
+    <string name="settings_quality_optimal">Optimal</string>
+    <string name="settings_quality_economy">Economy</string>
+    <string name="settings_quality_superb_desc">FLAC or highest bitrate</string>
+    <string name="settings_quality_optimal_desc">Balanced quality and data</string>
+    <string name="settings_quality_economy_desc">Lower bitrate to save data</string>
+    <string name="settings_eq_title">Equalizer</string>
+    <string name="settings_eq_subtitle_on">On · %1$s</string>
+    <string name="settings_eq_subtitle_off">Off</string>
+    <string name="settings_crossfade_title">Crossfade</string>
+    <string name="settings_crossfade_subtitle">Smooth transition between tracks</string>
+    <string name="settings_crossfade_secs">%1$d s</string>
+    <string name="settings_mix_wave_title">Mixed wave</string>
+    <string name="settings_mix_wave_ratio">Yandex %1$d%% · VK %2$d%%</string>
+    <string name="settings_mix_pattern_title">Alternation mode</string>
+    <string name="settings_mix_pattern_balanced">Balanced</string>
+    <string name="settings_mix_pattern_pairs">Pairs of 2</string>
+    <string name="settings_mix_pattern_random">Random</string>
+
+    <!-- Equalizer Milestone 4 -->
+    <string name="eq_title">Equalizer</string>
+    <string name="eq_reset">Reset</string>
+    <string name="eq_enabled_title">Enable equalizer</string>
+    <string name="eq_enabled_subtitle">10-band peaking filter with preamp</string>
+    <string name="eq_presets_title">Presets</string>
+    <string name="eq_preamp_title">Preamp</string>
+    <string name="eq_bands_title">Frequency bands</string>
+    <string name="eq_unit_hz">%1$d Hz</string>
+    <string name="eq_unit_khz">%1$s kHz</string>
+    <string name="eq_unit_db">%1$s dB</string>
+    <string name="eq_custom_fallback">Custom</string>
+
+    <string name="settings_section_interface">Interface &amp; Library</string>
+    <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_lang_title">Language</string>
+    <string name="settings_lang_system">System</string>
+    <string name="settings_lang_ru">Русский</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_wave_motion_title">Wave animation</string>
+    <string name="settings_wave_motion_subtitle">Animated background on the Wave tab</string>
+    <string name="settings_allow_explicit_title">Explicit tracks (18+)</string>
+    <string name="settings_allow_explicit_subtitle">Show and play explicit content</string>
+    <string name="settings_add_to_end_title">Add to end of playlist</string>
+    <string name="settings_add_to_end_subtitle">Instead of adding new tracks at the top</string>
+    <string name="settings_vk_cover_lookup_title">VK cover lookup</string>
+    <string name="settings_vk_cover_lookup_subtitle">Find missing artwork automatically</string>
+    <string name="settings_cover_disk_cache_title">Cover disk cache</string>
+    <string name="settings_cover_disk_cache_subtitle">Store artwork locally for faster loading</string>
+    <string name="settings_lyrics_kinetic_title">Kinetic lyrics</string>
+    <string name="settings_lyrics_kinetic_subtitle">Animated typography in full player</string>
+
+    <string name="settings_section_about">About</string>
+    <string name="settings_version_title">Version</string>
+    <string name="settings_check_updates_title">Check for updates</string>
+    <string name="settings_check_updates_subtitle">Notify when a new release is available</string>
+    <string name="settings_check_now">Check now</string>
+    <string name="settings_checking_updates">Checking…</string>
+    <string name="settings_update_up_to_date">You have the latest version</string>
+    <string name="settings_update_available">Update available: %1$s</string>
+    <string name="settings_update_open">Open release page</string>
+    <string name="settings_update_error">Could not check for updates: %1$s</string>
+</resources>

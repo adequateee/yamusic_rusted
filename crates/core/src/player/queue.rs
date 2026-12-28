@@ -173,6 +173,34 @@ impl QueueState {
         true
     }
 
+    pub fn move_item(&mut self, from: usize, to: usize) -> bool {
+        let len = self.queue.len();
+        if from >= len || to >= len || from == to {
+            return false;
+        }
+        let Some(item) = self.queue.remove(from) else {
+            return false;
+        };
+        self.queue.insert(to, item);
+        if from < self.returned && to >= self.returned {
+            self.returned = self.returned.saturating_sub(1);
+        } else if from >= self.returned && to < self.returned {
+            self.returned = (self.returned + 1).min(self.queue.len());
+        }
+        true
+    }
+
+    pub fn remove_item(&mut self, idx: usize) -> bool {
+        if idx >= self.queue.len() {
+            return false;
+        }
+        self.queue.remove(idx);
+        if idx < self.returned {
+            self.returned = self.returned.saturating_sub(1);
+        }
+        true
+    }
+
     pub fn jump(&mut self, i: usize) -> bool {
         if i >= self.queue.len() {
             return false;
@@ -314,5 +342,73 @@ impl QueueState {
             .chain(self.history.iter())
             .find(|w| w.id == track_id && !w.batch_id.is_empty())
             .cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(id: &str) -> Track {
+        Track::external(id.into(), id.into(), String::new(), Vec::new(), 1000, None, false, false, String::new())
+    }
+
+    fn ids(q: &QueueState) -> Vec<String> {
+        q.queue.iter().map(|x| x.id.clone()).collect()
+    }
+
+    #[test]
+    fn move_item_updates_order_returned_and_bounds() {
+        let mut q = QueueState { queue: VecDeque::from([t("a"), t("b"), t("c"), t("d")]), returned: 2, ..Default::default() };
+
+        // Граничные и no-op случаи.
+        assert!(!q.move_item(0, 0));
+        assert!(!q.move_item(4, 1));
+        assert!(!q.move_item(1, 4));
+        assert_eq!(ids(&q), ["a", "b", "c", "d"]);
+        assert_eq!(q.returned, 2);
+
+        // Внутри возвращённого префикса `returned` не меняется.
+        assert!(q.move_item(0, 1));
+        assert_eq!(ids(&q), ["b", "a", "c", "d"]);
+        assert_eq!(q.returned, 2);
+
+        // Перенос из возвращённого префикса наружу уменьшает `returned`.
+        assert!(q.move_item(1, 3));
+        assert_eq!(ids(&q), ["b", "c", "d", "a"]);
+        assert_eq!(q.returned, 1);
+
+        // Перенос снаружи в возвращённый префикс увеличивает `returned`.
+        assert!(q.move_item(3, 0));
+        assert_eq!(ids(&q), ["a", "b", "c", "d"]);
+        assert_eq!(q.returned, 2);
+
+        // Вне префикса `returned` не меняется.
+        assert!(q.move_item(2, 3));
+        assert_eq!(ids(&q), ["a", "b", "d", "c"]);
+        assert_eq!(q.returned, 2);
+    }
+
+    #[test]
+    fn remove_item_updates_order_returned_and_bounds() {
+        let mut q = QueueState { queue: VecDeque::from([t("a"), t("b"), t("c")]), returned: 2, ..Default::default() };
+
+        assert!(!q.remove_item(3));
+        assert_eq!(q.returned, 2);
+
+        // Удаление после префикса не уменьшает `returned`.
+        assert!(q.remove_item(2));
+        assert_eq!(ids(&q), ["a", "b"]);
+        assert_eq!(q.returned, 2);
+
+        // Удаление внутри префикса уменьшает `returned`.
+        assert!(q.remove_item(0));
+        assert_eq!(ids(&q), ["b"]);
+        assert_eq!(q.returned, 1);
+
+        assert!(q.remove_item(0));
+        assert!(q.queue.is_empty());
+        assert_eq!(q.returned, 0);
+        assert!(!q.remove_item(0));
     }
 }
