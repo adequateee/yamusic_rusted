@@ -32,6 +32,16 @@ $javaHome = @(
 if (-not $javaHome) { throw 'JAVA_HOME не найден' }
 $env:JAVA_HOME = $javaHome
 
+foreach ($signingVar in @('ANDROID_KEYSTORE_PATH', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD')) {
+    $cur = [Environment]::GetEnvironmentVariable($signingVar, 'Process')
+    if (-not $cur) {
+        $usr = [Environment]::GetEnvironmentVariable($signingVar, 'User')
+        if ($usr) {
+            [Environment]::SetEnvironmentVariable($signingVar, $usr, 'Process')
+        }
+    }
+}
+
 $rustProfile = if ($Fast) { 'fast' } elseif ($DebugBuild) { 'debug' } else { 'release' }
 $task = if ($DebugBuild) { 'assembleDebug' } else { 'assembleRelease' }
 $variant = if ($DebugBuild) { 'debug' } else { 'release' }

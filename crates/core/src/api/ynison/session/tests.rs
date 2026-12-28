@@ -41,6 +41,17 @@ fn shadow_does_not_claim_playback_and_active_reports_volume() {
 }
 
 #[test]
+fn remote_controller_hello_is_not_shadow() {
+    let msg = crate::api::ynison::hello_with("ctl", None, true);
+    assert_eq!(msg["update_full_state"]["is_currently_active"], false);
+    assert_eq!(msg["activity_interception_type"], "DO_NOT_INTERCEPT_BY_DEFAULT");
+    let device = &msg["update_full_state"]["device"];
+    assert_eq!(device["is_shadow"], false);
+    assert_eq!(device["capabilities"]["can_be_player"], false);
+    assert_eq!(device["capabilities"]["can_be_remote_controller"], true);
+}
+
+#[test]
 fn latest_status_is_combined_with_pending_queue() {
     for repeat in [Repeat::Off, Repeat::One, Repeat::All] {
         let mut pending = Pending::default();

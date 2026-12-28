@@ -1,9 +1,12 @@
 package io.github.adequateee.yamusicrusted.media
 
+import android.net.Uri
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -61,7 +64,7 @@ class RustPlayerAdapter(
             snap.loading -> Player.STATE_BUFFERING
             else -> Player.STATE_READY
         }
-        val playWhenReady = snap != null && snap.playing && !snap.paused
+        val playWhenReady = snap != null && !snap.paused && (snap.playing || snap.loading)
         val repeatMode = when (snap?.repeat) {
             RepeatDto.ALL -> Player.REPEAT_MODE_ALL
             RepeatDto.ONE -> Player.REPEAT_MODE_ONE
@@ -80,30 +83,44 @@ class RustPlayerAdapter(
 
         val currentDurationMs = resolveDurationMs(currentTrack, snap)
         val playlist = tracks.mapIndexed { index, track ->
+            val durationMs = if (index == 0) {
+                currentDurationMs
+            } else {
+                track.durationMs.toLong().takeIf { it > 0L } ?: C.TIME_UNSET
+            }
             val artwork = if (index == 0 && track.id == cachedCoverTrackId) {
                 cachedCoverBytes
             } else {
                 null
             }
+            val title = formatTitle(track)
             val metadataBuilder = MediaMetadata.Builder()
-                .setTitle(formatTitle(track))
+                .setTitle(title)
+                .setDisplayTitle(title)
                 .setArtist(track.artists)
+                .setSubtitle(track.artists)
                 .setAlbumTitle(track.albumTitle)
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
+            if (index == 0) {
+                metadataBuilder.setUserRating(HeartRating(snap?.liked == true))
+            }
+            if (durationMs != C.TIME_UNSET && durationMs > 0L) {
+                metadataBuilder.setDurationMs(durationMs)
+            }
             if (artwork != null && artwork.isNotEmpty()) {
                 metadataBuilder.setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            } else {
+                val coverUrl = track.coverUrl
+                if (coverUrl != null && (coverUrl.startsWith("https://") || coverUrl.startsWith("http://"))) {
+                    metadataBuilder.setArtworkUri(Uri.parse(coverUrl))
+                }
             }
             val metadata = metadataBuilder.build()
             val mediaItem = MediaItem.Builder()
                 .setMediaId(track.id)
                 .setMediaMetadata(metadata)
                 .build()
-            val durationMs = if (index == 0) {
-                currentDurationMs
-            } else {
-                track.durationMs.toLong().takeIf { it > 0L } ?: C.TIME_UNSET
-            }
             val durationUs = if (durationMs != C.TIME_UNSET && durationMs > 0L) {
                 durationMs * 1_000L
             } else {
@@ -133,16 +150,20 @@ class RustPlayerAdapter(
             }
         }
 
-        return State.Builder()
+        val stateBuilder = State.Builder()
             .setAvailableCommands(AVAILABLE_COMMANDS)
+            .setAudioAttributes(MEDIA_AUDIO_ATTRIBUTES)
             .setPlaybackState(playbackState)
             .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setIsLoading(snap?.loading == true)
+            .setVolume(1f)
             .setPlaylist(playlist)
             .setCurrentMediaItemIndex(if (playlist.isEmpty()) C.INDEX_UNSET else 0)
             .setContentPositionMs(positionSupplier)
             .setRepeatMode(repeatMode)
             .setShuffleModeEnabled(shuffleEnabled)
-            .build()
+        playlist.firstOrNull()?.mediaMetadata?.let { stateBuilder.setPlaylistMetadata(it) }
+        return stateBuilder.build()
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
@@ -272,11 +293,17 @@ class RustPlayerAdapter(
     private companion object {
         const val COVER_SIZE_PX = 400
 
+        val MEDIA_AUDIO_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
         val AVAILABLE_COMMANDS: Player.Commands = Player.Commands.Builder()
             .addAll(
                 Player.COMMAND_PLAY_PAUSE,
                 Player.COMMAND_PREPARE,
                 Player.COMMAND_STOP,
+                Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
                 Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_NEXT,
                 Player.COMMAND_SEEK_TO_PREVIOUS,
@@ -286,6 +313,9 @@ class RustPlayerAdapter(
                 Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
                 Player.COMMAND_GET_TIMELINE,
                 Player.COMMAND_GET_METADATA,
+                Player.COMMAND_GET_AUDIO_ATTRIBUTES,
+                Player.COMMAND_GET_VOLUME,
+                Player.COMMAND_GET_DEVICE_VOLUME,
                 Player.COMMAND_SET_SHUFFLE_MODE,
                 Player.COMMAND_SET_REPEAT_MODE,
             )

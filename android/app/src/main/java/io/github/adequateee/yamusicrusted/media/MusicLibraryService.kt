@@ -11,8 +11,10 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Rating
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -65,6 +67,7 @@ class MusicLibraryService : MediaLibraryService() {
         ): MediaSession.ConnectionResult {
             val sessionCommands =
                 MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                    .add(SessionCommand(SessionCommand.COMMAND_CODE_SESSION_SET_RATING))
                     .add(LIKE_COMMAND)
                     .add(DISLIKE_COMMAND)
                     .build()
@@ -92,6 +95,25 @@ class MusicLibraryService : MediaLibraryService() {
 
                 else -> super.onCustomCommand(session, controller, customCommand, args)
             }
+        }
+
+        override fun onSetRating(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            rating: Rating,
+        ): ListenableFuture<SessionResult> = applyHeartRating(rating)
+
+        override fun onSetRating(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaId: String,
+            rating: Rating,
+        ): ListenableFuture<SessionResult> {
+            val currentId = PlayerRepository.snapshot.value?.track?.id
+            if (currentId != null && mediaId != currentId) {
+                return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            }
+            return applyHeartRating(rating)
         }
 
         override fun onGetLibraryRoot(
@@ -257,7 +279,10 @@ class MusicLibraryService : MediaLibraryService() {
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId(PLAYBACK_CHANNEL_ID)
-                .build(),
+                .build()
+                .apply {
+                    setSmallIcon(R.drawable.ic_notification_music)
+                },
         )
 
         initLocks()
@@ -279,9 +304,11 @@ class MusicLibraryService : MediaLibraryService() {
         )
 
         val session = MediaLibrarySession.Builder(this, playerAdapter, sessionCallback)
+            .setId("yamusic_rusted")
             .setSessionActivity(sessionActivity)
             .build()
         mediaLibrarySession = session
+        addSession(session)
 
         updateCustomLayout(session, liked = false, disliked = false)
 
@@ -330,6 +357,7 @@ class MusicLibraryService : MediaLibraryService() {
                 audioFocusController.abandonFocus()
             }
         }
+        val previouslyActive = wasActivelyPlaying
         wasActivelyPlaying = activeLocal
 
         if (activeLocal) {
@@ -342,7 +370,21 @@ class MusicLibraryService : MediaLibraryService() {
         val liked = snapshot?.liked == true
         val disliked = snapshot?.disliked == true
         updateCustomLayout(session, liked = liked, disliked = disliked)
+        if (activeLocal && !previouslyActive) {
+            onUpdateNotification(session, true)
+        }
         WidgetUpdater.requestUpdate(this)
+    }
+
+    private fun applyHeartRating(rating: Rating): ListenableFuture<SessionResult> {
+        val heart = rating as? HeartRating
+            ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+        val desired = heart.isRated && heart.isHeart
+        val currentlyLiked = PlayerRepository.snapshot.value?.liked == true
+        if (desired != currentlyLiked) {
+            PlayerRepository.toggleLike()
+        }
+        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
     }
 
     private fun updateCustomLayout(

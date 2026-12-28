@@ -854,6 +854,14 @@ impl Engine {
             }
             Cmd::Resume => self.resume(),
             Cmd::Leave(done) => self.leave(done),
+            Cmd::Suspend(done) => {
+                if !self.paused {
+                    self.pause();
+                } else {
+                    self.release_output();
+                }
+                self.leave(done);
+            }
             Cmd::TransferDevice(target, done) => self.transfer_device(target, done),
             Cmd::PlayPause if self.paused => self.resume(),
             Cmd::Pause if self.paused => {}

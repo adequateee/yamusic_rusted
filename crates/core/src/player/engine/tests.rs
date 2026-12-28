@@ -587,6 +587,24 @@ fn mixed_wave_replaces_current_track_isolates_ynison_and_keeps_rotor_history() {
     assert_eq!(rq, vec!["10".to_string()]);
 }
 
+#[test]
+fn suspend_keeps_engine_alive_for_future_commands() {
+    let p = Player::spawn(Arc::new(|| {}));
+    p.suspend()
+        .recv_timeout(Duration::from_secs(2))
+        .expect("suspend completed");
+    p.send(Cmd::Repeat(Repeat::All));
+    p.send(Cmd::Shuffle(true));
+    p.send(Cmd::Volume(0.42));
+    p.suspend()
+        .recv_timeout(Duration::from_secs(2))
+        .expect("second suspend completed");
+    let st = p.state();
+    assert_eq!(st.repeat, Repeat::All);
+    assert!(st.shuffle);
+    assert!((st.volume - 0.42).abs() < 1e-4, "volume = {}", st.volume);
+}
+
 /// Сетевой тест: ссылка на поток → скачивание → декодирование (без токена — 30-сек превью).
 #[test]
 #[ignore]

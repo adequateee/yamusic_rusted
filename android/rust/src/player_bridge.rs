@@ -870,10 +870,12 @@ pub fn player_remove_queue(index: u32) {
     send_cmd(Cmd::RemoveQueue(index as usize));
 }
 
+/// Приостанавливает плеер и освобождает аудиовыход/Ynison при остановке сервиса Android,
+/// не завершая поток движка (процесс `App` и `PLAYER` остаются живыми).
 #[uniffi::export]
 pub fn player_leave() {
     if let Some(p) = PLAYER.get() {
-        p.leave();
+        let _ = p.suspend();
     }
 }
 

@@ -1,10 +1,14 @@
 package io.github.adequateee.yamusicrusted.core
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.util.Log
+import io.github.adequateee.yamusicrusted.media.MusicLibraryService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,7 +75,13 @@ object PlayerRepository {
     private const val TAG = "PlayerRepository"
     private const val DEFAULT_COVER_SIZE_PX = 400
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val commandDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + commandDispatcher)
+    @SuppressLint("StaticFieldLeak")
+    @Volatile
+    private var appContext: Context? = null
+
     private val initialized = AtomicBoolean(false)
 
     private val _snapshot = MutableStateFlow<PlayerSnapshot?>(null)
@@ -144,6 +154,7 @@ object PlayerRepository {
         if (!initialized.compareAndSet(false, true)) return
 
         val appContext = context.applicationContext
+        this.appContext = appContext
         try {
             setPlayerObserver(observer)
         } catch (t: Throwable) {
@@ -188,9 +199,15 @@ object PlayerRepository {
         }
     }
 
-    fun playPause() = dispatch("playPause") { playerPlayPause() }
+    fun playPause() {
+        ensurePlaybackService()
+        dispatch("playPause") { playerPlayPause() }
+    }
 
-    fun play() = dispatch("play") { playerPlay() }
+    fun play() {
+        ensurePlaybackService()
+        dispatch("play") { playerPlay() }
+    }
 
     fun pause() = dispatch("pause") { playerPause() }
 
@@ -213,11 +230,20 @@ object PlayerRepository {
 
     fun toggleDislike() = dispatch("toggleDislike") { playerToggleDislike() }
 
-    fun startWave() = dispatch("startWave") { playerStartWave() }
+    fun startWave() {
+        ensurePlaybackService()
+        dispatch("startWave") { playerStartWave() }
+    }
 
-    fun startVkMix() = dispatch("startVkMix") { playerStartVkMix() }
+    fun startVkMix() {
+        ensurePlaybackService()
+        dispatch("startVkMix") { playerStartVkMix() }
+    }
 
-    fun startMixedWave() = dispatch("startMixedWave") { playerStartMixedWave() }
+    fun startMixedWave() {
+        ensurePlaybackService()
+        dispatch("startMixedWave") { playerStartMixedWave() }
+    }
 
     fun setRepeat(repeat: RepeatDto) = dispatch("setRepeat") { playerSetRepeat(repeat) }
 
@@ -385,6 +411,15 @@ object PlayerRepository {
             _snapshot.value = playerSnapshot()
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to refresh player snapshot", t)
+        }
+    }
+
+    private fun ensurePlaybackService() {
+        val ctx = appContext ?: return
+        try {
+            ctx.startService(Intent(ctx, MusicLibraryService::class.java))
+        } catch (t: Throwable) {
+            Log.d(TAG, "Deferred MusicLibraryService start: ${t.message}")
         }
     }
 

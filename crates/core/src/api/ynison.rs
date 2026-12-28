@@ -456,7 +456,7 @@ fn hello_with(device_id: &str, volume: Option<f32>, controller: bool) -> Value {
                     "app_version": env!("CARGO_PKG_VERSION"),
                 },
                 "volume_info": { "volume": volume.unwrap_or_default().clamp(0.0, 1.0), "version": version },
-                "is_shadow": !player,
+                "is_shadow": !player && !controller,
             },
             "is_currently_active": false,
         },

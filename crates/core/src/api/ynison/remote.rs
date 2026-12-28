@@ -114,18 +114,35 @@ pub fn parse_remote_snapshot(state: &Value, my_id: &str, observed_at_ms: u64) ->
 
     let status = &state["player_state"]["status"];
     let duration_ms = status.get("duration_ms").and_then(num).unwrap_or(0);
+    let status_ver_ts = status
+        .pointer("/version/timestamp_ms")
+        .and_then(num)
+        .unwrap_or(0);
     let server_timestamp_ms = state
         .get("timestamp_ms")
         .and_then(num)
-        .or_else(|| status.pointer("/version/timestamp_ms").and_then(num))
+        .or((status_ver_ts > 0).then_some(status_ver_ts))
         .unwrap_or(0);
+
+    let mut playing = parse(state);
+    if let Some(p) = playing.as_mut() {
+        if !p.paused && status_ver_ts > 0 && server_timestamp_ms > status_ver_ts {
+            let elapsed = server_timestamp_ms.saturating_sub(status_ver_ts);
+            let advanced = p.progress_ms.saturating_add(elapsed);
+            p.progress_ms = if duration_ms > 0 {
+                advanced.min(duration_ms)
+            } else {
+                advanced
+            };
+        }
+    }
 
     RemoteSnapshot {
         connected: true,
         active_device,
         active_volume,
         devices,
-        playing: parse(state),
+        playing,
         duration_ms,
         server_timestamp_ms,
         observed_at_ms,
@@ -148,6 +165,62 @@ fn estimated_progress_ms(snap: &RemoteSnapshot, now: u64) -> u64 {
     }
 }
 
+fn max_state_timestamp(state: &Value) -> u64 {
+    let mut best = state.get("timestamp_ms").and_then(num).unwrap_or(0);
+    for ptr in [
+        "/player_state/status/version/timestamp_ms",
+        "/player_state/player_queue/version/timestamp_ms",
+    ] {
+        if let Some(ts) = state.pointer(ptr).and_then(num) {
+            best = best.max(ts);
+        }
+    }
+    if let Some(devices) = state.get("devices").and_then(Value::as_array) {
+        for d in devices {
+            if let Some(ts) = d.pointer("/volume_info/version/timestamp_ms").and_then(num) {
+                best = best.max(ts);
+            }
+        }
+    }
+    best
+}
+
+/// Переносит следующий трек из `wave_queue.recommended_playable_list` в конец `playable_list`,
+/// возвращая его логический индекс среди `playable_type == "TRACK"`.
+fn promote_wave_recommended(queue: &mut Value) -> Option<usize> {
+    let (existing_last_id, logical_count) = {
+        let entries = queue.get("playable_list")?.as_array()?;
+        let last_id = entries
+            .iter()
+            .rev()
+            .find(|e| e.get("playable_type").and_then(Value::as_str) == Some("TRACK"))
+            .and_then(|e| e.get("playable_id").and_then(Value::as_str))
+            .map(str::to_owned);
+        let count = entries
+            .iter()
+            .filter(|e| e.get("playable_type").and_then(Value::as_str) == Some("TRACK"))
+            .count();
+        (last_id, count)
+    };
+    let rec_idx = queue
+        .pointer("/queue/wave_queue/recommended_playable_list")?
+        .as_array()?
+        .iter()
+        .position(|e| {
+            e.get("playable_type").and_then(Value::as_str) == Some("TRACK")
+                && e.get("playable_id").and_then(Value::as_str) != existing_last_id.as_deref()
+        })?;
+    let next_entry = queue
+        .pointer_mut("/queue/wave_queue/recommended_playable_list")?
+        .as_array_mut()?
+        .remove(rec_idx);
+    queue
+        .get_mut("playable_list")?
+        .as_array_mut()?
+        .push(next_entry);
+    Some(logical_count)
+}
+
 /// Строит сообщение `update_playing_status` без перехвата активного устройства.
 pub(crate) fn build_status_msg(
     ctl_id: &str,
@@ -158,11 +231,7 @@ pub(crate) fn build_status_msg(
 ) -> Value {
     let mut msg = request(ctl_id, ts);
     let ver = version(ctl_id, ts);
-    let clamped = if duration_ms > 0 {
-        progress_ms.min(duration_ms)
-    } else {
-        progress_ms
-    };
+    let clamped = progress_ms.min(duration_ms);
     msg["update_playing_status"]["playing_status"] = json!({
         "duration_ms": duration_ms,
         "paused": paused,
@@ -239,6 +308,12 @@ pub(crate) fn build_queue_mutation_msg(
     if let Some(logical_idx) = new_logical_index {
         let raw_idx = raw_index_for_track(&queue, logical_idx)?;
         queue["current_playable_index"] = json!(raw_idx);
+        if let Some(wq) = queue
+            .pointer_mut("/queue/wave_queue")
+            .and_then(Value::as_object_mut)
+        {
+            wq.insert("live_playable_index".into(), json!(raw_idx));
+        }
     }
 
     if let Some(rep) = new_repeat {
@@ -291,6 +366,7 @@ pub(crate) fn build_queue_mutation_msg(
     status["version"] = ver;
     if reset_progress {
         status["progress_ms"] = json!(0);
+        status["duration_ms"] = json!(0);
         status["paused"] = json!(false);
     }
 
@@ -361,6 +437,7 @@ impl RemoteWorker {
                 self.cached_status = st.clone();
             }
         }
+        self.last_sent_ts = self.last_sent_ts.max(max_state_timestamp(state));
         let snap = parse_remote_snapshot(state, &self.my_id, now_ms());
         self.publish(snap);
     }
@@ -518,16 +595,24 @@ impl RemoteWorker {
                 self.publish(next);
                 build_status_msg(&self.ctl_id, ts, clamped, current.duration_ms, paused)
             }
-            RemoteCmd::Next | RemoteCmd::Prev => {
+            RemoteCmd::Next => {
                 let Some(p) = &current.playing else { return Ok(()) };
-                let delta = if matches!(cmd, RemoteCmd::Next) { 1 } else { -1 };
-                let Some(idx) = step_logical_index(p, delta) else { return Ok(()) };
+                let step = step_logical_index(p, 1);
+                let (queue_to_use, target_idx) = if let Some(idx) = step.filter(|&i| i != p.index) {
+                    (self.cached_queue.clone(), idx)
+                } else {
+                    let mut cloned = self.cached_queue.clone();
+                    let Some(idx) = promote_wave_recommended(&mut cloned) else {
+                        return Ok(());
+                    };
+                    (cloned, idx)
+                };
                 let Some(m) = build_queue_mutation_msg(
                     &self.ctl_id,
                     ts,
-                    &self.cached_queue,
+                    &queue_to_use,
                     &self.cached_status,
-                    Some(idx),
+                    Some(target_idx),
                     None,
                     None,
                     true,
@@ -535,6 +620,35 @@ impl RemoteWorker {
                     return Ok(());
                 };
                 m
+            }
+            RemoteCmd::Prev => {
+                let Some(p) = &current.playing else { return Ok(()) };
+                let progress = estimated_progress_ms(&current, now);
+                let prev_idx = step_logical_index(p, -1);
+                if progress > 4_000 || prev_idx == Some(p.index) {
+                    let mut next = current.clone();
+                    if let Some(np) = next.playing.as_mut() {
+                        np.progress_ms = 0;
+                    }
+                    next.observed_at_ms = now;
+                    self.publish(next);
+                    build_status_msg(&self.ctl_id, ts, 0, current.duration_ms, p.paused)
+                } else {
+                    let Some(idx) = prev_idx else { return Ok(()) };
+                    let Some(m) = build_queue_mutation_msg(
+                        &self.ctl_id,
+                        ts,
+                        &self.cached_queue,
+                        &self.cached_status,
+                        Some(idx),
+                        None,
+                        None,
+                        true,
+                    ) else {
+                        return Ok(());
+                    };
+                    m
+                }
             }
             RemoteCmd::JumpIndex(idx) => {
                 let Some(m) = build_queue_mutation_msg(
@@ -700,5 +814,133 @@ mod tests {
         assert_eq!(msg["update_volume_info"]["device_id"], "pc-1");
         assert_eq!(msg["update_volume_info"]["volume_info"]["volume"], 1.0);
         assert_eq!(msg["update_volume_info"]["volume_info"]["version"]["device_id"], "me-ctl");
+    }
+
+    #[test]
+    fn build_status_msg_clamps_progress_to_zero_when_duration_is_zero() {
+        let msg = build_status_msg("me-ctl", 100, 42_000, 0, false);
+        assert_eq!(msg["update_playing_status"]["playing_status"]["progress_ms"], 0);
+        assert_eq!(msg["update_playing_status"]["playing_status"]["duration_ms"], 0);
+    }
+
+    #[test]
+    fn max_state_timestamp_tracks_future_peer_versions() {
+        let future_ts = now_ms() + 60_000;
+        let state = json!({
+            "timestamp_ms": future_ts - 10_000,
+            "player_state": {
+                "status": { "version": { "device_id": "pc-1", "timestamp_ms": future_ts } },
+                "player_queue": { "version": { "device_id": "pc-1", "timestamp_ms": future_ts - 5_000 } }
+            },
+            "devices": [
+                { "info": { "device_id": "pc-1" }, "volume_info": { "version": { "timestamp_ms": future_ts + 500 } } }
+            ]
+        });
+        assert_eq!(max_state_timestamp(&state), future_ts + 500);
+
+        let (_tx, rx) = mpsc::channel();
+        let latest = Arc::new(Mutex::new(RemoteSnapshot::default()));
+        let mut worker = RemoteWorker::new("me".into(), "me-ctl".into(), rx, latest, Arc::new(|_| {}));
+        worker.observe_state(&state);
+        assert!(worker.next_ts() > future_ts + 500);
+    }
+
+    #[test]
+    fn parse_remote_snapshot_advances_progress_by_server_elapsed() {
+        let state = json!({
+            "timestamp_ms": 1_700_000_010_000u64,
+            "active_device_id_optional": "pc-1",
+            "devices": [
+                { "info": { "device_id": "pc-1", "type": "WEB_DESKTOP", "title": "PC" } }
+            ],
+            "player_state": {
+                "player_queue": {
+                    "current_playable_index": 0,
+                    "playable_list": [{ "playable_type": "TRACK", "playable_id": "101" }]
+                },
+                "status": {
+                    "duration_ms": 120_000,
+                    "progress_ms": 30_000,
+                    "paused": false,
+                    "version": { "device_id": "pc-1", "timestamp_ms": 1_700_000_000_000u64 }
+                }
+            }
+        });
+        let snap = parse_remote_snapshot(&state, "me", 1_700_000_010_200);
+        assert_eq!(snap.playing.as_ref().map(|p| p.progress_ms), Some(40_000));
+
+        let paused_state = json!({
+            "timestamp_ms": 1_700_000_010_000u64,
+            "active_device_id_optional": "pc-1",
+            "devices": [
+                { "info": { "device_id": "pc-1", "type": "WEB_DESKTOP", "title": "PC" } }
+            ],
+            "player_state": {
+                "player_queue": {
+                    "current_playable_index": 0,
+                    "playable_list": [{ "playable_type": "TRACK", "playable_id": "101" }]
+                },
+                "status": {
+                    "duration_ms": 120_000,
+                    "progress_ms": 30_000,
+                    "paused": true,
+                    "version": { "device_id": "pc-1", "timestamp_ms": 1_700_000_000_000u64 }
+                }
+            }
+        });
+        let paused_snap = parse_remote_snapshot(&paused_state, "me", 1_700_000_010_200);
+        assert_eq!(paused_snap.playing.as_ref().map(|p| p.progress_ms), Some(30_000));
+    }
+
+    #[test]
+    fn build_queue_mutation_updates_wave_live_index_and_resets_duration() {
+        let cached_queue = json!({
+            "current_playable_index": 1,
+            "playable_list": [
+                { "playable_type": "OTHER", "playable_id": "intro" },
+                { "playable_type": "TRACK", "playable_id": "t1" },
+                { "playable_type": "TRACK", "playable_id": "t2" }
+            ],
+            "queue": {
+                "wave_queue": { "live_playable_index": 1 }
+            }
+        });
+        let cached_status = json!({ "duration_ms": 210_000, "paused": true, "progress_ms": 50_000 });
+        let msg = build_queue_mutation_msg("me-ctl", 10, &cached_queue, &cached_status, Some(1), None, None, true).unwrap();
+        let q = &msg["update_player_state"]["player_state"]["player_queue"];
+        assert_eq!(q["current_playable_index"], 2);
+        assert_eq!(q["queue"]["wave_queue"]["live_playable_index"], 2);
+        let st = &msg["update_player_state"]["player_state"]["status"];
+        assert_eq!(st["progress_ms"], 0);
+        assert_eq!(st["duration_ms"], 0);
+        assert_eq!(st["paused"], false);
+    }
+
+    #[test]
+    fn promote_wave_recommended_appends_next_track_when_at_end() {
+        let mut queue = json!({
+            "current_playable_index": 1,
+            "playable_list": [
+                { "playable_type": "TRACK", "playable_id": "t1" },
+                { "playable_type": "TRACK", "playable_id": "t2" }
+            ],
+            "queue": {
+                "wave_queue": {
+                    "live_playable_index": 1,
+                    "recommended_playable_list": [
+                        { "playable_type": "TRACK", "playable_id": "t2" },
+                        { "playable_type": "TRACK", "playable_id": "t3" }
+                    ]
+                }
+            }
+        });
+        let next_idx = promote_wave_recommended(&mut queue);
+        assert_eq!(next_idx, Some(2));
+        let list = queue["playable_list"].as_array().unwrap();
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[2]["playable_id"], "t3");
+        let rec = queue["queue"]["wave_queue"]["recommended_playable_list"].as_array().unwrap();
+        assert_eq!(rec.len(), 1);
+        assert_eq!(rec[0]["playable_id"], "t2");
     }
 }

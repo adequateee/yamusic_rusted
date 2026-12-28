@@ -207,6 +207,9 @@ pub enum Cmd {
     Crossfade(Duration),
     /// Приложение закрывается: записать в Ynison, где остановились, и ответить.
     Leave(Sender<()>),
+    /// Временная остановка сервиса без завершения потока движка (например, `onDestroy` сервиса Android):
+    /// поставить на паузу, освободить аудиовыход и закрыть сессию Ynison.
+    Suspend(Sender<()>),
     /// Перевести воспроизведение на другое устройство (`Some(id)`) или забрать на это (`None`).
     #[allow(dead_code)]
     TransferDevice(Option<String>, Box<dyn FnOnce(Res<()>) + Send>),
@@ -372,6 +375,13 @@ impl Player {
         let (done, wait) = mpsc::channel();
         self.send(Cmd::Leave(done));
         let _ = wait.recv_timeout(Duration::from_secs(3));
+    }
+
+    /// Приостановить воспроизведение, освободить аудиовыход и закрыть Ynison, оставив поток движка живым.
+    pub fn suspend(&self) -> mpsc::Receiver<()> {
+        let (done, wait) = mpsc::channel();
+        self.send(Cmd::Suspend(done));
+        wait
     }
 
     /// Сразу запоминаем выбранное время, иначе бегунок на миг вернётся к старой позиции.
