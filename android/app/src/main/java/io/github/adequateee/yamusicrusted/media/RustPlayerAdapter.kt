@@ -30,6 +30,13 @@ import uniffi.yamusic.PlayerSnapshot
 import uniffi.yamusic.RepeatDto
 import uniffi.yamusic.TrackDto
 
+internal fun resolveMedia3PlaybackState(hasTrack: Boolean, loading: Boolean): Pair<Int, Boolean> =
+    when {
+        !hasTrack -> Player.STATE_IDLE to false
+        loading -> Player.STATE_BUFFERING to true
+        else -> Player.STATE_READY to false
+    }
+
 @OptIn(UnstableApi::class)
 class RustPlayerAdapter(
     private val audioFocus: AudioFocusController,
@@ -82,11 +89,10 @@ class RustPlayerAdapter(
     override fun getState(): State {
         val snap = currentSnapshot
         val currentTrack = snap?.track
-        val playbackState = when {
-            currentTrack == null -> Player.STATE_IDLE
-            snap.loading -> Player.STATE_BUFFERING
-            else -> Player.STATE_READY
-        }
+        val (playbackState, isLoading) = resolveMedia3PlaybackState(
+            hasTrack = currentTrack != null,
+            loading = snap?.loading == true,
+        )
         val playWhenReady = snap != null && !snap.paused && (snap.playing || snap.loading)
         val repeatMode = when (snap?.repeat) {
             RepeatDto.ALL -> Player.REPEAT_MODE_ALL
@@ -177,7 +183,7 @@ class RustPlayerAdapter(
             .setAudioAttributes(MEDIA_AUDIO_ATTRIBUTES)
             .setPlaybackState(playbackState)
             .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-            .setIsLoading(snap?.loading == true)
+            .setIsLoading(isLoading)
             .setVolume(1f)
             .setPlaylist(playlist)
             .setCurrentMediaItemIndex(if (playlist.isEmpty()) C.INDEX_UNSET else 0)
