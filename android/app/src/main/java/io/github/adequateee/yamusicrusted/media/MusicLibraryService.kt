@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +17,10 @@ import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Rating
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
@@ -303,8 +308,25 @@ class MusicLibraryService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val fallbackBitmapLoader = CacheBitmapLoader(DataSourceBitmapLoader(this))
+        val sessionBitmapLoader = object : BitmapLoader {
+            override fun supportsMimeType(mimeType: String): Boolean =
+                fallbackBitmapLoader.supportsMimeType(mimeType)
+
+            override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
+                playerAdapter.getCachedBitmap(data)?.let { return Futures.immediateFuture(it) }
+                return fallbackBitmapLoader.decodeBitmap(data)
+            }
+
+            override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+                playerAdapter.getCachedBitmap(uri)?.let { return Futures.immediateFuture(it) }
+                return fallbackBitmapLoader.loadBitmap(uri)
+            }
+        }
+
         val session = MediaLibrarySession.Builder(this, playerAdapter, sessionCallback)
             .setId("yamusic_rusted")
+            .setBitmapLoader(sessionBitmapLoader)
             .setSessionActivity(sessionActivity)
             .build()
         mediaLibrarySession = session

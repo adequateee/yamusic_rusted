@@ -1,5 +1,7 @@
 package io.github.adequateee.yamusicrusted.media
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Looper
 import android.os.SystemClock
@@ -20,8 +22,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.yamusic.PlayerSnapshot
 import uniffi.yamusic.RepeatDto
 import uniffi.yamusic.TrackDto
@@ -37,10 +41,21 @@ class RustPlayerAdapter(
     private var lastSnapshotPosMs: Long = snapshotPositionMs(currentSnapshot)
     private var lastSnapshotElapsedMs: Long = SystemClock.elapsedRealtime()
 
+    private data class CachedCover(val bytes: ByteArray, val bitmap: Bitmap)
+
+    private val coverCache = object : LinkedHashMap<String, CachedCover>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedCover>?): Boolean =
+            size > MAX_COVER_CACHE_ENTRIES
+    }
+
     private var cachedCoverTrackId: String? = null
     private var cachedCoverUrl: String? = null
     private var cachedCoverBytes: ByteArray? = null
     private var coverJob: Job? = null
+    private var pendingCoverTrackId: String? = null
+    private var pendingCoverTimeoutJob: Job? = null
+    private var prefetchUrl: String? = null
+    private var prefetchJob: Job? = null
 
     init {
         scope.launch {
@@ -50,10 +65,18 @@ class RustPlayerAdapter(
                     currentSnapshot = snapshot
                     lastSnapshotPosMs = snapshotPositionMs(snapshot)
                     lastSnapshotElapsedMs = SystemClock.elapsedRealtime()
-                    maybeLoadCover(snapshot.track)
-                    invalidateState()
+                    prefetchNextCover(snapshot.upcoming.firstOrNull())
+                    handleTrackCoverAndInvalidate(snapshot)
                 }
         }
+    }
+
+    fun getCachedBitmap(data: ByteArray): Bitmap? = synchronized(coverCache) {
+        coverCache.values.firstOrNull { it.bytes === data || it.bytes.contentEquals(data) }?.bitmap
+    }
+
+    fun getCachedBitmap(uri: Uri): Bitmap? = synchronized(coverCache) {
+        coverCache[uri.toString()]?.bitmap
     }
 
     override fun getState(): State {
@@ -110,11 +133,10 @@ class RustPlayerAdapter(
             }
             if (artwork != null && artwork.isNotEmpty()) {
                 metadataBuilder.setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-            } else {
-                val coverUrl = track.coverUrl
-                if (coverUrl != null && (coverUrl.startsWith("https://") || coverUrl.startsWith("http://"))) {
-                    metadataBuilder.setArtworkUri(Uri.parse(coverUrl))
-                }
+            }
+            val coverUrl = track.coverUrl
+            if (coverUrl != null && (coverUrl.startsWith("https://") || coverUrl.startsWith("http://"))) {
+                metadataBuilder.setArtworkUri(Uri.parse(coverUrl))
             }
             val metadata = metadataBuilder.build()
             val mediaItem = MediaItem.Builder()
@@ -240,36 +262,136 @@ class RustPlayerAdapter(
     fun close() {
         coverJob?.cancel()
         coverJob = null
+        pendingCoverTimeoutJob?.cancel()
+        pendingCoverTimeoutJob = null
+        pendingCoverTrackId = null
+        prefetchJob?.cancel()
+        prefetchJob = null
+        prefetchUrl = null
+        synchronized(coverCache) {
+            coverCache.clear()
+        }
         scope.cancel()
     }
 
-    private fun maybeLoadCover(track: TrackDto?) {
+    private fun getCachedCover(url: String?): CachedCover? {
+        if (url.isNullOrBlank()) return null
+        return synchronized(coverCache) { coverCache[url] }
+    }
+
+    private fun putCachedCover(url: String, cover: CachedCover) {
+        synchronized(coverCache) {
+            coverCache[url] = cover
+        }
+    }
+
+    private suspend fun fetchAndDecodeCover(url: String): CachedCover? {
+        val bytes = PlayerRepository.fetchCoverBytes(url, COVER_SIZE_PX) ?: return null
+        if (bytes.isEmpty()) return null
+        val bitmap = withContext(Dispatchers.IO) {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } ?: return null
+        return CachedCover(bytes = bytes, bitmap = bitmap)
+    }
+
+    private fun prefetchNextCover(track: TrackDto?) {
+        val url = track?.coverUrl
+        if (url.isNullOrBlank() || getCachedCover(url) != null || url == prefetchUrl) {
+            return
+        }
+        prefetchJob?.cancel()
+        prefetchUrl = url
+        prefetchJob = scope.launch {
+            val cover = fetchAndDecodeCover(url)
+            if (cover != null) {
+                putCachedCover(url, cover)
+            }
+            if (prefetchUrl == url) {
+                prefetchUrl = null
+            }
+        }
+    }
+
+    private fun handleTrackCoverAndInvalidate(snapshot: PlayerSnapshot) {
+        val track = snapshot.track
         if (track == null) {
             coverJob?.cancel()
             coverJob = null
+            pendingCoverTimeoutJob?.cancel()
+            pendingCoverTimeoutJob = null
+            pendingCoverTrackId = null
             cachedCoverTrackId = null
             cachedCoverUrl = null
             cachedCoverBytes = null
+            invalidateState()
             return
         }
 
         val url = track.coverUrl
         if (track.id == cachedCoverTrackId && url == cachedCoverUrl) {
+            if (pendingCoverTrackId == track.id) {
+                if (snapshot.paused) {
+                    pendingCoverTimeoutJob?.cancel()
+                    pendingCoverTimeoutJob = null
+                    pendingCoverTrackId = null
+                    invalidateState()
+                }
+                return
+            }
+            invalidateState()
+            return
+        }
+
+        cachedCoverTrackId = track.id
+        cachedCoverUrl = url
+
+        val cached = getCachedCover(url)
+        if (cached != null) {
+            coverJob?.cancel()
+            coverJob = null
+            pendingCoverTimeoutJob?.cancel()
+            pendingCoverTimeoutJob = null
+            pendingCoverTrackId = null
+            cachedCoverBytes = cached.bytes
+            invalidateState()
+            return
+        }
+
+        if (url.isNullOrBlank()) {
+            coverJob?.cancel()
+            coverJob = null
+            pendingCoverTimeoutJob?.cancel()
+            pendingCoverTimeoutJob = null
+            pendingCoverTrackId = null
+            cachedCoverBytes = null
+            invalidateState()
             return
         }
 
         coverJob?.cancel()
-        cachedCoverTrackId = track.id
-        cachedCoverUrl = url
+        pendingCoverTimeoutJob?.cancel()
         cachedCoverBytes = null
-
-        if (url.isNullOrBlank()) return
-
         val trackId = track.id
+        pendingCoverTrackId = trackId
+
+        pendingCoverTimeoutJob = scope.launch {
+            delay(COVER_WAIT_TIMEOUT_MS)
+            if (pendingCoverTrackId == trackId) {
+                pendingCoverTrackId = null
+                invalidateState()
+            }
+        }
+
         coverJob = scope.launch {
-            val bytes = PlayerRepository.fetchCoverBytes(url, COVER_SIZE_PX)
+            val cover = fetchAndDecodeCover(url)
+            if (cover != null) {
+                putCachedCover(url, cover)
+            }
             if (cachedCoverTrackId == trackId && cachedCoverUrl == url) {
-                cachedCoverBytes = bytes
+                cachedCoverBytes = cover?.bytes
+                pendingCoverTimeoutJob?.cancel()
+                pendingCoverTimeoutJob = null
+                pendingCoverTrackId = null
                 invalidateState()
             }
         }
@@ -292,6 +414,8 @@ class RustPlayerAdapter(
 
     private companion object {
         const val COVER_SIZE_PX = 400
+        const val MAX_COVER_CACHE_ENTRIES = 8
+        const val COVER_WAIT_TIMEOUT_MS = 700L
 
         val MEDIA_AUDIO_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
