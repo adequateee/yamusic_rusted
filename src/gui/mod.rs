@@ -20,6 +20,7 @@ mod shell;
 mod state;
 mod track_about;
 mod track_card;
+mod wave_layout;
 
 use crate::api::{album_kind_word, Album, Api, Card, Collection, Pin, Playlist, Track};
 use crate::config::{log, Config};
@@ -183,9 +184,16 @@ impl Ctx {
         let timer = Timer::default();
         timer.start(TimerMode::SingleShot, Duration::from_millis(300), || {
             with_ctx(|c| {
-                let mut st = c.st.borrow_mut();
-                st.cfg_save_timer = None;
-                st.cfg.save();
+                let target_px = {
+                    let mut st = c.st.borrow_mut();
+                    st.cfg_save_timer = None;
+                    st.cfg.save();
+                    let css = st.cfg.wave_layout.cover_size().max(96) as f32;
+                    c.size_for(css)
+                };
+                if c.st.borrow().loaded_cover_px != target_px {
+                    c.reload_current_cover();
+                }
             });
         });
         self.st.borrow_mut().cfg_save_timer = Some(timer);
@@ -483,6 +491,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             history: Vec::new(),
             forward: Vec::new(),
             track_id: None,
+            loaded_cover_px: 0,
             toast_timer: None,
             cfg_save_timer: None,
             toast_cover_gen: 0,
@@ -533,6 +542,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
     ctx.sync_kinetic_cfg();
+    ctx.sync_wave_layout();
     ctx.sync_overrides_ui();
     app.set_vk_logged_out(ctx.st.borrow().cfg.vk_token.is_none());
     if let Some(name) = ctx.st.borrow().cfg.vk_name.clone() {

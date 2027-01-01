@@ -2,8 +2,9 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, HoverIcon, BarButton, Cover, Label } from "widgets.slint";
-import { T, App, WheelEntry, WaveOption } from "state.slint";
+import { T, App, WheelEntry, WaveOption, WaveResolved } from "state.slint";
 import { VolumePopup } from "popups.slint";
+import { WaveEditFrame, WaveEditorBar, WaveEditorPanel } from "wave_editor.slint";
 
 component GlassButton inherits Rectangle {
     in property <image> icon;
@@ -72,6 +73,7 @@ component WheelSlot inherits Rectangle {
     in property <length> area-w;
     in property <length> pointer-x;
     in property <length> pointer-y;
+    in property <bool> mirror;
     callback clicked;
 
     property <float> t: abs(p) / 4;
@@ -82,7 +84,7 @@ component WheelSlot inherits Rectangle {
     // Маска оригинала: прозрачные 15% сверху и снизу.
     property <float> edge: yc < area-h * 0.15 ? yc / (area-h * 0.15) : yc > area-h * 0.85 ? (area-h - yc) / (area-h * 0.15) : 1;
 
-    x: wrap-x + 120px * (1 + cos(f * 1rad));
+    x: mirror ? (area-w - self.width) - 120px * (1 + cos(f * 1rad)) : wrap-x + 120px * (1 + cos(f * 1rad));
     y: yc - 40px;
     width: area-w - wrap-x;
     height: 80px;
@@ -91,7 +93,7 @@ component WheelSlot inherits Rectangle {
     visible: alpha > 0.004;
 
     Cover {
-        x: 0;
+        x: mirror ? root.width - 80px : 0;
         width: 80px;
         height: 80px;
         round: entry.round;
@@ -107,17 +109,18 @@ component WheelSlot inherits Rectangle {
             visible: self.reveal > 0;
             source: Icons.play-filled;
             size: 40px;
-            zoomed: hot && abs(root.pointer-x - 40px) < 20px && abs(root.pointer-y - 40px) < 20px;
+            zoomed: hot && abs(root.pointer-x - (mirror ? root.width - 40px : 40px)) < 20px && abs(root.pointer-y - 40px) < 20px;
             alpha: root.alpha * self.reveal;
         }
     }
     VerticalLayout {
-        x: 96px;
-        width: max(0px, root.width - self.x - 36px);
+        x: mirror ? 36px : 96px;
+        width: max(0px, root.width - 132px);
         alignment: center;
         spacing: 4px;
         if entry.description != "": Label {
             text: entry.description;
+            horizontal-alignment: mirror ? right : left;
             overflow: elide;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
@@ -125,6 +128,7 @@ component WheelSlot inherits Rectangle {
         }
         Label {
             text: entry.name;
+            horizontal-alignment: mirror ? right : left;
             wrap: word-wrap;
             overflow: elide;
             max-height: entry.description != "" ? 60px : 80px;
@@ -140,41 +144,52 @@ component WheelSlot inherits Rectangle {
 }
 
 
-// Заголовок волны: самый крупный размер от 104 до 48, при котором слова не рвутся
+// Заголовок волны: самый крупный размер от 104 до 28 (с учётом масштаба `scale`), при котором слова не рвутся
 // и текст влезает по высоте (не больше 4 строк), — как useDynamicText оригинала.
 component FitTitle inherits Rectangle {
     in property <string> text;
     in property <string> longest;
     in property <bool> link;
+    in property <float> scale: 1;
     // Середина и низ надписи в координатах окна.
     callback clicked(length, length);
 
     property <length> w: root.width;
     property <length> h: root.height;
-    p104 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 104px; }
-    p96 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 96px; }
-    p88 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 88px; }
-    p80 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 80px; }
-    p72 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 72px; }
-    p64 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 64px; }
-    p56 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 56px; }
-    w104 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 104px; }
-    w96 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 96px; }
-    w88 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 88px; }
-    w80 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 80px; }
-    w72 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 72px; }
-    w64 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 64px; }
-    w56 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 56px; }
+    property <float> sc: clamp(root.scale, 0.5, 1.3);
+    p104 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 104px * sc; }
+    p96 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 96px * sc; }
+    p88 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 88px * sc; }
+    p80 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 80px * sc; }
+    p72 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 72px * sc; }
+    p64 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 64px * sc; }
+    p56 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 56px * sc; }
+    p48 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 48px * sc; }
+    p40 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 40px * sc; }
+    p34 := Text { visible: false; width: w; text: root.text; wrap: word-wrap; font-family: "YS Music Headline"; font-weight: 700; font-size: 34px * sc; }
+    w104 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 104px * sc; }
+    w96 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 96px * sc; }
+    w88 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 88px * sc; }
+    w80 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 80px * sc; }
+    w72 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 72px * sc; }
+    w64 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 64px * sc; }
+    w56 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 56px * sc; }
+    w48 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 48px * sc; }
+    w40 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 40px * sc; }
+    w34 := Text { visible: false; text: root.longest; font-family: "YS Music Headline"; font-weight: 700; font-size: 34px * sc; }
 
     property <length> size:
-          w104.preferred-width <= w && p104.preferred-height <= min(h, 4 * 104px * 1.25) ? 104px
-        : w96.preferred-width <= w && p96.preferred-height <= min(h, 4 * 96px * 1.25) ? 96px
-        : w88.preferred-width <= w && p88.preferred-height <= min(h, 4 * 88px * 1.25) ? 88px
-        : w80.preferred-width <= w && p80.preferred-height <= min(h, 4 * 80px * 1.25) ? 80px
-        : w72.preferred-width <= w && p72.preferred-height <= min(h, 4 * 72px * 1.25) ? 72px
-        : w64.preferred-width <= w && p64.preferred-height <= min(h, 4 * 64px * 1.25) ? 64px
-        : w56.preferred-width <= w && p56.preferred-height <= min(h, 4 * 56px * 1.25) ? 56px
-        : 48px;
+          w104.preferred-width <= w && p104.preferred-height <= min(h, 4 * 104px * sc * 1.25) ? 104px * sc
+        : w96.preferred-width <= w && p96.preferred-height <= min(h, 4 * 96px * sc * 1.25) ? 96px * sc
+        : w88.preferred-width <= w && p88.preferred-height <= min(h, 4 * 88px * sc * 1.25) ? 88px * sc
+        : w80.preferred-width <= w && p80.preferred-height <= min(h, 4 * 80px * sc * 1.25) ? 80px * sc
+        : w72.preferred-width <= w && p72.preferred-height <= min(h, 4 * 72px * sc * 1.25) ? 72px * sc
+        : w64.preferred-width <= w && p64.preferred-height <= min(h, 4 * 64px * sc * 1.25) ? 64px * sc
+        : w56.preferred-width <= w && p56.preferred-height <= min(h, 4 * 56px * sc * 1.25) ? 56px * sc
+        : w48.preferred-width <= w && p48.preferred-height <= min(h, 4 * 48px * sc * 1.25) ? 48px * sc
+        : w40.preferred-width <= w && p40.preferred-height <= min(h, 4 * 40px * sc * 1.25) ? 40px * sc
+        : w34.preferred-width <= w && p34.preferred-height <= min(h, 4 * 34px * sc * 1.25) ? 34px * sc
+        : 28px * sc;
 
     // Кликабельна только сама надпись, а не пустое место вокруг.
     if root.link: TouchArea {
@@ -446,43 +461,95 @@ component WaveTune inherits Rectangle {
 }
 
 export component WavePage inherits Rectangle {
-    // Раскладка оригинала: колесо — левые 40%, справа мета с отступами 24 и 48.
-    property <length> wheel-w: App.vk-mode ? 0px : root.width * 0.4;
-    property <length> text-x: wheel-w + 24px;
-    property <length> text-w: root.width - text-x - 48px;
-    property <length> cx: text-x + text-w / 2;
-    property <length> blob: root.width * 0.6 * 1.107;
+    // Рабочая зона сцены зависит от положения колеса вайбов (скрыто / слева / справа).
+    property <bool> show-wheel: !App.vk-mode && App.wave-wheel-pos != 0;
+    property <bool> wheel-right: App.wave-wheel-pos == 2;
+    property <length> wheel-w: show-wheel ? root.width * 0.4 : 0px;
+    property <length> stage-x: show-wheel ? (wheel-right ? 24px : wheel-w + 24px) : 24px;
+    property <length> stage-w: max(320px, root.width - wheel-w - 48px);
+    property <length> stage-h: max(400px, root.height);
+    property <length> cx: stage-x + stage-w / 2;
+    property <length> blob: root.width * 0.6 * 1.107 * (App.wave-blob-scale / 100);
     // Пока грузится следующий трек, волна не на паузе (#287).
     property <bool> paused: App.has-track && !App.playing && (App.user-paused || !App.loading);
-    property <length> title-y: App.wave-context ? 84px : 98px;
-    // Высота окна и сдвиги по замерам оригинала при 700–1100: плеер прижат к низу (H − 248),
-    // заголовок и пятно — к середине; ниже 800 отступы меньше.
-    property <length> wh: root.height + 20px;
-    property <length> dp: max(wh - 248px, min(wh - 200px, 600px)) - 600px;
-    property <length> dt: max(wh / 2 - 225px, min(wh / 2 - 209px, 191px)) - 191px;
-    property <length> db: max(wh / 2 - 458px, min(wh / 2 - 442px, -42px)) + 42px;
+    property <bool> snap-x;
+    property <bool> snap-y;
     property <float> progress: App.duration > 0 ? App.position / App.duration : 0;
     property <float> drag-progress: -1;
     property <float> shown: drag-progress >= 0 ? drag-progress : progress;
 
+    // Геометрия 6 блоков конструктора вычисляется решателем без наложений.
+    property <bool> pills-show-tune: !App.vk-mode && !App.wave-context && (!App.has-track || paused);
+    property <bool> pills-show-mix: !App.logged-out && !App.vk-logged-out && !App.wave-context;
+    property <bool> pills-show-switch: !App.mixed-wave && App.show-wave-switch-btn && App.wave-switch-needed && App.wave-switch-label != "";
+    property <bool> pills-active: pills-show-tune || pills-show-mix || pills-show-switch || App.wave-edit-mode;
+    property <length> pills-est-w: max(140px,
+        (pills-show-tune || (App.wave-edit-mode && !pills-show-mix && !pills-show-switch) ? 128px : 0px)
+        + (pills-show-mix ? 168px : 0px)
+        + (pills-show-switch ? 168px : 0px));
+    property <WaveResolved> lay: App.resolve-wave-layout(
+        stage-x,
+        stage-w,
+        stage-h,
+        App.has-track || App.wave-edit-mode,
+        App.wave-context && App.source-title != "",
+        pills-active,
+        pills-est-w,
+        App.wave-layout-rev,
+    );
+
+    property <length> src-x: lay.src-x;
+    property <length> src-y: lay.src-y;
+    property <length> src-w: lay.src-w;
+    property <length> src-h: lay.src-h;
+
+    property <length> art-x: lay.art-x;
+    property <length> art-y: lay.art-y;
+    property <length> art-w: lay.art-w;
+    property <length> art-h: lay.art-h;
+
+    property <length> cov-x: lay.cov-x;
+    property <length> cov-y: lay.cov-y;
+    property <length> cov-size: lay.cov-size;
+
+    property <length> trk-x: lay.trk-x;
+    property <length> trk-y: lay.trk-y;
+    property <length> trk-w: lay.trk-w;
+    property <length> trk-h: lay.trk-h;
+    property <length> trk-inner-w: App.wave-track-style == 0 ? max(120px, trk-w - 4 * 52px) : trk-w;
+
+    property <length> ctl-x: lay.ctl-x;
+    property <length> ctl-y: lay.ctl-y;
+    property <length> ctl-w: lay.ctl-w;
+    property <length> ctl-h: lay.ctl-h;
+    property <length> ctl-play: ctl-h;
+    property <length> ctl-side: ctl-h * 0.375;
+    property <length> ctl-gap: ctl-h * 0.5;
+    property <float> ctl-sc: ctl-h / 64px;
+
+    property <length> pil-x: lay.pil-x;
+    property <length> pil-y: lay.pil-y;
+    property <length> pil-w: lay.pil-w;
+    property <length> pil-h: lay.pil-h;
+
     // Пятно: картинка оригинала, перекрашенная под трек. С движением медленно вращается,
     // дышит и плывёт; периоды взаимно простые, чтобы рисунок не повторялся.
-    Image {
+    if App.wave-show-blob: Image {
         property <duration> tick: App.wave-motion && !App.fullscreen && !App.window-hidden ? animation-tick() : 0ms;
         x: cx - blob / 2 + blob * 0.02 * sin(tick / 11s * 360deg);
-        y: 284px + db - blob / 2 + blob * 0.02 * cos(tick / 13s * 360deg);
+        y: stage-h * 0.42 - blob / 2 + blob * 0.02 * cos(tick / 13s * 360deg);
         width: blob;
         height: blob;
         source: App.blob;
         image-fit: contain;
-        opacity: 0.8;
+        opacity: App.wave-blob-opacity / 100;
         transform-rotation: tick / 60s * 360deg;
         transform-scale: 1 + 0.04 * sin(tick / 7s * 360deg);
     }
 
-    // Колесо вайбов: бесконечная лента, крутится колёсиком мыши.
-    if !App.vk-mode: wheel := Rectangle {
-        x: 0;
+    // Колесо вайбов: бесконечная лента слева или справа, крутится колёсиком мыши.
+    if show-wheel: wheel := Rectangle {
+        x: wheel-right ? root.width - wheel-w : 0px;
         y: 0;
         width: wheel-w;
         height: root.height;
@@ -521,6 +588,7 @@ export component WavePage inherits Rectangle {
                 wrap-x: wheel.wrap-x;
                 area-h: wheel.height;
                 area-w: wheel.width;
+                mirror: root.wheel-right;
                 clicked => {
                     if abs(self.p) >= 2.5 { wheel.move-to(self.ordinal, true); }
                     else { App.play-wheel(self.idx); }
@@ -529,34 +597,36 @@ export component WavePage inherits Rectangle {
         }
     }
 
-    // Источник: «Моя волна» — просто подпись; волна по треку, исполнителю или вайбу — «челка» со сбросом.
-    if App.has-track && !App.wave-context: Label {
-        x: text-x;
-        y: 38px;
-        width: text-w;
-        text: App.source-title;
+    // Блок 0: Источник («Моя волна» или «челка» со сбросом).
+    if App.wave-src-vis && (App.has-track || App.wave-edit-mode) && !App.wave-context: Label {
+        x: src-x;
+        y: src-y;
+        width: src-w;
+        height: src-h;
+        text: App.source-title != "" ? App.source-title : (App.mixed-wave ? T.t("Микс волн") : (App.vk-mode ? "VK Микс" : T.t("Моя волна")));
         horizontal-alignment: center;
+        vertical-alignment: center;
         font-family: "YS Music Headline";
         font-size: Theme.font-size-headline-s;
         font-weight: 700;
         color: #ffff00;
     }
-    if App.has-track && App.wave-context && App.source-title != "": ContextPill {
-        x: text-x;
-        y: 24px;
-        width: text-w;
+    if App.wave-src-vis && (App.has-track || App.wave-edit-mode) && App.wave-context && App.source-title != "": ContextPill {
+        x: src-x;
+        y: src-y;
+        width: src-w;
         text: App.source-title;
-        clickable: App.wave-context-clickable;
+        clickable: App.wave-context-clickable && !App.wave-edit-mode;
         open => { App.open-wave-source(); }
         reset => { App.reset-wave(); }
     }
 
-    // Сохраняем размер оригинала, пока заголовок помещается в одну строку.
-    if !App.has-track || paused: Rectangle {
-        x: text-x;
-        y: 171px + dt;
-        width: text-w;
-        height: title.preferred-height;
+    // Блок 1: Исполнитель или заголовок волны на паузе.
+    if App.wave-art-vis && !App.wave-edit-mode && (!App.has-track || paused): Rectangle {
+        x: art-x;
+        y: art-y;
+        width: art-w;
+        height: art-h;
 
         title-metrics := Text {
             visible: false;
@@ -567,49 +637,63 @@ export component WavePage inherits Rectangle {
         }
         title := Label {
             width: parent.width;
+            height: parent.height;
             text: title-metrics.text;
             horizontal-alignment: center;
+            vertical-alignment: center;
             font-family: title-metrics.font-family;
             font-size: title-metrics.font-size * min(1, self.width / max(1px, title-metrics.preferred-width));
             font-weight: title-metrics.font-weight;
             color: #ffffff;
         }
     }
-
-    // Исполнитель крупно: клик открывает его страницу, а у нескольких — меню с выбором.
-    if App.has-track && !paused: FitTitle {
-        x: text-x;
-        y: title-y;
-        width: text-w;
-        height: 382px + dp - title-y;
-        text: App.artists;
-        longest: App.artists-longest;
-        link: App.artist-list.length > 0;
+    if App.wave-art-vis && (App.wave-edit-mode || (App.has-track && !paused)): FitTitle {
+        x: art-x;
+        y: art-y;
+        width: art-w;
+        height: art-h;
+        text: App.artists != "" ? App.artists : T.t("Исполнитель");
+        longest: App.artists-longest != "" ? App.artists-longest : T.t("Исполнитель");
+        link: App.artist-list.length > 0 && !App.wave-edit-mode;
+        scale: App.wave-artist-scale / 100;
         clicked(x, y) => { App.open-current-artists(x, y); }
     }
 
-    // Обложка открывает альбом трека, а не плеер на весь экран.
-    if App.has-track: Cover {
-        x: cx - 48px;
-        y: 384px + dp;
-        width: 96px;
-        height: 96px;
-        radius: Theme.radius-size-m;
-        source: App.cover;
-        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.open-current-album(); } }
+    // Блок 2: Обложка (размер, скругление до круга, мягкая тень).
+    if App.wave-cov-vis && (App.has-track || App.wave-edit-mode): Rectangle {
+        x: cov-x;
+        y: cov-y;
+        width: cov-size;
+        height: cov-size;
+        border-radius: self.width / 2 * (App.wave-cover-radius / 100);
+        background: App.wave-cover-shadow ? #000000 : transparent;
+        drop-shadow-blur: App.wave-cover-shadow ? 36px : 0px;
+        drop-shadow-offset-y: App.wave-cover-shadow ? 12px : 0px;
+        drop-shadow-color: App.wave-cover-shadow ? #000000a6 : transparent;
+        Cover {
+            width: parent.width;
+            height: parent.height;
+            radius: parent.border-radius;
+            source: App.cover;
+            if !App.wave-edit-mode: TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.open-current-album(); }
+            }
+        }
     }
 
-    if App.has-track: HorizontalLayout {
-        x: cx - (4 * 52px + min(346px, text-w - 4 * 52px)) / 2;
-        y: 496px + dp;
-        height: 64px;
+    // Блок 3: Трек и шкала времени — стиль 0 (капсула).
+    if App.wave-trk-vis && (App.has-track || App.wave-edit-mode) && App.wave-track-style == 0: HorizontalLayout {
+        x: trk-x;
+        y: trk-y;
+        width: trk-w;
+        height: trk-h;
         spacing: 4px;
-        // Громкость: стеклянный ползунок над кнопкой, пока на ней курсор.
         Rectangle {
             y: 8px;
             width: 48px;
             height: 48px;
-            property <bool> open: vol.hovered || vol-pop.hovered || bridge.has-hover;
+            property <bool> open: !App.wave-edit-mode && (vol.hovered || vol-pop.hovered || bridge.has-hover);
             vol := GlassButton {
                 highlight-icon: self.hovered || vol-pop.hovered;
                 icon: App.volume <= 0 ? Icons.volume-off : Icons.volume;
@@ -629,9 +713,8 @@ export component WavePage inherits Rectangle {
             }
         }
         GlassButton { y: 8px; icon: App.disliked ? Icons.disliked : Icons.dislike; enabled: App.is-wave; clicked => { App.dislike(); } }
-        // Плашка трека — она же полоса перемотки: закрашена слева по прогрессу.
         pill := Rectangle {
-            width: min(346px, text-w - 4 * 52px);
+            width: trk-inner-w;
             height: 64px;
             border-radius: 32px;
             background: #ffffff14;
@@ -641,12 +724,12 @@ export component WavePage inherits Rectangle {
                 Rectangle {
                     x: 0;
                     width: parent.width * root.shown;
-                    background: #ffffff14;
+                    background: #ffffff1a;
                 }
             }
             Label {
                 width: parent.width - 52px;
-                text: App.title;
+                text: App.title != "" ? App.title : T.t("Название трека");
                 horizontal-alignment: center;
                 overflow: elide;
                 font-family: "YS Music Headline";
@@ -655,6 +738,7 @@ export component WavePage inherits Rectangle {
                 color: #ffffffb3;
             }
             pill-ta := TouchArea {
+                enabled: !App.wave-edit-mode;
                 mouse-cursor: MouseCursor.pointer;
                 pointer-event(e) => {
                     if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
@@ -674,8 +758,7 @@ export component WavePage inherits Rectangle {
                     }
                 }
             }
-            // Подсказка времени: у бегунка при перемотке, у курсора при наведении.
-            if pill-ta.has-hover || root.drag-progress >= 0: Rectangle {
+            if !App.wave-edit-mode && (pill-ta.has-hover || root.drag-progress >= 0): Rectangle {
                 property <float> at: root.drag-progress >= 0 ? root.drag-progress : max(0, min(1, pill-ta.mouse-x / pill-ta.width));
                 x: parent.width * at - self.width / 2;
                 y: -32px;
@@ -699,67 +782,319 @@ export component WavePage inherits Rectangle {
         }
     }
 
-    HorizontalLayout {
-        x: cx - 88px;
-        y: 580px + dp;
-        width: 176px;
-        height: 64px;
-        spacing: 32px;
+    // Блок 3: Трек и шкала времени — стили 1 (полоса с кнопками) и 2 (компакт).
+    if App.wave-trk-vis && (App.has-track || App.wave-edit-mode) && App.wave-track-style != 0: VerticalLayout {
+        x: trk-x;
+        y: trk-y;
+        width: trk-w;
+        height: trk-h;
+        spacing: 8px;
+        alignment: center;
+
+        if App.wave-track-style == 1: HorizontalLayout {
+            height: 40px;
+            spacing: 8px;
+            alignment: center;
+            GlassButton { width: 38px; height: 38px; icon-size: 20px; icon: App.disliked ? Icons.disliked : Icons.dislike; enabled: App.is-wave; clicked => { App.dislike(); } }
+            Label {
+                horizontal-stretch: 1;
+                text: App.title != "" ? App.title : T.t("Название трека");
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                font-family: "YS Music Headline";
+                font-size: Theme.font-size-headline-xs;
+                font-weight: 700;
+                color: #ffffffe6;
+            }
+            GlassButton { width: 38px; height: 38px; icon-size: 20px; icon: App.liked ? Icons.liked : Icons.like; clicked => { App.like(); } }
+            more-bar := GlassButton {
+                width: 38px;
+                height: 38px;
+                icon-size: 20px;
+                icon: Icons.more;
+                clicked => { App.open-vibe-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y); }
+            }
+        }
+        if App.wave-track-style == 2: Label {
+            height: 24px;
+            text: App.title != "" ? App.title : T.t("Название трека");
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+            font-family: "YS Music Headline";
+            font-size: Theme.font-size-headline-xs;
+            font-weight: 700;
+            color: #ffffffe6;
+        }
+        HorizontalLayout {
+            height: 20px;
+            spacing: 10px;
+            alignment: center;
+            Label {
+                width: 38px;
+                text: App.format-time(root.shown * App.duration);
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                font-size: Theme.font-size-label-xs;
+                font-weight: 500;
+                color: #ffffffa6;
+            }
+            bar-area := Rectangle {
+                horizontal-stretch: 1;
+                height: 20px;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width;
+                    height: bar-ta.has-hover || root.drag-progress >= 0 ? 6px : 4px;
+                    border-radius: self.height / 2;
+                    background: #ffffff26;
+                    animate height { duration: App.motion ? 120ms : 0ms; }
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * root.shown;
+                        height: parent.height;
+                        border-radius: self.height / 2;
+                        background: #ffffffe6;
+                    }
+                }
+                if bar-ta.has-hover || root.drag-progress >= 0: Rectangle {
+                    x: clamp(parent.width * root.shown - 6px, 0px, parent.width - 12px);
+                    y: 4px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: #ffffff;
+                }
+                bar-ta := TouchArea {
+                    enabled: !App.wave-edit-mode;
+                    mouse-cursor: MouseCursor.pointer;
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                            root.drag-progress = max(0, min(1, self.mouse-x / max(1px, self.width)));
+                        }
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag-progress >= 0 {
+                            App.seek(root.drag-progress * App.duration);
+                            root.drag-progress = -1;
+                        }
+                        if e.kind == PointerEventKind.cancel {
+                            root.drag-progress = -1;
+                        }
+                    }
+                    moved => {
+                        if self.pressed && root.drag-progress >= 0 {
+                            root.drag-progress = max(0, min(1, self.mouse-x / max(1px, self.width)));
+                        }
+                    }
+                }
+            }
+            Label {
+                width: 38px;
+                text: App.format-time(App.duration);
+                horizontal-alignment: left;
+                vertical-alignment: center;
+                font-size: Theme.font-size-label-xs;
+                font-weight: 500;
+                color: #ffffff80;
+            }
+        }
+    }
+
+    // Блок 4: Кнопки управления воспроизведением.
+    if App.wave-ctl-vis: HorizontalLayout {
+        x: ctl-x;
+        y: ctl-y;
+        width: ctl-w;
+        height: ctl-h;
+        spacing: ctl-gap;
         BarButton {
-            width: 24px; height: 24px; y: 20px;
-            icon: Icons.prev; enabled: App.can-prev; smooth-color: true;
+            width: ctl-side; height: ctl-side; y: (ctl-h - ctl-side) / 2;
+            icon: Icons.prev; enabled: App.can-prev && !App.wave-edit-mode; smooth-color: true;
             clicked => { App.prev(); }
         }
         Rectangle {
-            width: 64px;
-            height: 64px;
-            border-radius: 32px;
-            background: App.playing ? #ffffff40 : Theme.logo-color-primary-player;
+            width: ctl-play;
+            height: ctl-play;
+            border-radius: self.width / 2;
+            background: App.wave-controls-style == 1
+                ? (play-ta.has-hover ? #ffffff1a : transparent)
+                : (App.playing ? #ffffff40 : Theme.logo-color-primary-player);
             animate background { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
             Icon {
                 source: App.playing ? Icons.pause-big : Icons.play-big;
-                size: 32px;
-                colorize: App.playing ? (play-ta.has-hover ? #e6e6e6 : #ffffff80) : #000;
+                size: App.wave-controls-style == 1 ? 38px * ctl-sc : 32px * ctl-sc;
+                colorize: App.wave-controls-style == 1
+                    ? (play-ta.has-hover ? #ffffff : #ffffffcc)
+                    : (App.playing ? (play-ta.has-hover ? #e6e6e6 : #ffffff80) : #000);
                 animate colorize { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
             }
-            play-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.play-pause(); } }
+            play-ta := TouchArea {
+                enabled: !App.wave-edit-mode;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.play-pause(); }
+            }
         }
         BarButton {
-            width: 24px; height: 24px; y: 20px;
-            icon: Icons.next; enabled: App.has-track; smooth-color: true;
+            width: ctl-side; height: ctl-side; y: (ctl-h - ctl-side) / 2;
+            icon: Icons.next; enabled: App.has-track && !App.wave-edit-mode; smooth-color: true;
             clicked => { App.next(); }
         }
     }
 
-    // Настройки волны, микс Я+VK и быстрое переключение волны строго под Play/Pause.
+    // Блок 5: Настройки волны, микс Я+VK и быстрое переключение волны.
     pills := HorizontalLayout {
-        property <bool> show-tune: !App.vk-mode && !App.wave-context && (!App.has-track || paused);
-        property <bool> show-mix: !App.logged-out && !App.vk-logged-out && !App.wave-context;
-        property <bool> show-switch: !App.mixed-wave && App.show-wave-switch-btn && App.wave-switch-needed && App.wave-switch-label != "";
+        visible: App.wave-pil-vis && root.pills-active;
         width: self.preferred-width;
-        x: cx - self.width / 2;
-        y: 660px + dp;
+        x: clamp(pil-x + (pil-w - self.width) / 2, stage-x, stage-x + stage-w - self.width);
+        y: pil-y;
         height: 40px;
         spacing: 8px;
         alignment: center;
-        if pills.show-tune: TunePill {
-            clicked => { App.open-wave-settings(); }
+        if root.pills-show-tune || (App.wave-edit-mode && !root.pills-show-mix && !root.pills-show-switch): TunePill {
+            clicked => {
+                if !App.wave-edit-mode {
+                    App.open-wave-settings();
+                }
+            }
         }
-        if pills.show-mix: MixWavePill {
+        if root.pills-show-mix: MixWavePill {
             active: App.mixed-wave;
-            clicked => { App.toggle-mixed-wave(); }
+            clicked => {
+                if !App.wave-edit-mode {
+                    App.toggle-mixed-wave();
+                }
+            }
         }
-        if pills.show-switch: WaveSwitchPill {
+        if root.pills-show-switch: WaveSwitchPill {
             text: App.wave-switch-label;
             to-vk: App.vk-mode;
-            clicked => { App.switch-wave-now(); }
+            clicked => {
+                if !App.wave-edit-mode {
+                    App.switch-wave-now();
+                }
+            }
         }
     }
-    if App.wave-settings-open: TouchArea {
+
+    // Направляющие магнитной привязки к центру сцены в режиме конструктора.
+    if App.wave-edit-mode && snap-x: Rectangle {
+        x: cx - 0.5px;
+        y: 0;
+        width: 1px;
+        height: stage-h;
+        background: Theme.logo-color-primary-player.with-alpha(0.75);
+    }
+    if App.wave-edit-mode && snap-y: Rectangle {
+        x: stage-x;
+        y: stage-h / 2 - 0.5px;
+        width: stage-w;
+        height: 1px;
+        background: Theme.logo-color-primary-player.with-alpha(0.75);
+    }
+
+    // Рамки перетаскивания поверх видимых блоков в режиме конструктора.
+    if App.wave-edit-mode && App.wave-src-vis: WaveEditFrame {
+        block-id: 0; label: T.t("Источник"); selected: App.wave-edit-selected == 0;
+        x: src-x; y: src-y; width: src-w; height: src-h;
+        stage-x: stage-x; stage-w: stage-w; stage-h: stage-h; bx: src-x; by: src-y;
+        moved-to(nx, ny, sx, sy) => { root.snap-x = sx; root.snap-y = sy; App.wave-move-block(0, nx, ny); }
+        drag-ended => { root.snap-x = false; root.snap-y = false; }
+    }
+    if App.wave-edit-mode && App.wave-art-vis: WaveEditFrame {
+        block-id: 1; label: T.t("Исполнители"); selected: App.wave-edit-selected == 1;
+        x: art-x; y: art-y; width: art-w; height: art-h;
+        stage-x: stage-x; stage-w: stage-w; stage-h: stage-h; bx: art-x; by: art-y;
+        moved-to(nx, ny, sx, sy) => { root.snap-x = sx; root.snap-y = sy; App.wave-move-block(1, nx, ny); }
+        drag-ended => { root.snap-x = false; root.snap-y = false; }
+    }
+    if App.wave-edit-mode && App.wave-cov-vis: WaveEditFrame {
+        block-id: 2; label: T.t("Обложка"); selected: App.wave-edit-selected == 2;
+        x: cov-x; y: cov-y; width: cov-size; height: cov-size;
+        stage-x: stage-x; stage-w: stage-w; stage-h: stage-h; bx: cov-x; by: cov-y;
+        moved-to(nx, ny, sx, sy) => { root.snap-x = sx; root.snap-y = sy; App.wave-move-block(2, nx, ny); }
+        drag-ended => { root.snap-x = false; root.snap-y = false; }
+    }
+    if App.wave-edit-mode && App.wave-trk-vis: WaveEditFrame {
+        block-id: 3; label: T.t("Трек и время"); selected: App.wave-edit-selected == 3;
+        x: trk-x; y: trk-y; width: trk-w; height: trk-h;
+        stage-x: stage-x; stage-w: stage-w; stage-h: stage-h; bx: trk-x; by: trk-y;
+        moved-to(nx, ny, sx, sy) => { root.snap-x = sx; root.snap-y = sy; App.wave-move-block(3, nx, ny); }
+        drag-ended => { root.snap-x = false; root.snap-y = false; }
+    }
+    if App.wave-edit-mode && App.wave-ctl-vis: WaveEditFrame {
+        block-id: 4; label: T.t("Управление"); selected: App.wave-edit-selected == 4;
+        x: ctl-x; y: ctl-y; width: ctl-w; height: ctl-h;
+        stage-x: stage-x; stage-w: stage-w; stage-h: stage-h; bx: ctl-x; by: ctl-y;
+        moved-to(nx, ny, sx, sy) => { root.snap-x = sx; root.snap-y = sy; App.wave-move-block(4, nx, ny); }
+        drag-ended => { root.snap-x = false; root.snap-y = false; }
+    }
+    if App.wave-edit-mode && App.wave-pil-vis: WaveEditFrame {
+        block-id: 5; label: T.t("Пилюли режимов"); selected: App.wave-edit-selected == 5;
+        x: pil-x; y: pil-y; width: pil-w; height: pil-h;
+        stage-x: stage-x; stage-w: stage-w; stage-h: stage-h; bx: pil-x; by: pil-y;
+        moved-to(nx, ny, sx, sy) => { root.snap-x = sx; root.snap-y = sy; App.wave-move-block(5, nx, ny); }
+        drag-ended => { root.snap-x = false; root.snap-y = false; }
+    }
+
+    // Ненавязчивая кнопка входа в конструктор в правом верхнем углу экрана.
+    if App.wave-constructor && !App.wave-edit-mode: Rectangle {
+        x: root.width - self.width - 20px;
+        y: 20px;
+        width: ed-ta.has-hover ? ed-row.preferred-width + 20px : 34px;
+        height: 34px;
+        border-radius: 17px;
+        background: ed-ta.has-hover ? #00000099 : #00000040;
+        border-width: 1px;
+        border-color: ed-ta.has-hover ? #ffffff38 : #ffffff14;
+        clip: true;
+        animate width { duration: App.motion ? 160ms : 0ms; easing: ease-out; }
+        animate background { duration: App.motion ? 140ms : 0ms; }
+        ed-row := HorizontalLayout {
+            padding-left: 9px;
+            padding-right: 9px;
+            spacing: 6px;
+            alignment: center;
+            Image {
+                y: 9px;
+                width: 16px;
+                height: 16px;
+                source: @image-url("../icons/tune.svg");
+                colorize: ed-ta.has-hover ? #ffffff : #ffffff99;
+            }
+            if ed-ta.has-hover: Label {
+                text: T.t("Конструктор");
+                vertical-alignment: center;
+                font-size: Theme.font-size-label-xs;
+                font-weight: 600;
+                color: #ffffff;
+            }
+        }
+        ed-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                App.wave-settings-open = false;
+                App.wave-edit-mode = true;
+            }
+        }
+    }
+
+    // Плавающие панели конструктора.
+    if App.wave-edit-mode: WaveEditorBar {
+        max-w: root.width - 32px;
+        x: (root.width - self.width) / 2;
+        y: 16px;
+    }
+    if App.wave-edit-mode: WaveEditorPanel {
+        x: wheel-right ? 16px : root.width - self.width - 16px;
+        y: 74px;
+        height: max(180px, root.height - 90px);
+    }
+
+    if App.wave-settings-open && !App.wave-edit-mode: TouchArea {
         clicked => { App.wave-settings-open = false; }
     }
     // Панель справа от кнопки; в узком окне прижимается к правому краю.
-    if App.wave-settings-open: WaveTune {
+    if App.wave-settings-open && !App.wave-edit-mode: WaveTune {
         x: min(pills.x + pills.width + 12px, parent.width - self.width - 16px);
         y: clamp(pills.y + pills.height - self.height, 16px, parent.height - self.height - 16px);
     }

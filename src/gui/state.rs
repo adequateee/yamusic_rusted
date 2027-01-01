@@ -69,6 +69,7 @@ pub(super) struct State {
     pub(super) history: Vec<scroll_memory::Visit>,
     pub(super) forward: Vec<scroll_memory::Visit>,
     pub(super) track_id: Option<String>,
+    pub(super) loaded_cover_px: u32,
     pub(super) toast_timer: Option<Timer>,
     pub(super) cfg_save_timer: Option<Timer>,
     pub(super) toast_cover_gen: u64,

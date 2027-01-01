@@ -1018,6 +1018,17 @@ impl Ctx {
                 st.cfg.save();
             }
             "logout" => self.logout(),
+            "vk-login" => {
+                if app.get_vk_mode() {
+                    self.navigate(Page::Collection, None, true);
+                    self.vk_qr_start();
+                } else {
+                    self.switch_source(true);
+                    if app.get_page() == Page::Settings {
+                        self.navigate(Page::Collection, None, true);
+                    }
+                }
+            }
             "vk-logout" => self.vk_logout(),
             "overrides-enabled"
             | "overrides-audio"

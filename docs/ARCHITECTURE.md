@@ -111,10 +111,11 @@ gui/               связь Slint с ядром
   modals.rs        авторизация (Яндекс и VK), переключение источника, настройки и профиль
   album_about.rs, keys.rs, playlist_cards.rs, scroll_memory.rs, track_about.rs, track_card.rs
   pages/           по модулю на страницу: wave, collection, list, artist, search, landing, history
+  wave_layout.rs   конструктор экрана «Моя волна»: пресеты, позиции и стили блоков
 i18n.rs            переводы интерфейса (ru, en, uz, kk)
 sprites.rs         спрайт иконок и шрифты для Slint поверх data::assets
 yandex_id.rs       окно входа через Яндекс ID
-ui/                разметка Slint (models.slint, state.slint, theme.slint, popups.slint, stems_popup.slint, kinetic.slint, kinetic_settings.slint, playerbar.slint и др.)
+ui/                разметка Slint (models.slint, state.slint, theme.slint, popups.slint, stems_popup.slint, kinetic.slint, kinetic_settings.slint, wave_editor.slint, playerbar.slint и др.)
 assets/fonts/      встроенные OFL-шрифты кинетики с кириллицей (KineticOutline, KineticDisplay)
 ```
 

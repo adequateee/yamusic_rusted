@@ -226,21 +226,39 @@ impl Ctx {
             }
             self.update_artist_current();
             self.update_likes_current();
-            app.set_cover(Image::default());
-            if let Some(url) = crate::covers::track_url(&t, self.size_for(96.0)) {
-                let weak = self.ui.clone();
-                let id = t.id.clone();
-                self.images.get(&url, self.size_for(96.0), move |img| {
-                    with_ctx(|c| {
-                        if c.st.borrow().track_id.as_deref() == Some(id.as_str()) {
-                            if let Some(ui) = weak.upgrade() {
-                                ui.global::<App>().set_cover(img.clone());
-                            }
-                        }
-                    })
-                });
-            }
+            self.load_current_cover(&t, true);
             self.update_list_current();
+        }
+    }
+
+    pub(super) fn load_current_cover(&self, t: &Track, clear: bool) {
+        if clear {
+            self.ui().global::<App>().set_cover(Image::default());
+        }
+        let css = self.st.borrow().cfg.wave_layout.cover_size().max(96) as f32;
+        let px = self.size_for(css);
+        self.st.borrow_mut().loaded_cover_px = px;
+        if let Some(url) = crate::covers::track_url(t, px) {
+            let weak = self.ui.clone();
+            let id = t.id.clone();
+            self.images.get(&url, px, move |img| {
+                with_ctx(|c| {
+                    if c.st.borrow().track_id.as_deref() == Some(id.as_str()) {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.global::<App>().set_cover(img.clone());
+                        }
+                    }
+                })
+            });
+        }
+    }
+
+    pub(super) fn reload_current_cover(&self) {
+        let s = self.player.state();
+        if let Some(t) = s.track.as_ref() {
+            if self.st.borrow().track_id.as_deref() == Some(t.id.as_str()) {
+                self.load_current_cover(t, false);
+            }
         }
     }
 

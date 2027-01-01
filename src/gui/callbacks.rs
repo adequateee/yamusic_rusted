@@ -222,6 +222,19 @@ pub(super) fn register_extra(app: &App) {
     app.on_kinetic_set_float(|k, v| with_ctx(|c| c.kinetic_set_float(k.as_str(), v)));
     app.on_kinetic_set_bool(|k, v| with_ctx(|c| c.kinetic_set_bool(k.as_str(), v)));
     app.on_kinetic_reset_settings(|| with_ctx(|c| c.kinetic_reset_settings()));
+    app.on_wave_set_preset(|p| with_ctx(|c| c.wave_set_preset(p)));
+    app.on_wave_move_block(|id, x, y| with_ctx(|c| c.wave_move_block(id, x, y)));
+    app.on_wave_toggle_block(|id| with_ctx(|c| c.wave_toggle_block(id)));
+    app.on_wave_set_int(|k, v| with_ctx(|c| c.wave_set_int(k.as_str(), v)));
+    app.on_wave_set_bool(|k, v| with_ctx(|c| c.wave_set_bool(k.as_str(), v)));
+    app.on_wave_reset_layout(|| with_ctx(|c| c.wave_reset_layout()));
+    app.on_resolve_wave_layout(|sx, sw, sh, hte, hctx, sp, pw, _rev| {
+        CTX.with(|c| {
+            c.borrow().as_ref().map_or_else(WaveResolved::default, |c| {
+                c.resolve_wave_layout(sx, sw, sh, hte, hctx, sp, pw)
+            })
+        })
+    });
 
     app.on_search_edited(|text| {
         with_ctx(|c| {

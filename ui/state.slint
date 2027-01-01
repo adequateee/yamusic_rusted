@@ -1,8 +1,8 @@
 // Общее состояние интерфейса (глобал App) и переводы (T).
 // Rust пишет сюда данные и подписывается на колбэки.
 
-import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, SearchHistoryRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, KineticWord, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem } from "models.slint";
-export { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, SearchHistoryRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, KineticWord, MenuEntry, WaveOption, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem }
+import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, SearchHistoryRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, KineticWord, MenuEntry, WaveOption, WaveSettingGroup, WaveResolved, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem } from "models.slint";
+export { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, SearchHistoryRow, VkSearchSection, HistRow, HistTab, LTab, LCard, LBlock, LyricLine, KineticWord, MenuEntry, WaveOption, WaveSettingGroup, WaveResolved, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem }
 
 // Перевод: русская строка → строка выбранного языка (словари оригинала, см. src/i18n.rs).
 // Чтение `lang` внутри t() привязывает текст к языку: при смене он пересчитывается.
@@ -515,6 +515,44 @@ export global App {
     in-out property <int> volume-keys-mode: 0;
     in-out property <int> volume-keys-step: 5;
     in property <bool> wave-motion;
+    // Конструктор экрана «Моя волна».
+    in property <bool> wave-constructor;
+    in-out property <bool> wave-edit-mode;
+    in-out property <int> wave-edit-selected: 2;
+    in property <int> wave-preset;
+    in property <int> wave-wheel-pos: 1;
+    in property <bool> wave-show-blob: true;
+    in property <int> wave-blob-opacity: 80;
+    in property <int> wave-blob-scale: 100;
+    in property <int> wave-cover-size: 96;
+    in property <int> wave-cover-radius: 16;
+    in property <bool> wave-cover-shadow;
+    in property <int> wave-artist-scale: 100;
+    in property <int> wave-artist-height: 240;
+    in property <int> wave-track-style;
+    in property <int> wave-track-width: 346;
+    in property <int> wave-controls-scale: 100;
+    in property <int> wave-controls-style;
+    in property <bool> wave-avoid-overlap: true;
+    in property <int> wave-layout-rev;
+    in property <bool> wave-src-vis: true;
+    in property <float> wave-src-x: 0.5;
+    in property <float> wave-src-y: 0.06;
+    in property <bool> wave-art-vis: true;
+    in property <float> wave-art-x: 0.5;
+    in property <float> wave-art-y: 0.28;
+    in property <bool> wave-cov-vis: true;
+    in property <float> wave-cov-x: 0.5;
+    in property <float> wave-cov-y: 0.52;
+    in property <bool> wave-trk-vis: true;
+    in property <float> wave-trk-x: 0.5;
+    in property <float> wave-trk-y: 0.67;
+    in property <bool> wave-ctl-vis: true;
+    in property <float> wave-ctl-x: 0.5;
+    in property <float> wave-ctl-y: 0.79;
+    in property <bool> wave-pil-vis: true;
+    in property <float> wave-pil-x: 0.5;
+    in property <float> wave-pil-y: 0.90;
     in property <bool> glass: true;
     in property <bool> glass-gradient: true;
     // Рамка окружения вместо своей. Выключено — кнопки окна рисует приложение.
@@ -596,6 +634,13 @@ export global App {
     callback open-wave-source();
     callback open-wave-settings();
     callback tune-wave(int, int);
+    callback wave-set-preset(int);
+    callback wave-move-block(int, float, float);
+    callback wave-toggle-block(int);
+    callback wave-set-int(string, int);
+    callback wave-set-bool(string, bool);
+    callback wave-reset-layout();
+    pure callback resolve-wave-layout(length, length, length, bool, bool, bool, length, int) -> WaveResolved;
     callback go-forward();
     callback row-open-album(string, int);
     callback row-open-artist(string, int, int);

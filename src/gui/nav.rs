@@ -37,6 +37,7 @@ impl Ctx {
             app.set_eq_open(false);
             app.set_audio_info_open(false);
             app.set_wave_settings_open(false);
+            app.set_wave_edit_mode(false);
             app.set_vibe_invite_open(false);
             scroll_memory::show(&app, back);
         }

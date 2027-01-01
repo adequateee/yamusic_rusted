@@ -262,13 +262,17 @@ component SecondsSlider inherits Rectangle {
     in property <int> value;
     in property <int> min-value: 1;
     in property <int> max-value: 10;
+    in property <int> step: 1;
     in property <string> unit: "с";
     callback changed(int);
     height: 24px;
-    property <length> track: root.width - 48px;
-    property <float> k: (value - min-value) / (max-value - min-value);
+    property <length> track: root.width - 56px;
+    property <float> k: (value - min-value) / max(1, max-value - min-value);
     function pick(x: length) {
-        let v = round(min-value + clamp((x - 8px) / (track - 16px), 0, 1) * (max-value - min-value));
+        let s = max(1, step);
+        let steps = max(1, round((max-value - min-value) / s));
+        let idx = round(clamp((x - 8px) / (track - 16px), 0, 1) * steps);
+        let v = clamp(min-value + idx * s, min-value, max-value);
         if v != root.value {
             root.changed(v);
         }
@@ -315,9 +319,12 @@ component SecondsSlider inherits Rectangle {
     }
     Text {
         x: track;
-        width: 48px;
+        width: 56px;
         height: 24px;
-        text: unit == "%" ? value + "%" : (unit == "0%" ? (value * 10) + "%" : value + " " + T.t(unit));
+        text: unit == "%" ? value + "%"
+            : unit == "0%" ? (value * 10) + "%"
+            : unit == "px" ? value + " px"
+            : value + " " + T.t(unit);
         horizontal-alignment: right;
         vertical-alignment: center;
         font-size: 14px;
@@ -442,6 +449,99 @@ component ThemeChip inherits Rectangle {
     }
 }
 
+// Карточка подключённого или неподключённого аккаунта (Яндекс Музыка / VK Музыка).
+component AccountCard inherits Rectangle {
+    in property <image> avatar;
+    in property <image> fallback-icon;
+    in property <string> name;
+    in property <string> status;
+    in property <color> status-color: Theme.controls-color-primary-text-enabled;
+    in property <string> badge;
+    in property <color> badge-color: Theme.controls-color-primary-default-enabled;
+    in property <string> hint;
+
+    height: col.preferred-height;
+    border-radius: Theme.radius-size-l;
+    background: Theme.controls-color-secondary-default-enabled;
+    border-width: 1px;
+    border-color: Theme.outline-color-primary-disabled;
+
+    col := VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 26px;
+                background: Theme.controls-color-secondary-default-hovered;
+                if root.avatar.width > 0: Cover {
+                    width: 52px;
+                    height: 52px;
+                    round: true;
+                    source: root.avatar;
+                }
+                if root.avatar.width <= 0: Image {
+                    width: 28px;
+                    height: 28px;
+                    source: root.fallback-icon;
+                    image-fit: contain;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        horizontal-stretch: 1;
+                        text: root.name;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    if root.badge != "": Rectangle {
+                        horizontal-stretch: 0;
+                        y: (parent.height - self.height) / 2;
+                        height: 20px;
+                        width: badge-lbl.preferred-width + 16px;
+                        border-radius: 10px;
+                        background: root.badge-color.with-alpha(0.16);
+                        badge-lbl := Text {
+                            text: root.badge;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: root.badge-color;
+                        }
+                    }
+                }
+                Label {
+                    text: root.status;
+                    overflow: elide;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: root.status-color;
+                }
+            }
+        }
+        if root.hint != "": Label {
+            text: root.hint;
+            wrap: word-wrap;
+            font-size: 12px;
+            font-weight: 500;
+            color: Theme.controls-color-primary-text-enabled;
+        }
+        @children
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     property <int> active-tab: App.settings-tab;
     changed active-tab => {
@@ -484,6 +584,11 @@ export component SettingsPage inherits Rectangle {
                 selected: App.settings-tab == 1;
                 clicked => { App.settings-tab = 1; }
             }
+            Tab {
+                text: T.t("Аккаунты");
+                selected: App.settings-tab == 2;
+                clicked => { App.settings-tab = 2; }
+            }
         }
         list := VerticalLayout {
             x: 24px;
@@ -509,11 +614,6 @@ export component SettingsPage inherits Rectangle {
                     toggle: true;
                     on: App.less-ai;
                     clicked => { App.setting("less-ai"); }
-                }
-                SettingItem {
-                    title: T.t("Выйти из аккаунта");
-                    desc: App.login;
-                    clicked => { App.setting("logout"); }
                 }
                 SettingItem {
                     title: T.t("О приложении");
@@ -603,6 +703,13 @@ export component SettingsPage inherits Rectangle {
                     toggle: true;
                     on: App.wave-motion;
                     clicked => { App.setting("wave-motion"); }
+                }
+                SettingItem {
+                    title: T.t("Конструктор экрана «Моя волна»");
+                    desc: T.t("Показывать кнопку конструктора на экране «Моей волны» для настройки блоков и раскладки");
+                    toggle: true;
+                    on: App.wave-constructor;
+                    clicked => { App.wave-set-bool("constructor-enabled", !App.wave-constructor); }
                 }
                 VerticalLayout {
                     spacing: 14px;
@@ -831,11 +938,6 @@ export component SettingsPage inherits Rectangle {
                         font-weight: 500;
                         color: Theme.controls-color-primary-text-enabled;
                     }
-                }
-                if App.vk-login != "": SettingItem {
-                    title: T.t("Выйти из VK");
-                    desc: App.vk-login;
-                    clicked => { App.setting("vk-logout"); }
                 }
 
                 // — Источники замен —
@@ -1071,6 +1173,69 @@ export component SettingsPage inherits Rectangle {
                     toggle: true;
                     on: App.check-updates;
                     clicked => { App.setting("check-updates"); }
+                }
+            }
+
+            // Вкладка 2: подключённые аккаунты Яндекс Музыки и VK Музыки.
+            if App.settings-tab == 2: VerticalLayout {
+                spacing: 24px;
+                alignment: start;
+
+                SectionTitle { text: T.t("Яндекс Музыка"); first: true; }
+                AccountCard {
+                    avatar: App.avatar;
+                    fallback-icon: Theme.dark ? Icons.logo-mark-dark : Icons.logo-mark;
+                    name: App.login != "" ? App.login : T.t("Яндекс Музыка");
+                    status: App.plus ? T.t("Яндекс Плюс активен") : T.t("Подключён");
+                    badge: !App.vk-mode ? T.t("Активен") : "";
+                    badge-color: Theme.dark ? #ffd84d : #b87c00;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        PillButton {
+                            text: T.t("Управление аккаунтом");
+                            clicked => { App.account-action("account"); }
+                        }
+                        if App.vk-mode: PillButton {
+                            text: T.t("Перейти в Яндекс");
+                            primary: true;
+                            clicked => { App.switch-source(false); }
+                        }
+                        PillButton {
+                            text: T.t("Выйти");
+                            clicked => { App.setting("logout"); }
+                        }
+                    }
+                }
+
+                SectionTitle { text: T.t("VK Музыка"); }
+                AccountCard {
+                    avatar: App.vk-avatar;
+                    fallback-icon: Icons.vk-logo-mark;
+                    name: !App.vk-logged-out && App.vk-login != "" ? App.vk-login : T.t("VK Музыка");
+                    status: !App.vk-logged-out ? T.t("Подключён") : T.t("Не подключён");
+                    status-color: !App.vk-logged-out ? #0077ff : Theme.controls-color-primary-text-enabled;
+                    badge: App.vk-mode && !App.vk-logged-out ? T.t("Активен") : "";
+                    badge-color: #0077ff;
+                    hint: App.vk-logged-out ? T.t("Подключите VK Музыку, чтобы слушать VK Микс, микс волн и искать недоступные треки") : "";
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        if App.vk-logged-out: PillButton {
+                            text: T.t("Войти в VK");
+                            primary: true;
+                            clicked => { App.setting("vk-login"); }
+                        }
+                        if !App.vk-logged-out && !App.vk-mode: PillButton {
+                            text: T.t("Перейти в VK");
+                            primary: true;
+                            clicked => { App.switch-source(true); }
+                        }
+                        if !App.vk-logged-out: PillButton {
+                            text: T.t("Выйти из VK");
+                            clicked => { App.setting("vk-logout"); }
+                        }
+                    }
                 }
             }
         }

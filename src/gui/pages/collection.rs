@@ -225,6 +225,9 @@ impl Ctx {
     pub(in crate::gui) fn refresh_collection(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
+        if app.get_vk_mode() && app.get_vk_logged_out() {
+            return;
+        }
         let Some(net) = self.st.borrow().net.clone() else { return };
         let key = if app.get_vk_mode() { "vk:collection" } else { "collection" };
         match net.get(key) {

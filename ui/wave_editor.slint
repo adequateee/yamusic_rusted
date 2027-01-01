@@ -1,0 +1,574 @@
+// Визуальный конструктор экрана «Моя волна»: рамки перетаскивания, верхняя панель пресетов
+// и боковая панель параметров выбранного блока и сцены.
+
+import { Theme } from "theme.slint";
+import { Label, ScrollBar } from "widgets.slint";
+import { T, App } from "state.slint";
+
+component EdChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    width: txt.preferred-width + 18px;
+    height: 28px;
+    border-radius: 14px;
+    background: active
+        ? Theme.logo-color-primary-player.with-alpha(0.24)
+        : (ta.has-hover ? #ffffff24 : #ffffff12);
+    border-width: 1px;
+    border-color: active ? Theme.logo-color-primary-player : #ffffff1f;
+    txt := Text {
+        text: root.label;
+        font-size: Theme.font-size-label-s;
+        font-weight: root.active ? 700 : 500;
+        color: root.active ? Theme.logo-color-primary-player : #ffffffd9;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component EdToggle inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled(bool);
+    height: 32px;
+    Label {
+        x: 0;
+        y: (parent.height - self.preferred-height) / 2;
+        width: parent.width - 48px;
+        text: root.label;
+        overflow: elide;
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: #ffffffd9;
+    }
+    Rectangle {
+        x: parent.width - 40px;
+        y: (parent.height - 22px) / 2;
+        width: 40px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.checked ? Theme.logo-color-primary-player : #ffffff24;
+        animate background { duration: App.motion ? 140ms : 0ms; }
+        Rectangle {
+            x: root.checked ? 20px : 2px;
+            y: 2px;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            background: root.checked ? #111111 : #ffffff;
+            animate x { duration: App.motion ? 140ms : 0ms; easing: ease-out; }
+        }
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+component EdSlider inherits Rectangle {
+    in property <string> label;
+    in property <int> value;
+    in property <int> min-val;
+    in property <int> max-val;
+    in property <int> step: 1;
+    in property <string> display;
+    callback changed-val(int);
+    height: 44px;
+    property <float> ratio: clamp((value - min-val) / max(1, max-val - min-val), 0, 1);
+
+    function pick(x: length) {
+        let s = max(1, step);
+        let steps = max(1, round((max-val - min-val) / s));
+        let idx = round(clamp(x / max(1px, root.width), 0, 1) * steps);
+        let v = clamp(min-val + idx * s, min-val, max-val);
+        if v != root.value {
+            root.changed-val(v);
+        }
+    }
+
+    Label {
+        x: 0;
+        y: 0;
+        text: root.label;
+        font-size: Theme.font-size-label-xs;
+        font-weight: 500;
+        color: #ffffffb3;
+    }
+    Label {
+        x: parent.width - self.preferred-width;
+        y: 0;
+        text: root.display;
+        font-size: Theme.font-size-label-xs;
+        font-weight: 700;
+        color: #ffffffe6;
+    }
+    Rectangle {
+        x: 0;
+        y: 25px;
+        width: parent.width;
+        height: 5px;
+        border-radius: 2.5px;
+        background: #ffffff24;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.ratio;
+            height: parent.height;
+            border-radius: 2.5px;
+            background: Theme.logo-color-primary-player;
+        }
+        Rectangle {
+            x: clamp(parent.width * root.ratio - 6.5px, 0px, parent.width - 13px);
+            y: -4px;
+            width: 13px;
+            height: 13px;
+            border-radius: 6.5px;
+            background: #ffffff;
+        }
+    }
+    TouchArea {
+        y: 16px;
+        height: 24px;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.pick(self.mouse-x);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.pick(self.mouse-x);
+            }
+        }
+    }
+}
+
+component BlockRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> shown;
+    callback select;
+    callback toggle-vis;
+    height: 30px;
+    border-radius: 8px;
+    background: selected ? Theme.logo-color-primary-player.with-alpha(0.18) : (sel-ta.has-hover ? #ffffff12 : transparent);
+    border-width: selected ? 1px : 0px;
+    border-color: Theme.logo-color-primary-player.with-alpha(0.65);
+
+    Label {
+        x: 10px;
+        y: (parent.height - self.preferred-height) / 2;
+        width: parent.width - 54px;
+        text: root.label;
+        overflow: elide;
+        font-size: Theme.font-size-label-s;
+        font-weight: selected ? 700 : 500;
+        color: selected ? Theme.logo-color-primary-player : (shown ? #ffffffd9 : #ffffff66);
+    }
+    sel-ta := TouchArea {
+        width: parent.width - 42px;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.select(); }
+    }
+    Rectangle {
+        x: parent.width - 36px;
+        y: (parent.height - 18px) / 2;
+        width: 30px;
+        height: 18px;
+        border-radius: 9px;
+        background: shown ? Theme.logo-color-primary-player : #ffffff24;
+        Rectangle {
+            x: shown ? 14px : 2px;
+            y: 2px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: shown ? #111111 : #ffffffcc;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.toggle-vis(); }
+        }
+    }
+}
+
+export component WaveEditFrame inherits Rectangle {
+    in property <int> block-id;
+    in property <string> label;
+    in property <bool> selected;
+    in property <length> stage-x;
+    in property <length> stage-w;
+    in property <length> stage-h;
+    in property <length> bx;
+    in property <length> by;
+    callback moved-to(float, float, bool, bool);
+    callback drag-ended();
+
+    property <length> anchor-x;
+    property <length> anchor-y;
+    property <bool> dragging;
+
+    border-radius: 10px;
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Theme.logo-color-primary-player : (ta.has-hover ? #ffffffb3 : #ffffff55);
+    background: selected ? Theme.logo-color-primary-player.with-alpha(0.08) : (ta.has-hover ? #ffffff0f : transparent);
+
+    Rectangle {
+        x: 6px;
+        y: -18px;
+        width: tag.preferred-width + 10px;
+        height: 18px;
+        border-radius: 6px;
+        background: selected ? Theme.logo-color-primary-player : #000000b3;
+        tag := Text {
+            text: root.label;
+            font-size: 10px;
+            font-weight: 700;
+            color: selected ? #000000 : #ffffffe6;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.move;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                App.wave-edit-selected = root.block-id;
+                root.anchor-x = self.mouse-x;
+                root.anchor-y = self.mouse-y;
+                root.dragging = true;
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel {
+                root.dragging = false;
+                root.drag-ended();
+            }
+        }
+        moved => {
+            if root.dragging && self.pressed {
+                let raw-x = clamp((root.bx - root.stage-x + root.width / 2 + self.mouse-x - root.anchor-x) / max(1px, root.stage-w), 0.05, 0.95);
+                let raw-y = clamp((root.by + root.height / 2 + self.mouse-y - root.anchor-y) / max(1px, root.stage-h), 0.05, 0.95);
+                let sx = abs(raw-x - 0.5) < 0.025;
+                let sy = abs(raw-y - 0.5) < 0.025;
+                root.moved-to(sx ? 0.5 : raw-x, sy ? 0.5 : raw-y, sx, sy);
+            }
+        }
+    }
+}
+
+export component WaveEditorBar inherits Rectangle {
+    in property <length> max-w: 960px;
+    height: 46px;
+    width: min(row.preferred-width + 20px, max-w);
+    border-radius: 23px;
+    background: #14161ce8;
+    border-width: 1px;
+    border-color: #ffffff26;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000080;
+    TouchArea { }
+
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+        EdChip { y: 9px; label: T.t("Классика"); active: App.wave-preset == 0; clicked => { App.wave-set-preset(0); } }
+        EdChip { y: 9px; label: T.t("Обложка в центре"); active: App.wave-preset == 1; clicked => { App.wave-set-preset(1); } }
+        EdChip { y: 9px; label: T.t("Винил"); active: App.wave-preset == 2; clicked => { App.wave-set-preset(2); } }
+        EdChip { y: 9px; label: T.t("Минимализм"); active: App.wave-preset == 3; clicked => { App.wave-set-preset(3); } }
+        if App.wave-preset == 4: Rectangle {
+            y: 9px;
+            width: cust.preferred-width + 14px;
+            height: 28px;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #ffffff2e;
+            background: #ffffff14;
+            cust := Text {
+                text: T.t("Свой");
+                font-size: Theme.font-size-label-s;
+                font-weight: 600;
+                color: #ffffffb3;
+            }
+        }
+        Rectangle { y: 12px; width: 1px; height: 22px; background: #ffffff24; }
+        EdChip { y: 9px; label: T.t("Сбросить"); clicked => { App.wave-reset-layout(); } }
+        Rectangle {
+            y: 9px;
+            width: done-lbl.preferred-width + 20px;
+            height: 28px;
+            border-radius: 14px;
+            background: done-ta.has-hover ? Theme.logo-color-primary-player.brighter(0.1) : Theme.logo-color-primary-player;
+            done-lbl := Text {
+                text: T.t("Готово");
+                font-size: Theme.font-size-label-s;
+                font-weight: 700;
+                color: #000000;
+            }
+            done-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.wave-edit-mode = false; }
+            }
+        }
+    }
+}
+
+export component WaveEditorPanel inherits Rectangle {
+    width: 296px;
+    border-radius: 16px;
+    background: #14161ce8;
+    border-width: 1px;
+    border-color: #ffffff26;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000080;
+    clip: true;
+
+    property <int> sel: App.wave-edit-selected;
+    property <string> sel-name:
+          sel == 0 ? T.t("Источник")
+        : sel == 1 ? T.t("Исполнители")
+        : sel == 2 ? T.t("Обложка")
+        : sel == 3 ? T.t("Трек и время")
+        : sel == 4 ? T.t("Управление")
+        : T.t("Пилюли режимов");
+    property <float> sel-x:
+          sel == 0 ? App.wave-src-x
+        : sel == 1 ? App.wave-art-x
+        : sel == 2 ? App.wave-cov-x
+        : sel == 3 ? App.wave-trk-x
+        : sel == 4 ? App.wave-ctl-x
+        : App.wave-pil-x;
+    property <float> sel-y:
+          sel == 0 ? App.wave-src-y
+        : sel == 1 ? App.wave-art-y
+        : sel == 2 ? App.wave-cov-y
+        : sel == 3 ? App.wave-trk-y
+        : sel == 4 ? App.wave-ctl-y
+        : App.wave-pil-y;
+    property <bool> sel-vis:
+          sel == 0 ? App.wave-src-vis
+        : sel == 1 ? App.wave-art-vis
+        : sel == 2 ? App.wave-cov-vis
+        : sel == 3 ? App.wave-trk-vis
+        : sel == 4 ? App.wave-ctl-vis
+        : App.wave-pil-vis;
+
+    TouchArea { }
+
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        content-height: body.preferred-height + 28px;
+
+        body := VerticalLayout {
+            x: 14px;
+            y: 14px;
+            width: parent.width - 28px;
+            spacing: 10px;
+            alignment: start;
+
+            Label {
+                text: sel-name;
+                font-family: "YS Music Headline";
+                font-size: Theme.font-size-headline-xs;
+                font-weight: 700;
+                color: Theme.logo-color-primary-player;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                EdChip {
+                    label: T.t("Центр X");
+                    active: abs(sel-x - 0.5) < 0.005;
+                    clicked => { App.wave-move-block(root.sel, 0.5, root.sel-y); }
+                }
+                EdChip {
+                    label: T.t("Центр Y");
+                    active: abs(sel-y - 0.5) < 0.005;
+                    clicked => { App.wave-move-block(root.sel, root.sel-x, 0.5); }
+                }
+                EdChip {
+                    label: sel-vis ? T.t("Скрыть") : T.t("Показать");
+                    clicked => { App.wave-toggle-block(root.sel); }
+                }
+            }
+
+            // Контекстные настройки выбранного блока.
+            if sel == 1: VerticalLayout {
+                spacing: 8px;
+                EdSlider {
+                    label: T.t("Размер шрифта");
+                    value: App.wave-artist-scale;
+                    min-val: 50;
+                    max-val: 130;
+                    step: 5;
+                    display: App.wave-artist-scale + "%";
+                    changed-val(v) => { App.wave-set-int("artist-scale", v); }
+                }
+                EdSlider {
+                    label: T.t("Высота области");
+                    value: App.wave-artist-height;
+                    min-val: 120;
+                    max-val: 360;
+                    step: 16;
+                    display: App.wave-artist-height + " px";
+                    changed-val(v) => { App.wave-set-int("artist-height", v); }
+                }
+            }
+            if sel == 2: VerticalLayout {
+                spacing: 8px;
+                EdSlider {
+                    label: T.t("Размер обложки");
+                    value: App.wave-cover-size;
+                    min-val: 64;
+                    max-val: 320;
+                    step: 8;
+                    display: App.wave-cover-size + " px";
+                    changed-val(v) => { App.wave-set-int("cover-size", v); }
+                }
+                EdSlider {
+                    label: T.t("Скругление");
+                    value: App.wave-cover-radius;
+                    min-val: 0;
+                    max-val: 100;
+                    step: 4;
+                    display: App.wave-cover-radius == 100 ? T.t("Круг") : App.wave-cover-radius + "%";
+                    changed-val(v) => { App.wave-set-int("cover-radius", v); }
+                }
+                EdToggle {
+                    label: T.t("Тень под обложкой");
+                    checked: App.wave-cover-shadow;
+                    toggled(v) => { App.wave-set-bool("cover-shadow", v); }
+                }
+            }
+            if sel == 3: VerticalLayout {
+                spacing: 8px;
+                Label {
+                    text: T.t("Стиль блока");
+                    font-size: Theme.font-size-label-xs;
+                    font-weight: 500;
+                    color: #ffffffb3;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    EdChip { label: T.t("Капсула"); active: App.wave-track-style == 0; clicked => { App.wave-set-int("track-style", 0); } }
+                    EdChip { label: T.t("Полоса"); active: App.wave-track-style == 1; clicked => { App.wave-set-int("track-style", 1); } }
+                    EdChip { label: T.t("Компакт"); active: App.wave-track-style == 2; clicked => { App.wave-set-int("track-style", 2); } }
+                }
+                EdSlider {
+                    label: T.t("Ширина блока");
+                    value: App.wave-track-width;
+                    min-val: 260;
+                    max-val: 560;
+                    step: 10;
+                    display: App.wave-track-width + " px";
+                    changed-val(v) => { App.wave-set-int("track-width", v); }
+                }
+            }
+            if sel == 4: VerticalLayout {
+                spacing: 8px;
+                Label {
+                    text: T.t("Стиль кнопок");
+                    font-size: Theme.font-size-label-xs;
+                    font-weight: 500;
+                    color: #ffffffb3;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    EdChip { label: T.t("Круг Play"); active: App.wave-controls-style == 0; clicked => { App.wave-set-int("controls-style", 0); } }
+                    EdChip { label: T.t("Минимализм"); active: App.wave-controls-style == 1; clicked => { App.wave-set-int("controls-style", 1); } }
+                }
+                EdSlider {
+                    label: T.t("Масштаб кнопок");
+                    value: App.wave-controls-scale;
+                    min-val: 75;
+                    max-val: 140;
+                    step: 5;
+                    display: App.wave-controls-scale + "%";
+                    changed-val(v) => { App.wave-set-int("controls-scale", v); }
+                }
+            }
+
+            Rectangle { height: 1px; background: #ffffff1c; }
+
+            Label {
+                text: T.t("Сцена и фон");
+                font-size: Theme.font-size-label-m;
+                font-weight: 700;
+                color: #ffffffe6;
+            }
+            EdToggle {
+                label: T.t("Защита от наложения");
+                checked: App.wave-avoid-overlap;
+                toggled(v) => { App.wave-set-bool("avoid-overlap", v); }
+            }
+            Label {
+                text: T.t("Колесо вайбов");
+                font-size: Theme.font-size-label-xs;
+                font-weight: 500;
+                color: #ffffffb3;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                EdChip { label: T.t("Слева"); active: App.wave-wheel-pos == 1; clicked => { App.wave-set-int("wheel-pos", 1); } }
+                EdChip { label: T.t("Справа"); active: App.wave-wheel-pos == 2; clicked => { App.wave-set-int("wheel-pos", 2); } }
+                EdChip { label: T.t("Скрыто"); active: App.wave-wheel-pos == 0; clicked => { App.wave-set-int("wheel-pos", 0); } }
+            }
+            EdToggle {
+                label: T.t("Фоновое пятно");
+                checked: App.wave-show-blob;
+                toggled(v) => { App.wave-set-bool("blob-show", v); }
+            }
+            if App.wave-show-blob: VerticalLayout {
+                spacing: 8px;
+                EdToggle {
+                    label: T.t("Движение волны");
+                    checked: App.wave-motion;
+                    toggled(v) => { App.setting("wave-motion"); }
+                }
+                EdSlider {
+                    label: T.t("Яркость пятна");
+                    value: App.wave-blob-opacity;
+                    min-val: 20;
+                    max-val: 100;
+                    step: 5;
+                    display: App.wave-blob-opacity + "%";
+                    changed-val(v) => { App.wave-set-int("blob-opacity", v); }
+                }
+                EdSlider {
+                    label: T.t("Размер пятна");
+                    value: App.wave-blob-scale;
+                    min-val: 60;
+                    max-val: 160;
+                    step: 5;
+                    display: App.wave-blob-scale + "%";
+                    changed-val(v) => { App.wave-set-int("blob-scale", v); }
+                }
+            }
+
+            Rectangle { height: 1px; background: #ffffff1c; }
+
+            Label {
+                text: T.t("Блоки экрана");
+                font-size: Theme.font-size-label-m;
+                font-weight: 700;
+                color: #ffffffe6;
+            }
+            BlockRow { label: T.t("Источник"); selected: sel == 0; shown: App.wave-src-vis; select => { App.wave-edit-selected = 0; } toggle-vis => { App.wave-toggle-block(0); } }
+            BlockRow { label: T.t("Исполнители"); selected: sel == 1; shown: App.wave-art-vis; select => { App.wave-edit-selected = 1; } toggle-vis => { App.wave-toggle-block(1); } }
+            BlockRow { label: T.t("Обложка"); selected: sel == 2; shown: App.wave-cov-vis; select => { App.wave-edit-selected = 2; } toggle-vis => { App.wave-toggle-block(2); } }
+            BlockRow { label: T.t("Трек и время"); selected: sel == 3; shown: App.wave-trk-vis; select => { App.wave-edit-selected = 3; } toggle-vis => { App.wave-toggle-block(3); } }
+            BlockRow { label: T.t("Управление"); selected: sel == 4; shown: App.wave-ctl-vis; select => { App.wave-edit-selected = 4; } toggle-vis => { App.wave-toggle-block(4); } }
+            BlockRow { label: T.t("Пилюли режимов"); selected: sel == 5; shown: App.wave-pil-vis; select => { App.wave-edit-selected = 5; } toggle-vis => { App.wave-toggle-block(5); } }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+    }
+}

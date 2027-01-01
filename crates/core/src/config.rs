@@ -86,6 +86,8 @@ pub struct Config {
     pub add_to_end: bool,
     /// Пятно «Моей волны» движется. Выключено: анимация всё время тратит процессор.
     pub wave_motion: bool,
+    /// Настройки конструктора экрана «Моя волна».
+    pub wave_layout: WaveLayoutConfig,
     /// Прозрачный стеклянный фон (Acrylic на Windows 11).
     pub glass: bool,
     /// Цветной градиент обложки и волны поверх стеклянного фона.
@@ -287,6 +289,462 @@ impl KineticConfig {
     }
 }
 
+/// Положение и видимость одного блока конструктора экрана «Моя волна».
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct WaveBlockPos {
+    pub visible: bool,
+    /// Доля ширины рабочей области (`0.05..=0.95`).
+    pub x: f32,
+    /// Доля высоты рабочей области (`0.05..=0.95`).
+    pub y: f32,
+}
+
+impl Default for WaveBlockPos {
+    fn default() -> Self {
+        Self::new(true, 0.5, 0.5)
+    }
+}
+
+impl WaveBlockPos {
+    pub const fn new(visible: bool, x: f32, y: f32) -> Self {
+        Self { visible, x, y }
+    }
+
+    pub fn clamped(self) -> Self {
+        Self {
+            visible: self.visible,
+            x: if self.x.is_finite() { self.x.clamp(0.05, 0.95) } else { 0.5 },
+            y: if self.y.is_finite() { self.y.clamp(0.05, 0.95) } else { 0.5 },
+        }
+    }
+}
+
+/// Настройки конструктора экрана «Моя волна» (пресеты, позиции 6 блоков, стили элементов).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct WaveLayoutConfig {
+    /// Пресет: 0 — Классика, 1 — Обложка в центре, 2 — Винил, 3 — Минимализм, 4 — Свой.
+    pub preset: u8,
+    /// Колесо вайбов: 0 — скрыто, 1 — слева, 2 — справа.
+    pub wheel_pos: u8,
+    /// Показывать фоновое световое пятно.
+    pub blob_show: bool,
+    /// Яркость пятна в процентах (`20..=100`).
+    pub blob_opacity: u8,
+    /// Масштаб пятна в процентах (`60..=160`).
+    pub blob_scale: u16,
+    /// Размер обложки в логических пикселях (`64..=320`).
+    pub cover_size: u16,
+    /// Скругление обложки в процентах от полустороны (`0..=100`, `100` = круг).
+    pub cover_radius: u8,
+    /// Мягкая тень под обложкой.
+    pub cover_shadow: bool,
+    /// Масштаб шрифта исполнителей в процентах (`50..=130`).
+    pub artist_scale: u16,
+    /// Максимальная высота блока исполнителей в логических пикселях (`120..=360`).
+    pub artist_height: u16,
+    /// Стиль блока трека: 0 — капсула, 1 — полоса со временем, 2 — компакт.
+    pub track_style: u8,
+    /// Ширина блока трека/прогресса в логических пикселях (`260..=560`).
+    pub track_width: u16,
+    /// Масштаб кнопок управления в процентах (`75..=140`).
+    pub controls_scale: u16,
+    /// Стиль кнопок управления: 0 — круг Play, 1 — минимализм.
+    pub controls_style: u8,
+    /// Автоматически раздвигать и адаптировать блоки, чтобы они не наслаивались.
+    pub avoid_overlap: bool,
+    /// Показывать кнопку конструктора в углу экрана «Моя волна».
+    pub constructor_enabled: bool,
+    /// Позиции и видимость блоков (0..=5).
+    pub source: WaveBlockPos,
+    pub artists: WaveBlockPos,
+    pub cover: WaveBlockPos,
+    pub track: WaveBlockPos,
+    pub controls: WaveBlockPos,
+    pub pills: WaveBlockPos,
+}
+
+impl Default for WaveLayoutConfig {
+    fn default() -> Self {
+        Self::from_preset(0)
+    }
+}
+
+impl WaveLayoutConfig {
+    pub fn from_preset(preset: u8) -> Self {
+        match preset {
+            // Обложка в центре
+            1 => Self {
+                preset: 1,
+                wheel_pos: 0,
+                blob_show: true,
+                blob_opacity: 90,
+                blob_scale: 115,
+                cover_size: 240,
+                cover_radius: 22,
+                cover_shadow: true,
+                artist_scale: 65,
+                artist_height: 160,
+                track_style: 1,
+                track_width: 420,
+                controls_scale: 100,
+                controls_style: 0,
+                avoid_overlap: true,
+                constructor_enabled: false,
+                source: WaveBlockPos::new(true, 0.50, 0.06),
+                artists: WaveBlockPos::new(true, 0.50, 0.61),
+                cover: WaveBlockPos::new(true, 0.50, 0.35),
+                track: WaveBlockPos::new(true, 0.50, 0.73),
+                controls: WaveBlockPos::new(true, 0.50, 0.85),
+                pills: WaveBlockPos::new(true, 0.50, 0.94),
+            },
+            // Винил
+            2 => Self {
+                preset: 2,
+                wheel_pos: 1,
+                blob_show: true,
+                blob_opacity: 85,
+                blob_scale: 110,
+                cover_size: 220,
+                cover_radius: 100,
+                cover_shadow: true,
+                artist_scale: 70,
+                artist_height: 160,
+                track_style: 1,
+                track_width: 380,
+                controls_scale: 105,
+                controls_style: 0,
+                avoid_overlap: true,
+                constructor_enabled: false,
+                source: WaveBlockPos::new(true, 0.50, 0.06),
+                artists: WaveBlockPos::new(true, 0.50, 0.60),
+                cover: WaveBlockPos::new(true, 0.50, 0.35),
+                track: WaveBlockPos::new(true, 0.50, 0.72),
+                controls: WaveBlockPos::new(true, 0.50, 0.84),
+                pills: WaveBlockPos::new(true, 0.50, 0.94),
+            },
+            // Минимализм
+            3 => Self {
+                preset: 3,
+                wheel_pos: 0,
+                blob_show: true,
+                blob_opacity: 55,
+                blob_scale: 90,
+                cover_size: 160,
+                cover_radius: 20,
+                cover_shadow: true,
+                artist_scale: 60,
+                artist_height: 144,
+                track_style: 2,
+                track_width: 360,
+                controls_scale: 95,
+                controls_style: 1,
+                avoid_overlap: true,
+                constructor_enabled: false,
+                source: WaveBlockPos::new(false, 0.50, 0.07),
+                artists: WaveBlockPos::new(true, 0.50, 0.59),
+                cover: WaveBlockPos::new(true, 0.50, 0.38),
+                track: WaveBlockPos::new(true, 0.50, 0.70),
+                controls: WaveBlockPos::new(true, 0.50, 0.82),
+                pills: WaveBlockPos::new(false, 0.50, 0.92),
+            },
+            // Классика (0 и любой неизвестный индекс)
+            _ => Self {
+                preset: 0,
+                wheel_pos: 1,
+                blob_show: true,
+                blob_opacity: 80,
+                blob_scale: 100,
+                cover_size: 96,
+                cover_radius: 16,
+                cover_shadow: false,
+                artist_scale: 100,
+                artist_height: 240,
+                track_style: 0,
+                track_width: 346,
+                controls_scale: 100,
+                controls_style: 0,
+                avoid_overlap: true,
+                constructor_enabled: false,
+                source: WaveBlockPos::new(true, 0.50, 0.06),
+                artists: WaveBlockPos::new(true, 0.50, 0.28),
+                cover: WaveBlockPos::new(true, 0.50, 0.52),
+                track: WaveBlockPos::new(true, 0.50, 0.67),
+                controls: WaveBlockPos::new(true, 0.50, 0.79),
+                pills: WaveBlockPos::new(true, 0.50, 0.90),
+            },
+        }
+    }
+
+    pub fn wheel_pos(&self) -> u8 { self.wheel_pos.min(2) }
+    pub fn blob_opacity(&self) -> u8 { self.blob_opacity.clamp(20, 100) }
+    pub fn blob_scale(&self) -> u16 { self.blob_scale.clamp(60, 160) }
+    pub fn cover_size(&self) -> u16 { self.cover_size.clamp(64, 320) }
+    pub fn cover_radius(&self) -> u8 { self.cover_radius.min(100) }
+    pub fn artist_scale(&self) -> u16 { self.artist_scale.clamp(50, 130) }
+    pub fn artist_height(&self) -> u16 { self.artist_height.clamp(120, 360) }
+    pub fn track_style(&self) -> u8 { self.track_style.min(2) }
+    pub fn track_width(&self) -> u16 { self.track_width.clamp(260, 560) }
+    pub fn controls_scale(&self) -> u16 { self.controls_scale.clamp(75, 140) }
+    pub fn controls_style(&self) -> u8 { self.controls_style.min(1) }
+
+    pub fn block(&self, idx: u8) -> WaveBlockPos {
+        let b = match idx {
+            0 => self.source,
+            1 => self.artists,
+            2 => self.cover,
+            3 => self.track,
+            4 => self.controls,
+            _ => self.pills,
+        };
+        b.clamped()
+    }
+
+    pub fn block_mut(&mut self, idx: u8) -> &mut WaveBlockPos {
+        match idx {
+            0 => &mut self.source,
+            1 => &mut self.artists,
+            2 => &mut self.cover,
+            3 => &mut self.track,
+            4 => &mut self.controls,
+            _ => &mut self.pills,
+        }
+    }
+
+    /// Вычисляет итоговые прямоугольники всех 6 блоков с учётом защиты от наложений.
+    pub fn resolve(&self, input: WaveResolveInput) -> WaveResolvedLayout {
+        let stage_x = input.stage_x;
+        let stage_w = input.stage_w.max(320.0);
+        let stage_h = input.stage_h.max(360.0);
+        let margin = 14.0_f32;
+        let mut gap = 12.0_f32;
+        let avail_h = (stage_h - 2.0 * margin).max(200.0);
+
+        let pos = [
+            self.block(0),
+            self.block(1),
+            self.block(2),
+            self.block(3),
+            self.block(4),
+            self.block(5),
+        ];
+        let active = [
+            pos[0].visible && input.has_track_or_edit,
+            pos[1].visible,
+            pos[2].visible && input.has_track_or_edit,
+            pos[3].visible && input.has_track_or_edit,
+            pos[4].visible,
+            pos[5].visible && input.show_pills,
+        ];
+
+        let col_width = |x: f32| -> f32 {
+            if (x - 0.5).abs() < 0.05 {
+                stage_w
+            } else {
+                (2.0 * x.min(1.0 - x) * stage_w).clamp(180.0, stage_w)
+            }
+        };
+
+        let mut w = [0.0_f32; 6];
+        let mut h = [0.0_f32; 6];
+
+        w[0] = col_width(pos[0].x);
+        h[0] = if input.has_context { 48.0 } else { 34.0 };
+
+        w[1] = col_width(pos[1].x);
+        h[1] = (self.artist_height() as f32).min(stage_h * 0.45);
+
+        let cov_sz = (self.cover_size() as f32).min(stage_w - 32.0).min(stage_h * 0.55).max(64.0);
+        w[2] = cov_sz;
+        h[2] = cov_sz;
+
+        let style = self.track_style();
+        let trk_pad = if style == 0 { 208.0 } else { 16.0 };
+        let inner_w = (self.track_width() as f32).min((stage_w - trk_pad).max(120.0)).max(120.0);
+        w[3] = if style == 0 { 208.0 + inner_w } else { inner_w };
+        h[3] = match style {
+            0 => 64.0,
+            1 => 76.0,
+            _ => 54.0,
+        };
+
+        let sc = self.controls_scale() as f32 / 100.0;
+        h[4] = 64.0 * sc;
+        w[4] = 176.0 * sc;
+
+        w[5] = input.pills_w.max(140.0).min(stage_w);
+        h[5] = 40.0;
+
+        let clamp_cx = |idx: usize, width: f32| -> f32 {
+            let half = width * 0.5;
+            (pos[idx].x * stage_w).clamp(half, (stage_w - half).max(half))
+        };
+
+        let mut cx = [0.0_f32; 6];
+        for i in 0..6 {
+            cx[i] = clamp_cx(i, w[i]);
+        }
+
+        let mut top = [0.0_f32; 6];
+        for i in 0..6 {
+            top[i] = (pos[i].y * stage_h - h[i] * 0.5).clamp(0.0, (stage_h - h[i]).max(0.0));
+        }
+
+        if self.avoid_overlap {
+            let mut ord: Vec<usize> = (0..6).filter(|&i| active[i]).collect();
+            ord.sort_by(|&a, &b| {
+                pos[a].y.partial_cmp(&pos[b].y).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b))
+            });
+
+            let x_overlaps = |a: usize, b: usize, cx_arr: &[f32; 6], w_arr: &[f32; 6]| -> bool {
+                let al = cx_arr[a] - w_arr[a] * 0.5;
+                let ar = cx_arr[a] + w_arr[a] * 0.5;
+                let bl = cx_arr[b] - w_arr[b] * 0.5;
+                let br = cx_arr[b] + w_arr[b] * 0.5;
+                al < br + 8.0 && bl < ar + 8.0
+            };
+
+            let max_chain = |ord: &[usize], cx_arr: &[f32; 6], w_arr: &[f32; 6], h_arr: &[f32; 6], g: f32| -> f32 {
+                let mut dp = [0.0_f32; 6];
+                let mut best = 0.0_f32;
+                for (k, &u) in ord.iter().enumerate() {
+                    let mut val = h_arr[u];
+                    for (m, &prev) in ord.iter().enumerate().take(k) {
+                        if x_overlaps(prev, u, cx_arr, w_arr) {
+                            val = val.max(dp[m] + g + h_arr[u]);
+                        }
+                    }
+                    dp[k] = val;
+                    if val > best {
+                        best = val;
+                    }
+                }
+                best
+            };
+
+            // 1) Сначала ужимаем лишнюю высоту блока исполнителей до 96px.
+            let mut chain = max_chain(&ord, &cx, &w, &h, gap);
+            if chain > avail_h && active[1] && h[1] > 96.0 {
+                let cut = (chain - avail_h).min(h[1] - 96.0);
+                h[1] -= cut;
+                chain = max_chain(&ord, &cx, &w, &h, gap);
+            }
+
+            // 2) Затем пропорционально сжимаем исполнителей (до 56px) и обложку (до 64px).
+            if chain > avail_h {
+                for _ in 0..4 {
+                    let excess = chain - avail_h;
+                    if excess <= 0.1 {
+                        break;
+                    }
+                    let art_room = if active[1] { (h[1] - 56.0).max(0.0) } else { 0.0 };
+                    let cov_room = if active[2] { (h[2] - 64.0).max(0.0) } else { 0.0 };
+                    let total_room = art_room + cov_room;
+                    if total_room <= 0.1 {
+                        break;
+                    }
+                    let shrink = excess.min(total_room);
+                    if active[1] && art_room > 0.0 {
+                        h[1] -= shrink * (art_room / total_room);
+                    }
+                    if active[2] && cov_room > 0.0 {
+                        h[2] -= shrink * (cov_room / total_room);
+                        w[2] = h[2];
+                        cx[2] = clamp_cx(2, w[2]);
+                    }
+                    chain = max_chain(&ord, &cx, &w, &h, gap);
+                }
+            }
+
+            // 3) На экстремально низкой высоте сжимаем кнопки управления (до 48px) и зазор (до 4px).
+            if chain > avail_h {
+                if active[4] && h[4] > 48.0 {
+                    let cut = (chain - avail_h).min(h[4] - 48.0);
+                    h[4] -= cut;
+                    w[4] = h[4] * 2.75;
+                    cx[4] = clamp_cx(4, w[4]);
+                    chain = max_chain(&ord, &cx, &w, &h, gap);
+                }
+                if chain > avail_h {
+                    gap = 4.0;
+                }
+            }
+
+            // Пересчитываем предпочтительные верхние края после возможного сжатия.
+            for &u in &ord {
+                top[u] = (pos[u].y * stage_h - h[u] * 0.5).clamp(margin, (stage_h - margin - h[u]).max(margin));
+            }
+
+            // Проход сверху вниз: раздвигаем пересекающиеся по X блоки вниз.
+            for k in 0..ord.len() {
+                let u = ord[k];
+                let mut t = top[u].max(margin);
+                for &prev in &ord[..k] {
+                    if x_overlaps(prev, u, &cx, &w) {
+                        t = t.max(top[prev] + h[prev] + gap);
+                    }
+                }
+                top[u] = t;
+            }
+
+            // Проход снизу вверх: возвращаем цепочку в пределы [margin, stage_h - margin].
+            for k in (0..ord.len()).rev() {
+                let u = ord[k];
+                let mut t = top[u].min((stage_h - margin - h[u]).max(margin));
+                for &next in &ord[(k + 1)..] {
+                    if x_overlaps(u, next, &cx, &w) {
+                        t = t.min(top[next] - gap - h[u]);
+                    }
+                }
+                top[u] = t;
+            }
+
+            for &u in &ord {
+                top[u] = top[u].clamp(margin, (stage_h - margin - h[u]).max(margin));
+            }
+        }
+
+        let mut blocks = [WaveRect::default(); 6];
+        for i in 0..6 {
+            blocks[i] = WaveRect {
+                x: stage_x + cx[i] - w[i] * 0.5,
+                y: top[i],
+                w: w[i],
+                h: h[i],
+            };
+        }
+        WaveResolvedLayout { blocks }
+    }
+}
+
+/// Прямоугольник блока экрана «Моя волна» в логических пикселях.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WaveRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// Параметры текущей сцены для вычисления раскладки без наложений.
+#[derive(Clone, Copy, Debug)]
+pub struct WaveResolveInput {
+    pub stage_x: f32,
+    pub stage_w: f32,
+    pub stage_h: f32,
+    pub has_track_or_edit: bool,
+    pub has_context: bool,
+    pub show_pills: bool,
+    pub pills_w: f32,
+}
+
+/// Итоговые позиции и размеры всех 6 блоков экрана «Моя волна».
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WaveResolvedLayout {
+    pub blocks: [WaveRect; 6],
+}
+
 /// Блок запоминается по id из скелета: он постоянный («recommended_playlists»), а заголовок
 /// меняется («Летняя» → «Осенняя»). Заголовок — только чтобы показать список в настройках.
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -334,6 +792,7 @@ impl Default for Config {
             allow_explicit: true,
             add_to_end: false,
             wave_motion: true,
+            wave_layout: WaveLayoutConfig::default(),
             glass: cfg!(windows),
             glass_gradient: true,
             crossfade_secs: 0,
@@ -767,4 +1226,150 @@ fn volume_keys_defaults_and_clamping() {
     assert_eq!(cfg.volume_keys_step(), 1);
     cfg.volume_keys_step = 50;
     assert_eq!(cfg.volume_keys_step(), 10);
+}
+
+#[cfg(test)]
+#[test]
+fn wave_layout_presets_and_clamping() {
+    for p in 0..=3 {
+        let layout = WaveLayoutConfig::from_preset(p);
+        assert_eq!(layout.preset, p);
+        assert_eq!(layout.cover_size(), layout.cover_size);
+        let json = serde_json::to_string(&layout).unwrap();
+        let parsed: WaveLayoutConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, layout);
+    }
+    let mut cfg = WaveLayoutConfig::default();
+    assert_eq!(cfg.preset, 0);
+    assert_eq!(cfg.cover_size(), 96);
+    assert_eq!(cfg.wheel_pos(), 1);
+
+    cfg.wheel_pos = 9;
+    cfg.blob_opacity = 1;
+    cfg.blob_scale = 500;
+    cfg.cover_size = 1000;
+    cfg.cover_radius = 200;
+    cfg.artist_scale = 10;
+    cfg.artist_height = 50;
+    cfg.track_style = 9;
+    cfg.track_width = 900;
+    cfg.controls_scale = 10;
+    cfg.controls_style = 9;
+    assert_eq!(cfg.wheel_pos(), 2);
+    assert_eq!(cfg.blob_opacity(), 20);
+    assert_eq!(cfg.blob_scale(), 160);
+    assert_eq!(cfg.cover_size(), 320);
+    assert_eq!(cfg.cover_radius(), 100);
+    assert_eq!(cfg.artist_scale(), 50);
+    assert_eq!(cfg.artist_height(), 120);
+    assert_eq!(cfg.track_style(), 2);
+    assert_eq!(cfg.track_width(), 560);
+    assert_eq!(cfg.controls_scale(), 75);
+    assert_eq!(cfg.controls_style(), 1);
+
+    *cfg.block_mut(2) = WaveBlockPos::new(false, 2.0, -1.0);
+    assert_eq!(cfg.block(2), WaveBlockPos::new(false, 0.95, 0.05));
+    *cfg.block_mut(5) = WaveBlockPos::new(true, f32::NAN, 0.42);
+    assert_eq!(cfg.block(5), WaveBlockPos::new(true, 0.5, 0.42));
+}
+
+#[cfg(test)]
+fn rects_overlap(a: WaveRect, b: WaveRect) -> bool {
+    a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5
+}
+
+#[cfg(test)]
+#[test]
+fn wave_layout_no_overlaps_at_min_window_and_large_cover() {
+    let mut cfg = WaveLayoutConfig::from_preset(0);
+    cfg.cover_size = 320;
+    let res = cfg.resolve(WaveResolveInput {
+        stage_x: 24.0,
+        stage_w: 700.0,
+        stage_h: 600.0,
+        has_track_or_edit: true,
+        has_context: false,
+        show_pills: true,
+        pills_w: 180.0,
+    });
+    for (i, &r) in res.blocks.iter().enumerate() {
+        assert!(r.y >= -0.1 && r.y + r.h <= 600.1, "block {i} out of bounds: {r:?}");
+        for (j, &other) in res.blocks.iter().enumerate().skip(i + 1) {
+            assert!(!rects_overlap(r, other), "blocks {i} and {j} overlap: {r:?} vs {other:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wave_layout_all_presets_overlap_free() {
+    for p in 0..=3 {
+        let cfg = WaveLayoutConfig::from_preset(p);
+        for &h in &[640.0_f32, 800.0, 1080.0] {
+            let res = cfg.resolve(WaveResolveInput {
+                stage_x: 24.0,
+                stage_w: 720.0,
+                stage_h: h,
+                has_track_or_edit: true,
+                has_context: false,
+                show_pills: true,
+                pills_w: 180.0,
+            });
+            let active: Vec<usize> = (0..6)
+                .filter(|&i| cfg.block(i as u8).visible)
+                .collect();
+            for &i in &active {
+                let r = res.blocks[i];
+                assert!(r.y >= -0.1 && r.y + r.h <= h + 0.1, "preset {p} h={h} block {i} out: {r:?}");
+            }
+            for (idx, &i) in active.iter().enumerate() {
+                for &j in &active[(idx + 1)..] {
+                    assert!(!rects_overlap(res.blocks[i], res.blocks[j]), "preset {p} h={h} {i}/{j} overlap");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wave_layout_side_by_side_blocks_stay_aligned() {
+    let mut cfg = WaveLayoutConfig::from_preset(0);
+    cfg.cover_size = 160;
+    cfg.track_style = 2;
+    cfg.track_width = 280;
+    cfg.cover = WaveBlockPos::new(true, 0.25, 0.60);
+    cfg.track = WaveBlockPos::new(true, 0.75, 0.60);
+    let res = cfg.resolve(WaveResolveInput {
+        stage_x: 0.0,
+        stage_w: 900.0,
+        stage_h: 720.0,
+        has_track_or_edit: true,
+        has_context: false,
+        show_pills: true,
+        pills_w: 160.0,
+    });
+    let cov_cy = res.blocks[2].y + res.blocks[2].h * 0.5;
+    let trk_cy = res.blocks[3].y + res.blocks[3].h * 0.5;
+    assert!((cov_cy - trk_cy).abs() < 1.0, "expected side-by-side alignment, got {cov_cy} vs {trk_cy}");
+}
+
+#[cfg(test)]
+#[test]
+fn wave_layout_overlap_allowed_when_disabled() {
+    let mut cfg = WaveLayoutConfig::from_preset(0);
+    cfg.avoid_overlap = false;
+    cfg.cover_size = 240;
+    cfg.cover = WaveBlockPos::new(true, 0.50, 0.50);
+    cfg.track = WaveBlockPos::new(true, 0.50, 0.50);
+    let res = cfg.resolve(WaveResolveInput {
+        stage_x: 0.0,
+        stage_w: 800.0,
+        stage_h: 700.0,
+        has_track_or_edit: true,
+        has_context: false,
+        show_pills: true,
+        pills_w: 160.0,
+    });
+    assert!(rects_overlap(res.blocks[2], res.blocks[3]));
 }

@@ -479,6 +479,8 @@ impl Ctx {
             app.set_track_card_open(false);
         } else if app.get_cover_open() {
             app.set_cover_open(false);
+        } else if app.get_wave_edit_mode() && app.get_page() == Page::Wave {
+            app.set_wave_edit_mode(false);
         } else if app.get_wave_settings_open() && app.get_page() == Page::Wave {
             app.set_wave_settings_open(false);
         } else {
