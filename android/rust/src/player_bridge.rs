@@ -741,7 +741,7 @@ pub fn player_start_vk_mix() {
 
 #[uniffi::export]
 pub fn player_start_mixed_wave() {
-    send_cmd(Cmd::MixedWave);
+    send_cmd(Cmd::QueueWave(Source::MixedWave));
 }
 
 #[uniffi::export]

@@ -61,6 +61,10 @@ impl Engine {
             self.q.list = None;
             self.vk_mix_offset = 0;
             self.mixed_wave.reset();
+            if let Some(cur) = self.q.current.as_ref() {
+                self.mixed_wave.remember(cur);
+                self.mixed_wave.sync_after_current(crate::vk_api::is_vk_track(&cur.id));
+            }
             self.set_source(Source::MixedWave);
             self.feedback("radioStarted", None, None);
             self.refill_mixed_wave();
@@ -71,13 +75,8 @@ impl Engine {
                 self.error("Войдите в VK Музыку");
                 return;
             };
-            if self.vk_mix_seen.is_empty() {
-                if let Ok(text) = std::fs::read_to_string(crate::config::dir().join("vk-mix.json")) {
-                    if let Ok(ids) = serde_json::from_str::<Vec<String>>(&text) {
-                        self.vk_mix_seen.extend(ids.into_iter().take(200));
-                    }
-                }
-            }
+            self.load_vk_mix_seen();
+            self.stop_ynison_for_vk();
             self.clear_queue();
             self.q.list = None;
             self.vk_mix_offset = 0;

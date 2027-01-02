@@ -588,6 +588,56 @@ fn mixed_wave_replaces_current_track_isolates_ynison_and_keeps_rotor_history() {
 }
 
 #[test]
+fn queue_mixed_wave_keeps_current_track_and_alternates_next() {
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    engine.api = Some(Api::local_server("http://127.0.0.1:1".into()));
+    engine.vk = Some(crate::vk_api::VkApi::local_server("http://127.0.0.1:1/".into()));
+
+    engine.set_source(Source::Wave);
+    let mut cur = ym_track("10");
+    cur.artists = "Artist 10".into();
+    cur.title = "Track 10".into();
+    engine.q.current = Some(cur);
+    engine.loaded = true;
+
+    engine.cmd(Cmd::QueueWave(Source::MixedWave));
+    assert_eq!(engine.q.source, Source::MixedWave);
+    assert_eq!(engine.q.current.as_ref().map(|t| t.id.as_str()), Some("10"));
+    assert!(engine.loaded);
+    assert!(engine.ynison_now().is_none());
+    assert!(engine.mixed_wave.ym_fetching);
+    assert!(engine.mixed_wave.vk_fetching);
+
+    let mut dup = ym_track("10");
+    dup.artists = "Artist 10".into();
+    dup.title = "Track 10".into();
+    let mut ym2 = ym_track("20");
+    ym2.artists = "Artist 20".into();
+    ym2.title = "Track 20".into();
+    let mut vk1 = vk_track("1_2");
+    vk1.artists = "VK Artist".into();
+    vk1.title = "VK Track".into();
+
+    engine.mixed_wave.ym_fetching = false;
+    engine.on_mixed_ym_batch(
+        crate::api::Batch {
+            session: "sess".into(),
+            batch_id: "b1".into(),
+            seeds: vec![],
+            tracks: vec![dup, ym2],
+            liked: vec![],
+        },
+        0,
+    );
+    assert!(engine.q.queue.is_empty(), "ожидаем VK-трек после текущего трека Яндекса");
+
+    engine.mixed_wave.vk_fetching = false;
+    engine.on_mixed_vk_batch(vec![vk1]);
+    let ids: Vec<&str> = engine.q.queue.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, vec!["vk:1_2", "20"]);
+}
+
+#[test]
 fn suspend_keeps_engine_alive_for_future_commands() {
     let p = Player::spawn(Arc::new(|| {}));
     p.suspend()

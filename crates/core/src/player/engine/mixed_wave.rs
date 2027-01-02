@@ -228,6 +228,12 @@ impl MixedWaveState {
         }
     }
 
+    /// Синхронизирует счётчик чередования после уже играющего трека, чтобы следующий трек
+    /// в миксе (при стандартном чередовании) пошёл из противоположного сервиса.
+    pub(super) fn sync_after_current(&mut self, is_vk: bool) {
+        self.sync_fallback(is_vk);
+    }
+
     fn sync_fallback(&mut self, picked_vk: bool) {
         let ym_ratio = i32::from(self.cfg.ratio.clamp(10, 90));
         let vk_ratio = 100 - ym_ratio;

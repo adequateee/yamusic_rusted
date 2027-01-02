@@ -497,12 +497,20 @@ impl Ctx {
     pub(super) fn toggle_mixed_wave(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        if self.player.state().source == Source::MixedWave {
-            if app.get_vk_mode() {
-                self.vk_play_mix();
-            } else {
-                self.player.send(Cmd::Wave(Source::Wave));
+        let state = self.player.state();
+        let has_track = state.track.is_some();
+        if state.source == Source::MixedWave {
+            let target = if app.get_vk_mode() { Source::VkMix } else { Source::Wave };
+            self.player.send(Cmd::QueueWave(target));
+            if !has_track {
                 self.start();
+            } else {
+                self.sync_player();
+                self.toast(if app.get_vk_mode() {
+                    "После этого трека заиграет VK Микс"
+                } else {
+                    "После этого трека заиграет Моя волна"
+                });
             }
             return;
         }
@@ -522,8 +530,13 @@ impl Ctx {
             return;
         }
         self.player.send(Cmd::MixWaveConfig(cfg_mix));
-        self.player.send(Cmd::MixedWave);
-        self.start();
+        self.player.send(Cmd::QueueWave(Source::MixedWave));
+        if !has_track || !self.st.borrow().started {
+            self.start();
+        } else {
+            self.sync_player();
+            self.toast("Микс Я + VK включён — следующий трек из микса");
+        }
     }
 
 
