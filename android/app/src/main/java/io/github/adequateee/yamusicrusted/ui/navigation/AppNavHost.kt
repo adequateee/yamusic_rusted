@@ -150,6 +150,16 @@ internal fun resolveTargetRoute(target: String): TargetAction? {
             val seed = trimmed.removePrefix("station:").trim()
             if (seed.isEmpty()) null else TargetAction.StartStation(seed)
         }
+        trimmed.startsWith("vk:artist:") -> {
+            val raw = trimmed.removePrefix("vk:artist:").trim()
+            if (raw.isEmpty()) null else TargetAction.Navigate(Routes.artist("vk:$raw"))
+        }
+        trimmed.startsWith("artist:vk:") -> {
+            val raw = trimmed.removePrefix("artist:vk:").trim()
+            if (raw.isEmpty()) null else TargetAction.Navigate(Routes.artist("vk:$raw"))
+        }
+        trimmed.startsWith("vk:album:") -> TargetAction.Navigate(Routes.album(trimmed))
+        trimmed.startsWith("album:vk:") -> TargetAction.Navigate(Routes.album(trimmed.removePrefix("album:")))
         trimmed.startsWith("album:") -> {
             val id = trimmed.removePrefix("album:").trim()
             if (id.isEmpty()) null else TargetAction.Navigate(Routes.album(id))
@@ -486,6 +496,8 @@ fun AppNavHost(
                         currentTrackId = currentTrackId,
                         isPlaying = isPlaying,
                         bottomContentPadding = bottomContentPadding,
+                        yandexLoggedIn = authState.yandexLoggedIn,
+                        vkLoggedIn = authState.vkLoggedIn,
                         onBack = { navController.popBackStack() },
                         onOpenTarget = openTarget,
                         onSwitchToWave = switchToWave,

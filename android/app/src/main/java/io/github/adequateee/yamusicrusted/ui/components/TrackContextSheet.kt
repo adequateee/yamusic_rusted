@@ -332,7 +332,7 @@ fun TrackContextSheet(
                 },
             )
 
-            if (!track.isVk && track.albumId.isNotBlank()) {
+            if (track.albumId.isNotBlank()) {
                 ContextActionRow(
                     icon = Icons.Rounded.Album,
                     label = stringResource(R.string.track_menu_open_album),

@@ -142,6 +142,7 @@
     <string name="search_section_artists">Artists</string>
     <string name="search_section_playlists">Playlists</string>
     <string name="search_section_vk_tracks">VK Tracks</string>
+    <string name="search_section_vk_artists">VK Artists</string>
     <string name="search_section_vk_playlists">VK Playlists</string>
     <string name="search_empty_results">Nothing found for \"%1$s\"</string>
     <string name="search_empty_explore">Start typing to search</string>
@@ -173,6 +174,12 @@
     <string name="artist_empty">No tracks available</string>
     <string name="artist_error">Could not load artist: %1$s</string>
     <string name="artist_wave_header">Artist</string>
+    <string name="artist_find_in_yandex">Find in Yandex</string>
+    <string name="artist_find_in_vk">Find in VK</string>
+    <string name="artist_not_found_yandex">Artist \"%1$s\" not found in Yandex Music</string>
+    <string name="artist_not_found_vk">Artist \"%1$s\" not found in VK Music</string>
+    <string name="artist_follow">Follow</string>
+    <string name="artist_following">Following</string>
 
     <!-- History page -->
     <string name="history_title">History</string>

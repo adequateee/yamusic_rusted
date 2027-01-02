@@ -141,7 +141,9 @@ fun TrackListScreen(
     }
 
     val loadedPage = page
-    val isVkSource = source is TrackListSource.VkMyAudios || source is TrackListSource.VkPlaylist
+    val isVkSource = source is TrackListSource.VkMyAudios ||
+        source is TrackListSource.VkPlaylist ||
+        (source is TrackListSource.Album && source.id.startsWith("vk:"))
     val accent = rgbToColor(loadedPage?.accentRgb)
         ?: if (isVkSource) YaMusicColors.VkBlue else YaMusicColors.YandexYellow
 

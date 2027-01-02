@@ -98,6 +98,7 @@ pub struct SearchResultDto {
     pub artists: Vec<CardDto>,
     pub playlists: Vec<CardDto>,
     pub vk_tracks: Vec<TrackDto>,
+    pub vk_artists: Vec<CardDto>,
     pub vk_playlists: Vec<CardDto>,
 }
 
@@ -140,6 +141,8 @@ pub struct ArtistPageDto {
     pub cover_url: Option<String>,
     pub accent_rgb: Option<u32>,
     pub share_url: String,
+    pub is_vk: bool,
+    pub followed: Option<bool>,
     pub popular_tracks: Vec<TrackDto>,
     pub albums: Vec<CardDto>,
     pub singles: Vec<CardDto>,
@@ -192,7 +195,52 @@ fn first_cover(covers: &[String]) -> Option<String> {
     covers.iter().find_map(|c| resolve_cover_url(Some(c.as_str())))
 }
 
+fn parse_vk_album_parts(raw: &str) -> Option<(&str, &str, Option<&str>)> {
+    if let Some(rest) = raw.strip_prefix("vk:album:") {
+        let mut parts = rest.splitn(3, ':');
+        let owner = parts.next()?.trim();
+        let id = parts.next()?.trim();
+        let ak = parts.next().map(str::trim).filter(|s| !s.is_empty());
+        return (!owner.is_empty() && !id.is_empty()).then_some((owner, id, ak));
+    }
+    let rest = raw.strip_prefix("vk:").unwrap_or(raw);
+    let mut parts = rest.splitn(3, '_');
+    let owner = parts.next()?.trim();
+    let id = parts.next()?.trim();
+    let ak = parts.next().map(str::trim).filter(|s| !s.is_empty());
+    (!owner.is_empty() && !id.is_empty()).then_some((owner, id, ak))
+}
+
+fn artist_name_candidates(query: &str) -> Vec<String> {
+    let mut candidates = vec![query.to_string()];
+    if let Some((first, _)) = query
+        .split_once(',')
+        .or_else(|| query.split_once(" feat."))
+        .or_else(|| query.split_once(" & "))
+    {
+        let f = first.trim();
+        if !f.is_empty() && !f.eq_ignore_ascii_case(query) {
+            candidates.push(f.to_string());
+        }
+    }
+    candidates
+}
+
 fn normalize_card_target(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix("artist:vk:") {
+        return format!("vk:artist:{rest}");
+    }
+    if let Some(rest) = raw.strip_prefix("album:vk:") {
+        if rest.contains(':') {
+            return format!("vk:album:{rest}");
+        }
+        if let Some((owner, id, ak)) = parse_vk_album_parts(&format!("vk:{rest}")) {
+            return match ak {
+                Some(k) => format!("vk:album:{owner}:{id}:{k}"),
+                None => format!("vk:album:{owner}:{id}"),
+            };
+        }
+    }
     if let Some(rest) = raw.strip_prefix("playlist:vk_") {
         let mut parts = rest.splitn(3, ':');
         let owner = parts.next().unwrap_or("");
@@ -721,6 +769,7 @@ pub fn search_catalog(query: String) -> Result<SearchResultDto, BridgeError> {
             artists: Vec::new(),
             playlists: Vec::new(),
             vk_tracks: Vec::new(),
+            vk_artists: Vec::new(),
             vk_playlists: Vec::new(),
         });
     }
@@ -737,12 +786,21 @@ pub fn search_catalog(query: String) -> Result<SearchResultDto, BridgeError> {
         let vk_h = vk.as_ref().map(|v| {
             scope.spawn(move || {
                 let tracks_res = v.search_audios(q_ref, 50);
+                let artists_res = v.search_artists(q_ref, 12);
                 let playlists_res = v.search_playlists(q_ref, 20);
-                match (tracks_res, playlists_res) {
-                    (Ok(tr), Ok(pl)) => Ok((tr, pl)),
-                    (Ok(tr), Err(_)) => Ok((tr, Vec::new())),
-                    (Err(_), Ok(pl)) => Ok((Vec::new(), pl)),
-                    (Err(e), Err(_)) => Err(e),
+                let ok_any = tracks_res.is_ok() || artists_res.is_ok() || playlists_res.is_ok();
+                if ok_any {
+                    Ok((
+                        tracks_res.unwrap_or_default(),
+                        artists_res.unwrap_or_default(),
+                        playlists_res.unwrap_or_default(),
+                    ))
+                } else {
+                    Err(tracks_res
+                        .err()
+                        .or_else(|| artists_res.err())
+                        .or_else(|| playlists_res.err())
+                        .unwrap_or_else(|| "ошибка поиска VK".into()))
                 }
             })
         });
@@ -759,6 +817,7 @@ pub fn search_catalog(query: String) -> Result<SearchResultDto, BridgeError> {
         artists: Vec::new(),
         playlists: Vec::new(),
         vk_tracks: Vec::new(),
+        vk_artists: Vec::new(),
         vk_playlists: Vec::new(),
     };
     let mut ok_any = false;
@@ -785,12 +844,17 @@ pub fn search_catalog(query: String) -> Result<SearchResultDto, BridgeError> {
 
     if let Some(res) = vk_res {
         match res {
-            Ok((tr, pl)) => {
+            Ok((tr, ar, pl)) => {
                 ok_any = true;
                 result.vk_tracks = tracks_to_dtos(&tr);
+                result.vk_artists = ar.iter().map(artist_to_card).collect();
                 result.vk_playlists = pl.iter().map(vk_playlist_to_card).collect();
                 if result.best_card.is_none() {
-                    result.best_card = result.vk_playlists.first().cloned();
+                    result.best_card = result
+                        .vk_artists
+                        .first()
+                        .or_else(|| result.vk_playlists.first())
+                        .cloned();
                 }
             }
             Err(e) => errors.push(format!("VK: {e}")),
@@ -1042,9 +1106,47 @@ pub fn fetch_vk_audios_page() -> Result<TrackListPageDto, BridgeError> {
     })
 }
 
-/// Загружает страницу альбома Яндекса.
+/// Загружает страницу альбома Яндекса или VK.
 #[uniffi::export]
 pub fn fetch_album_page(album_id: String) -> Result<TrackListPageDto, BridgeError> {
+    if album_id.starts_with("vk:") {
+        let vk = require_vk_api()?;
+        let (owner, id, ak) =
+            parse_vk_album_parts(&album_id).ok_or_else(|| BridgeError::msg("Некорректный ID альбома VK"))?;
+        let owner_clean = owner.strip_prefix("vk_").unwrap_or(owner);
+        let (album, tracks) = vk
+            .album_full(owner_clean, id, ak)
+            .map_err(BridgeError::msg)?;
+        let accent_rgb = tracks
+            .first()
+            .and_then(|t| player_bridge::color_to_rgb(t.color));
+        let mut parts = Vec::new();
+        if !album.artists.is_empty() {
+            parts.push(album.artists.clone());
+        }
+        if let Some(year) = album.year {
+            parts.push(year.to_string());
+        }
+        let subtitle = if parts.is_empty() {
+            fmt::tracks_word(tracks.len() as u64)
+        } else {
+            parts.join(" · ")
+        };
+        let cover_url = resolve_cover_url(album.cover.as_deref())
+            .or_else(|| tracks.first().and_then(|t| covers::track_url(t, COVER_PX)));
+        let share_url = links::vk_album_link(&album.id);
+        let track_dtos = tracks_to_dtos(&tracks);
+        return Ok(TrackListPageDto {
+            key: format!("vk:album:{owner_clean}:{id}:{}", ak.unwrap_or("")),
+            kind: "album".into(),
+            title: album.title,
+            subtitle,
+            cover_url,
+            accent_rgb,
+            share_url,
+            tracks: track_dtos,
+        });
+    }
     let api = require_yandex_api()?;
     let (album, tracks) = api.album(&album_id).map_err(BridgeError::msg)?;
     let accent_rgb = tracks
@@ -1144,9 +1246,53 @@ pub fn fetch_vk_playlist_page(
     })
 }
 
-/// Загружает страницу исполнителя Яндекса.
+/// Загружает страницу исполнителя Яндекса или VK.
 #[uniffi::export]
 pub fn fetch_artist_page(artist_id: String) -> Result<ArtistPageDto, BridgeError> {
+    if artist_id.starts_with("vk:") {
+        let vk = require_vk_api()?;
+        let full = vk.artist_full(&artist_id).map_err(BridgeError::msg)?;
+        let popular_tracks = tracks_to_dtos(&full.popular);
+
+        let mut seen = HashSet::new();
+        let mut albums = Vec::new();
+        let mut singles = Vec::new();
+        for card in full
+            .studio
+            .iter()
+            .chain(full.albums.iter())
+            .chain(full.compilations.iter())
+            .chain(full.playlists.iter())
+        {
+            let dto = card_to_dto(card);
+            if dto.target.is_empty() || !seen.insert(dto.target.clone()) {
+                continue;
+            }
+            if card.kind == "single" {
+                singles.push(dto);
+            } else {
+                albums.push(dto);
+            }
+        }
+
+        let similar_artists = full.similar.iter().map(card_to_dto).collect();
+        let share_url = links::vk_artist_link(&full.id);
+
+        return Ok(ArtistPageDto {
+            id: full.id,
+            name: full.name,
+            cover_url: resolve_cover_url(full.cover.as_deref()),
+            accent_rgb: None,
+            share_url,
+            is_vk: true,
+            followed: full.followed,
+            popular_tracks,
+            albums,
+            singles,
+            similar_artists,
+        });
+    }
+
     let api = require_yandex_api()?;
     let full = api.artist_full(&artist_id).map_err(BridgeError::msg)?;
     let popular_tracks = tracks_to_dtos(&full.popular);
@@ -1179,6 +1325,8 @@ pub fn fetch_artist_page(artist_id: String) -> Result<ArtistPageDto, BridgeError
         cover_url: resolve_cover_url(full.cover.as_deref()),
         accent_rgb: player_bridge::color_to_rgb(full.color),
         share_url: format!("https://music.yandex.ru/artist/{artist_id}"),
+        is_vk: false,
+        followed: None,
         popular_tracks,
         albums,
         singles,
@@ -1213,15 +1361,75 @@ pub fn fetch_player_track_extras(
     track_id: String,
     artist_id: Option<String>,
 ) -> Result<PlayerTrackExtrasDto, BridgeError> {
-    let api = require_yandex_api()?;
     let is_vk = yamusic_core::vk_api::is_vk_track(&track_id);
+    if is_vk {
+        let Some(vk) = player_bridge::vk_api() else {
+            return Ok(PlayerTrackExtrasDto {
+                artist_id: None,
+                artist_name: String::new(),
+                artist_cover_url: None,
+                artist_listeners: None,
+                similar_tracks: Vec::new(),
+                user_playlists: Vec::new(),
+            });
+        };
+        let track = player_bridge::find_track(&track_id);
+        let resolved_artist_id = artist_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.starts_with("vk:"))
+            .or_else(|| {
+                track
+                    .as_ref()
+                    .and_then(|t| t.artist_list.iter().find(|a| a.id.starts_with("vk:")))
+                    .map(|a| a.id.clone())
+            })
+            .or_else(|| {
+                let raw_name = track.as_ref().map(|t| t.artists.trim()).unwrap_or("");
+                if raw_name.is_empty() {
+                    return None;
+                }
+                for q in artist_name_candidates(raw_name) {
+                    if let Ok(Some(raw_id)) = vk.search_artist_id(&q) {
+                        return Some(format!("vk:{raw_id}"));
+                    }
+                }
+                None
+            });
+        let (artist_res, playlists_res) = thread::scope(|scope| {
+            let v_ref = &vk;
+            let aid_ref = resolved_artist_id.as_deref();
+            let ah = aid_ref.map(|aid| scope.spawn(move || v_ref.artist_full(aid).ok()));
+            let ph = scope.spawn(move || v_ref.playlists_all().ok());
+            (
+                ah.and_then(|h| h.join().ok().flatten()),
+                ph.join().ok().flatten(),
+            )
+        });
+        let (artist_name, artist_cover_url) = match artist_res {
+            Some(full) => (full.name, resolve_cover_url(full.cover.as_deref())),
+            None => (
+                track.map(|t| t.artists).unwrap_or_default(),
+                None,
+            ),
+        };
+        let user_playlists = playlists_res
+            .map(|list| list.iter().take(20).map(vk_playlist_to_card).collect())
+            .unwrap_or_default();
+        return Ok(PlayerTrackExtrasDto {
+            artist_id: resolved_artist_id,
+            artist_name,
+            artist_cover_url,
+            artist_listeners: None,
+            similar_tracks: Vec::new(),
+            user_playlists,
+        });
+    }
+
+    let api = require_yandex_api()?;
     let resolved_artist_id = artist_id
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && !s.starts_with("vk:"))
         .or_else(|| {
-            if is_vk {
-                return None;
-            }
             player_bridge::find_track(&track_id)
                 .and_then(|t| t.artist_list.into_iter().next())
                 .map(|a| a.id)
@@ -1235,14 +1443,8 @@ pub fn fetch_player_track_extras(
         let tid_ref = track_id.as_str();
         let uid_ref = uid.as_str();
 
-        let ah = aid_ref
-            .filter(|_| !is_vk)
-            .map(|aid| scope.spawn(move || a_ref.artist_brief(aid).ok()));
-        let sh = if !is_vk {
-            Some(scope.spawn(move || a_ref.similar_tracks(tid_ref).ok()))
-        } else {
-            None
-        };
+        let ah = aid_ref.map(|aid| scope.spawn(move || a_ref.artist_brief(aid).ok()));
+        let sh = Some(scope.spawn(move || a_ref.similar_tracks(tid_ref).ok()));
         let ph = if !uid_ref.is_empty() {
             Some(scope.spawn(move || a_ref.playlists(uid_ref).ok()))
         } else {
@@ -1280,6 +1482,53 @@ pub fn fetch_player_track_extras(
         similar_tracks,
         user_playlists,
     })
+}
+
+/// Подписывается или отписывается от исполнителя VK.
+#[uniffi::export]
+pub fn toggle_vk_artist_follow(artist_id: String, follow: bool) -> Result<(), BridgeError> {
+    let vk = require_vk_api()?;
+    if follow {
+        vk.follow_artist(&artist_id).map_err(BridgeError::msg)
+    } else {
+        vk.unfollow_artist(&artist_id).map_err(BridgeError::msg)
+    }
+}
+
+/// Ищет исполнителя по имени в другом сервисе (`target_vk = true` -> VK, иначе Яндекс).
+/// Возвращает `vk:{raw_id}` для VK или raw ID для Яндекса.
+#[uniffi::export]
+pub fn find_artist_in_other_service(name: String, target_vk: bool) -> Result<Option<String>, BridgeError> {
+    let raw = name.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let candidates = artist_name_candidates(raw);
+    if target_vk {
+        let vk = require_vk_api()?;
+        for q in candidates {
+            if let Ok(Some(raw_id)) = vk.search_artist_id(&q) {
+                return Ok(Some(format!("vk:{raw_id}")));
+            }
+        }
+        Ok(None)
+    } else {
+        let api = require_yandex_api()?;
+        for q in candidates {
+            if let Ok(res) = api.search(&q, "artist") {
+                if !res.artists.is_empty() {
+                    let q_low = q.to_lowercase();
+                    let picked = res
+                        .artists
+                        .iter()
+                        .find(|a| a.name.to_lowercase() == q_low)
+                        .unwrap_or(&res.artists[0]);
+                    return Ok(Some(picked.id.clone()));
+                }
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Добавляет трек в пользовательский плейлист Яндекс Музыки.

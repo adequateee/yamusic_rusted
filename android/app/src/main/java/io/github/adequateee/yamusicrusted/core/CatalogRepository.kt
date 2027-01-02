@@ -32,6 +32,7 @@ import uniffi.yamusic.fetchVkAudiosPage
 import uniffi.yamusic.fetchVkPlaylistPage
 import uniffi.yamusic.fetchWaveSettings
 import uniffi.yamusic.fetchWaveWheel
+import uniffi.yamusic.findArtistInOtherService as bridgeFindArtistInOtherService
 import uniffi.yamusic.playerDislikeTrackId
 import uniffi.yamusic.playerEnqueueTrack
 import uniffi.yamusic.playerIsLiked
@@ -41,6 +42,7 @@ import uniffi.yamusic.playerShareUrl
 import uniffi.yamusic.playerStartSeed
 import uniffi.yamusic.playerTuneWave
 import uniffi.yamusic.searchCatalog
+import uniffi.yamusic.toggleVkArtistFollow as bridgeToggleVkArtistFollow
 
 object CatalogRepository {
     private const val TAG = "CatalogRepository"
@@ -181,6 +183,21 @@ object CatalogRepository {
     ) = withContext(Dispatchers.IO) {
         addTrackToYandexPlaylist(uid, kind, trackId)
         invalidate("page:playlist:$uid:$kind")
+    }
+
+    suspend fun toggleVkArtistFollow(
+        artistId: String,
+        follow: Boolean,
+    ): Unit = withContext(Dispatchers.IO) {
+        bridgeToggleVkArtistFollow(artistId, follow)
+        invalidate("page:artist:$artistId")
+    }
+
+    suspend fun findArtistInOtherService(
+        name: String,
+        targetVk: Boolean,
+    ): String? = withContext(Dispatchers.IO) {
+        bridgeFindArtistInOtherService(name, targetVk)
     }
 
     fun clearCache() {

@@ -142,6 +142,7 @@
     <string name="search_section_artists">Артисты</string>
     <string name="search_section_playlists">Плейлисты</string>
     <string name="search_section_vk_tracks">Треки VK</string>
+    <string name="search_section_vk_artists">Артисты VK</string>
     <string name="search_section_vk_playlists">Плейлисты VK</string>
     <string name="search_empty_results">По запросу «%1$s» ничего не найдено</string>
     <string name="search_empty_explore">Введите запрос для поиска</string>
@@ -173,6 +174,12 @@
     <string name="artist_empty">Треки недоступны</string>
     <string name="artist_error">Не удалось загрузить артиста: %1$s</string>
     <string name="artist_wave_header">Артист</string>
+    <string name="artist_find_in_yandex">Найти в Яндексе</string>
+    <string name="artist_find_in_vk">Найти в VK</string>
+    <string name="artist_not_found_yandex">Исполнитель «%1$s» не найден в Яндекс Музыке</string>
+    <string name="artist_not_found_vk">Исполнитель «%1$s» не найден в VK Музыке</string>
+    <string name="artist_follow">Подписаться</string>
+    <string name="artist_following">Вы подписаны</string>
 
     <!-- История -->
     <string name="history_title">История</string>

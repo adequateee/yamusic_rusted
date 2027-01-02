@@ -193,7 +193,7 @@ fun QuickPlayerSheet(
                             textAlign = TextAlign.Center,
                             modifier = Modifier.weight(1f),
                         )
-                        if (!track.isVk && track.albumId.isNotBlank()) {
+                        if (track.albumId.isNotBlank()) {
                             IconButton(
                                 onClick = {
                                     onDismiss()

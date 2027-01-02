@@ -834,8 +834,20 @@ pub fn player_share_url(target_type: String, id: String, extra: String) -> Strin
         "track" => cached_track(&id)
             .map(|t| links::track_link(&t))
             .unwrap_or_else(|| format!("https://music.yandex.ru/track/{id}")),
-        "album" => format!("https://music.yandex.ru/album/{id}"),
-        "artist" => format!("https://music.yandex.ru/artist/{id}"),
+        "album" => {
+            if id.starts_with("vk:") {
+                links::vk_album_link(&id)
+            } else {
+                format!("https://music.yandex.ru/album/{id}")
+            }
+        }
+        "artist" => {
+            if id.starts_with("vk:") {
+                links::vk_artist_link(&id)
+            } else {
+                format!("https://music.yandex.ru/artist/{id}")
+            }
+        }
         "playlist" => format!("https://music.yandex.ru/users/{id}/playlists/{extra}"),
         "vk_playlist" => links::vk_playlist_link(&id, &extra),
         _ => String::new(),

@@ -391,6 +391,7 @@ fun SearchScreen(
             val visibleArtists = if (showYandex) loaded?.artists.orEmpty() else emptyList()
             val visiblePlaylists = if (showYandex) loaded?.playlists.orEmpty() else emptyList()
             val visibleVkTracks = if (showVk) loaded?.vkTracks.orEmpty() else emptyList()
+            val visibleVkArtists = if (showVk) loaded?.vkArtists.orEmpty() else emptyList()
             val visibleVkPlaylists = if (showVk) loaded?.vkPlaylists.orEmpty() else emptyList()
 
             val hasAnyResults = visibleBest != null ||
@@ -399,6 +400,7 @@ fun SearchScreen(
                 visibleArtists.isNotEmpty() ||
                 visiblePlaylists.isNotEmpty() ||
                 visibleVkTracks.isNotEmpty() ||
+                visibleVkArtists.isNotEmpty() ||
                 visibleVkPlaylists.isNotEmpty()
 
             when {
@@ -498,6 +500,19 @@ fun SearchScreen(
                                     CardShelf(
                                         cards = visiblePlaylists,
                                         onCardClick = { if (it.target.isNotBlank()) onOpenTarget(it.target) },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (visibleVkArtists.isNotEmpty()) {
+                            item(key = "vk_artists") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SectionHeader(title = stringResource(R.string.search_section_vk_artists))
+                                    CardShelf(
+                                        cards = visibleVkArtists,
+                                        onCardClick = { if (it.target.isNotBlank()) onOpenTarget(it.target) },
+                                        cardSize = 132.dp,
                                     )
                                 }
                             }

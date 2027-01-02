@@ -1,5 +1,6 @@
 package io.github.adequateee.yamusicrusted.ui.pages
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,8 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
@@ -31,6 +35,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -77,18 +82,25 @@ fun ArtistScreen(
     onOpenTarget: (String) -> Unit,
     onSwitchToWave: () -> Unit,
     modifier: Modifier = Modifier,
+    yandexLoggedIn: Boolean = true,
+    vkLoggedIn: Boolean = false,
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val errorTemplate = stringResource(R.string.artist_error)
     val waveHeader = stringResource(R.string.artist_wave_header)
+    val notFoundYandexTemplate = stringResource(R.string.artist_not_found_yandex)
+    val notFoundVkTemplate = stringResource(R.string.artist_not_found_vk)
 
     var page by remember(artistId) { mutableStateOf<ArtistPageDto?>(null) }
     var loading by remember(artistId) { mutableStateOf(true) }
     var refreshing by remember(artistId) { mutableStateOf(false) }
     var error by remember(artistId) { mutableStateOf<String?>(null) }
     var menuTrack by remember { mutableStateOf<TrackDto?>(null) }
+    var followed by remember(artistId) { mutableStateOf(false) }
+    var followBusy by remember(artistId) { mutableStateOf(false) }
+    var findingOther by remember(artistId) { mutableStateOf(false) }
 
     suspend fun load(forceRefresh: Boolean) {
         if (forceRefresh) {
@@ -98,7 +110,11 @@ fun ArtistScreen(
         }
         error = null
         try {
-            page = CatalogRepository.getArtistPage(artistId, forceRefresh)
+            val loaded = CatalogRepository.getArtistPage(artistId, forceRefresh)
+            page = loaded
+            if (loaded.isVk) {
+                followed = loaded.followed == true
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -114,7 +130,10 @@ fun ArtistScreen(
     }
 
     val loadedPage = page
-    val accent = rgbToColor(loadedPage?.accentRgb) ?: YaMusicColors.YandexYellow
+    val isVk = loadedPage?.isVk == true || artistId.startsWith("vk:")
+    val accent = rgbToColor(loadedPage?.accentRgb)
+        ?: if (isVk) YaMusicColors.VkBlue else YaMusicColors.YandexYellow
+    val onAccent = if (isVk) Color.White else Color(0xFF141414)
     val popularIds = remember(loadedPage?.popularTracks) {
         loadedPage?.popularTracks?.map { it.id }.orEmpty()
     }
@@ -260,7 +279,7 @@ fun ArtistScreen(
                                             onClick = {
                                                 CatalogRepository.playList(
                                                     kind = "artist",
-                                                    id = artistId,
+                                                    id = loadedPage.id,
                                                     title = loadedPage.name,
                                                     trackIds = popularIds,
                                                     startIndex = 0,
@@ -269,8 +288,8 @@ fun ArtistScreen(
                                             enabled = popularIds.isNotEmpty(),
                                             shape = RoundedCornerShape(999.dp),
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = YaMusicColors.YandexYellow,
-                                                contentColor = Color(0xFF141414),
+                                                containerColor = accent,
+                                                contentColor = onAccent,
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -289,31 +308,136 @@ fun ArtistScreen(
                                             )
                                         }
 
-                                        FilledTonalButton(
-                                            onClick = {
-                                                CatalogRepository.startSeed(
-                                                    station = "artist:$artistId",
-                                                    header = waveHeader,
-                                                    title = loadedPage.name,
+                                        if (isVk) {
+                                            FilledTonalButton(
+                                                enabled = !followBusy,
+                                                onClick = {
+                                                    val next = !followed
+                                                    followed = next
+                                                    followBusy = true
+                                                    scope.launch {
+                                                        runCatching {
+                                                            CatalogRepository.toggleVkArtistFollow(loadedPage.id, next)
+                                                        }.onFailure { err ->
+                                                            followed = !next
+                                                            Toast.makeText(
+                                                                context,
+                                                                err.message ?: err::class.java.simpleName,
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        }
+                                                        followBusy = false
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(46.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (followed) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
                                                 )
-                                                onSwitchToWave()
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = stringResource(if (followed) R.string.artist_following else R.string.artist_follow),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        } else {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    CatalogRepository.startSeed(
+                                                        station = "artist:$artistId",
+                                                        header = waveHeader,
+                                                        title = loadedPage.name,
+                                                    )
+                                                    onSwitchToWave()
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(46.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Waves,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = stringResource(R.string.common_artist_wave),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    val canFindOther = loadedPage.name.isNotBlank() &&
+                                        if (isVk) yandexLoggedIn else vkLoggedIn
+                                    if (canFindOther) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        OutlinedButton(
+                                            enabled = !findingOther,
+                                            onClick = {
+                                                val targetVk = !isVk
+                                                findingOther = true
+                                                scope.launch {
+                                                    val res = runCatching {
+                                                        CatalogRepository.findArtistInOtherService(
+                                                            name = loadedPage.name,
+                                                            targetVk = targetVk,
+                                                        )
+                                                    }
+                                                    findingOther = false
+                                                    res.onSuccess { foundId ->
+                                                        if (foundId.isNullOrBlank()) {
+                                                            val tpl = if (targetVk) notFoundVkTemplate else notFoundYandexTemplate
+                                                            Toast.makeText(
+                                                                context,
+                                                                String.format(tpl, loadedPage.name),
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        } else {
+                                                            val target = if (targetVk) {
+                                                                "vk:artist:${foundId.removePrefix("vk:")}"
+                                                            } else {
+                                                                "artist:$foundId"
+                                                            }
+                                                            onOpenTarget(target)
+                                                        }
+                                                    }.onFailure { err ->
+                                                        Toast.makeText(
+                                                            context,
+                                                            err.message ?: err::class.java.simpleName,
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }
+                                                }
                                             },
                                             shape = RoundedCornerShape(999.dp),
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .height(46.dp),
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp)
+                                                .height(40.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Waves,
+                                                imageVector = Icons.Rounded.Search,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp),
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = stringResource(R.string.common_artist_wave),
-                                                fontWeight = FontWeight.SemiBold,
+                                                text = stringResource(
+                                                    if (isVk) R.string.artist_find_in_yandex else R.string.artist_find_in_vk,
+                                                ),
+                                                fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
@@ -339,7 +463,7 @@ fun ArtistScreen(
                                     onClick = {
                                         CatalogRepository.playList(
                                             kind = "artist",
-                                            id = artistId,
+                                            id = loadedPage.id,
                                             title = loadedPage.name,
                                             trackIds = popularIds,
                                             startIndex = idx,

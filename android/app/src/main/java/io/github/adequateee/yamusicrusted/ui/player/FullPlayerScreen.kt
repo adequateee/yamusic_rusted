@@ -445,7 +445,7 @@ fun FullPlayerScreen(
                     }
 
                     // Название, артист и кнопка Share
-                    val canOpenAlbum = !track.isVk && track.albumId.isNotBlank()
+                    val canOpenAlbum = track.albumId.isNotBlank()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -799,7 +799,12 @@ fun FullPlayerScreen(
                             .background(Color(0xFF18181C))
                             .clickable {
                                 onDismiss()
-                                onOpenTarget("artist:$artistId")
+                                val target = if (artistId.startsWith("vk:")) {
+                                    "vk:artist:${artistId.removePrefix("vk:")}"
+                                } else {
+                                    "artist:$artistId"
+                                }
+                                onOpenTarget(target)
                             },
                     ) {
                         val coverUrl = extras?.artistCoverUrl
