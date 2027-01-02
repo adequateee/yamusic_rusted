@@ -12,14 +12,14 @@ component PillAction inherits Rectangle {
     in property <bool> primary;
     callback clicked;
     height: 40px;
-    width: text == "" ? 40px : 117px;
+    width: text == "" ? 40px : max(117px, content.preferred-width + 32px);
     border-radius: 20px;
     background: primary
         ? (ta.has-hover ? Theme.controls-color-primary-default-hovered : Theme.controls-color-primary-default-enabled)
         : (ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled);
     animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
     property <brush> ink: primary ? Theme.controls-color-primary-on-default-enabled : Theme.controls-color-secondary-on-default-enabled;
-    HorizontalLayout {
+    content := HorizontalLayout {
         alignment: center;
         spacing: 4px;
         Icon { y: 10px; source: icon; size: 20px; colorize: ink; }
@@ -108,13 +108,19 @@ export component ArtistPage inherits Rectangle {
         HorizontalLayout {
             x: text-x;
             y: 222px;
+            width: self.preferred-width;
             height: 40px;
             spacing: 12px;
             PillAction { primary: true; icon: App.ar-source && App.playing ? Icons.pause-small : Icons.play-small; text: T.t("Слушать"); clicked => { App.artist-play(); } }
-            PillAction { icon: Icons.trailer-small; text: T.t("Трейлер"); clicked => { App.artist-trailer(); } }
+            if !App.ar-vk: PillAction { icon: Icons.trailer-small; text: T.t("Трейлер"); clicked => { App.artist-trailer(); } }
             PillAction { icon: App.ar-liked ? Icons.liked-small : Icons.like-small; clicked => { App.artist-like(); } }
             PillAction { icon: App.ar-pinned ? Icons.pin-filled-small : Icons.pin-small; clicked => { App.artist-pin(); } }
             PillAction { icon: Icons.more-small; clicked => { App.open-card("artist-more", 0); } }
+            if !App.ar-loading && App.ar-name != "" && (App.ar-vk ? !App.logged-out : !App.vk-logged-out): PillAction {
+                icon: Icons.search;
+                text: App.ar-vk ? T.t("Найти в Яндексе") : T.t("Найти в VK");
+                clicked => { App.artist-find-other(); }
+            }
         }
 
         body := VerticalLayout {

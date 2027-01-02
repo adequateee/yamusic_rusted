@@ -478,6 +478,9 @@ impl Ctx {
         match st.list_key.as_deref()? {
             "likes" => Some(format!("playlist:{}:3", st.uid)),
             "vk:likes" => Some("vk:likes".into()),
+            k if k.starts_with("vk:artist-tracks:") => {
+                k.strip_prefix("vk:artist-tracks:").map(|raw| format!("vk:artist:{raw}"))
+            }
             k if k.starts_with("vk:") => Some(k.to_string()),
             k => Some(
                 k.strip_prefix("artist-tracks:")
@@ -707,6 +710,16 @@ impl Ctx {
         if let Some(p) = &l.playlist {
             if p.uid.starts_with("vk_") {
                 let url = yamusic_core::api::links::vk_playlist_link(&p.uid, &p.kind);
+                return Some(if html {
+                    format!("<a href=\"{}\">{}</a>", escape_html(&url), escape_html(&l.title))
+                } else {
+                    url
+                });
+            }
+        }
+        if let Some(a) = &l.album {
+            if a.id.starts_with("vk:") {
+                let url = yamusic_core::api::links::vk_album_link(&a.id);
                 return Some(if html {
                     format!("<a href=\"{}\">{}</a>", escape_html(&url), escape_html(&l.title))
                 } else {

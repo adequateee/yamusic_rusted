@@ -1,5 +1,6 @@
 //! Клиент VK Music API (`api.vk.ru`) + стриминг MP3 и HLS (`.m3u8` с AES-128 и MPEG-TS).
 
+mod catalog;
 mod hls;
 mod types;
 

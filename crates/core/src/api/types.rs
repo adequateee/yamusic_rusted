@@ -194,8 +194,17 @@ impl Track {
         matches!(self.kind.as_str(), "podcast-episode" | "audiobook" | "fairy-tale")
     }
 
+    /// Прикрепляет идентификатор альбома (например `vk:{owner}_{id}_{ak}`).
+    pub fn with_album_id(mut self, album_id: Option<String>) -> Self {
+        self.album_id = album_id;
+        self
+    }
+
     /// "trackId:albumId" — такой формат ждут лайки и фидбек волны.
     pub fn full_id(&self) -> String {
+        if self.id.starts_with("vk:") {
+            return self.id.clone();
+        }
         match &self.album_id {
             Some(a) => format!("{}:{}", self.id, a),
             None => self.id.clone(),
@@ -535,6 +544,9 @@ pub struct ArtistFull {
     pub compilations: Vec<Card>,
     pub similar: Vec<Card>,
     pub release: Option<Card>,
+    /// Для VK-исполнителя: подписан ли пользователь (`AudioArtistDto.is_followed`).
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub followed: Option<bool>,
 }
 
 /// Участники записи (`tracks/{id}/credits`): пары «роль — имя» в порядке ответа.

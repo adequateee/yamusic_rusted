@@ -559,12 +559,20 @@ impl Ctx {
                     }
                 }
                 ListKind::Album => {
-                    let id = id.strip_prefix("album:").unwrap_or(id);
-                    (!id.is_empty()).then(|| (Page::List, Some(format!("album:{id}"))))
+                    if id.starts_with("vk:") {
+                        Some((Page::List, Some(Ctx::album_page_key(id))))
+                    } else {
+                        let id = id.strip_prefix("album:").unwrap_or(id);
+                        (!id.is_empty()).then(|| (Page::List, Some(format!("album:{id}"))))
+                    }
                 }
                 ListKind::Artist => {
-                    let id = id.strip_prefix("artist:").unwrap_or(id);
-                    (!id.is_empty()).then(|| (Page::Artist, Some(format!("artist:{id}"))))
+                    if let Some(raw) = id.strip_prefix("vk:") {
+                        (!raw.is_empty()).then(|| (Page::Artist, Some(format!("vk:artist:{raw}"))))
+                    } else {
+                        let id = id.strip_prefix("artist:").unwrap_or(id);
+                        (!id.is_empty()).then(|| (Page::Artist, Some(format!("artist:{id}"))))
+                    }
                 }
                 ListKind::Tracks => match id.as_str() {
                     "dislikes" => Some((Page::List, Some("dislikes".into()))),

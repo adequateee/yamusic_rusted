@@ -112,7 +112,7 @@ impl Ctx {
             "album" => {
                 if let Some(id) = &t.album_id {
                     self.ui().global::<App>().set_track_card_open(false);
-                    self.navigate(Page::List, Some(format!("album:{id}")), true);
+                    self.navigate(Page::List, Some(Ctx::album_page_key(id)), true);
                 }
             }
             _ => {}

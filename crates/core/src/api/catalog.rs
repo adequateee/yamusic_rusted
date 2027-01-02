@@ -118,6 +118,7 @@ impl Api {
             compilations: block("artist-compilations"),
             similar: block("similar-artists"),
             release: self.get_raw(&format!("/artists/{id}/blocks/artist-release")).ok().and_then(|v| release_card(&v)),
+            followed: None,
         };
         let missing_tracks = crate::data::overrides::artist_insertion_track_ids(id, &full.popular);
         let fetched_tracks: std::collections::HashMap<String, Track> = if missing_tracks.is_empty() {

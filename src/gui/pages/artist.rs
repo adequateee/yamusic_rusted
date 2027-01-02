@@ -24,12 +24,29 @@ impl Ctx {
                 }
                 self.st.borrow_mut().artist_shown = Some(data.clone());
                 let Data::Artist(a) = &*data else { return };
+                let is_vk = key.starts_with("vk:");
+                app.set_ar_vk(is_vk);
                 app.set_ar_name(a.name.clone().into());
                 app.set_ar_listeners(a.listeners.map(crate::net::listeners_word).unwrap_or_default().into());
                 app.set_ar_tint(a.color.map(|c| Color::from_argb_u8(178, c[0], c[1], c[2])).unwrap_or(Color::from_argb_u8(0, 0, 0, 0)));
-                app.set_ar_liked(self.st.borrow().liked_artists.contains(&a.id));
-                self.load_disliked_artists();
-                app.set_ar_pinned(self.st.borrow().pins.iter().any(|p| p.target == key));
+                if is_vk {
+                    let followed = if let Some(f) = a.followed {
+                        let mut st = self.st.borrow_mut();
+                        if f {
+                            st.liked_artists.insert(a.id.clone());
+                        } else {
+                            st.liked_artists.remove(&a.id);
+                        }
+                        f
+                    } else {
+                        self.st.borrow().liked_artists.contains(&a.id)
+                    };
+                    app.set_ar_liked(followed);
+                } else {
+                    app.set_ar_liked(self.st.borrow().liked_artists.contains(&a.id));
+                    self.load_disliked_artists();
+                }
+                app.set_ar_pinned(self.is_pinned(&key));
                 app.set_ar_popular(self.track_model(&a.popular));
                 let fam = if a.familiar_tracks > 0 {
                     let mut s = tracks_word(a.familiar_tracks);

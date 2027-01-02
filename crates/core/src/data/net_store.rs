@@ -292,8 +292,81 @@ fn fetch_vk(api: &Api, vk: Option<&VkApi>, key: &str) -> Res<Data> {
         "search" => {
             let (_, text) = arg.split_once(':').unwrap_or(("all", arg));
             let tracks = vk.search_audios(text, 80)?;
+            let artists = vk.search_artists(text, 12).unwrap_or_default();
             let playlists = vk.search_playlists(text, 20).unwrap_or_default();
-            Ok(Data::Search(Search { tracks, playlists, ..Default::default() }))
+            Ok(Data::Search(Search { tracks, artists, playlists, ..Default::default() }))
+        }
+        "artist" => vk.artist_full(arg).map(Data::Artist),
+        "artist-tracks" => {
+            let tracks = vk.artist_audios(arg, 100, 0)?;
+            let full = vk.artist_full(arg).ok();
+            let title = full
+                .as_ref()
+                .map(|a| a.name.clone())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    tracks.first().and_then(|t| {
+                        t.artist_list
+                            .iter()
+                            .find(|a| a.id == format!("vk:{arg}"))
+                            .map(|a| a.name.clone())
+                            .or_else(|| (!t.artists.is_empty()).then(|| t.artists.clone()))
+                    })
+                })
+                .unwrap_or_else(|| "Исполнитель VK".into());
+            let cover = full
+                .as_ref()
+                .and_then(|a| a.cover.clone())
+                .or_else(|| tracks.first().and_then(|t| t.cover.clone()));
+            let covers = cover.clone().into_iter().collect();
+            Ok(Data::List(ListData {
+                kind: ListKind::Artist,
+                title: title.clone(),
+                covers,
+                tracks,
+                playlist: None,
+                album: None,
+                artist: Some(Artist {
+                    id: format!("vk:{arg}"),
+                    name: title,
+                    cover,
+                    color: None,
+                }),
+            }))
+        }
+        "album" => {
+            let (owner, id, ak) = if arg.contains(':') {
+                let mut parts = arg.splitn(3, ':');
+                (
+                    parts.next().ok_or("плохой ключ VK-альбома")?,
+                    parts.next().ok_or("плохой ключ VK-альбома")?,
+                    parts.next(),
+                )
+            } else {
+                let mut parts = arg.splitn(3, '_');
+                (
+                    parts.next().ok_or("плохой ключ VK-альбома")?,
+                    parts.next().ok_or("плохой ключ VK-альбома")?,
+                    parts.next(),
+                )
+            };
+            let owner_clean = owner.strip_prefix("vk_").unwrap_or(owner);
+            let (album, tracks) = vk.album_full(owner_clean, id, ak)?;
+            let covers = album
+                .cover
+                .clone()
+                .or_else(|| tracks.first().and_then(|t| t.cover.clone()))
+                .into_iter()
+                .collect();
+            Ok(Data::List(ListData {
+                kind: ListKind::Album,
+                title: album.title.clone(),
+                covers,
+                tracks,
+                playlist: None,
+                album: Some(album),
+                artist: None,
+            }))
         }
         "search-landing" => {
             let sections = vk.explore_sections().unwrap_or_default();
@@ -571,8 +644,39 @@ impl Net {
         (self.notify)();
     }
 
-    /// «Слушать» у исполнителя: все его треки по кругу, начиная с `start`.
+    /// «Слушать» у исполнителя: все его треки по кругу (Яндекс) или в VK Микс (VK).
     pub fn play_artist(&self, player: &Player, id: &str, name: &str, start: Option<String>) {
+        if let Some(raw) = id.strip_prefix("vk:") {
+            let Some(vk) = self.vk() else {
+                self.say("Войдите в VK Музыку");
+                return;
+            };
+            let (player, id, raw, name, me) = (
+                player.clone(),
+                id.to_string(),
+                raw.to_string(),
+                name.to_string(),
+                self.clone(),
+            );
+            std::thread::spawn(move || match vk.artist_audios(&raw, 100, 0) {
+                Ok(tracks) => {
+                    if tracks.is_empty() {
+                        return me.say("У исполнителя нет доступных треков в VK");
+                    }
+                    let start = start
+                        .and_then(|sid| tracks.iter().position(|track| track.id == sid))
+                        .unwrap_or(0);
+                    player.send(Cmd::PlayList {
+                        source: Source::List { kind: ListKind::Artist, id, title: name },
+                        tracks,
+                        start,
+                        after: After::Wave(Source::VkMix),
+                    });
+                }
+                Err(e) => me.say(format!("Не удалось загрузить треки исполнителя VK: {e}")),
+            });
+            return;
+        }
         let (api, player, id, name, me) = (self.api.clone(), player.clone(), id.to_string(), name.to_string(), self.clone());
         std::thread::spawn(move || match api.artist_tracks(&id) {
             Ok(tracks) => {

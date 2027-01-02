@@ -1214,14 +1214,18 @@ pub fn fetch_player_track_extras(
     artist_id: Option<String>,
 ) -> Result<PlayerTrackExtrasDto, BridgeError> {
     let api = require_yandex_api()?;
+    let is_vk = yamusic_core::vk_api::is_vk_track(&track_id);
     let resolved_artist_id = artist_id
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !s.starts_with("vk:"))
         .or_else(|| {
+            if is_vk {
+                return None;
+            }
             player_bridge::find_track(&track_id)
                 .and_then(|t| t.artist_list.into_iter().next())
                 .map(|a| a.id)
-                .filter(|id| !id.is_empty())
+                .filter(|id| !id.is_empty() && !id.starts_with("vk:"))
         });
     let uid = resolve_yandex_uid(&api).unwrap_or_default();
 
@@ -1231,8 +1235,10 @@ pub fn fetch_player_track_extras(
         let tid_ref = track_id.as_str();
         let uid_ref = uid.as_str();
 
-        let ah = aid_ref.map(|aid| scope.spawn(move || a_ref.artist_brief(aid).ok()));
-        let sh = if !yamusic_core::vk_api::is_vk_track(tid_ref) {
+        let ah = aid_ref
+            .filter(|_| !is_vk)
+            .map(|aid| scope.spawn(move || a_ref.artist_brief(aid).ok()));
+        let sh = if !is_vk {
             Some(scope.spawn(move || a_ref.similar_tracks(tid_ref).ok()))
         } else {
             None

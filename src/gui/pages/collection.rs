@@ -90,6 +90,38 @@ impl Ctx {
                 "label-releases" => one(net.api.label_albums(arg, 100, by_popularity)),
                 "label-artists" => one(net.api.label_artists(arg, 100)),
                 // Как у оригинала: «Студийные альбомы» ведут на discography-albums, а не на все альбомы.
+                "ar-studio" | "ar-albums" | "ar-compilations" | "ar-playlists" if arg.starts_with("vk:") => {
+                    if matches!(block, "ar-playlists" | "ar-compilations") && !cached.is_empty() {
+                        Ok(vec![(String::new(), cached)])
+                    } else if let Some(vk) = net.vk() {
+                        match vk.artist_albums(arg, 100, 0) {
+                            Ok(list) if !list.is_empty() => Ok(vec![(String::new(), list)]),
+                            Ok(_) => Ok(vec![(String::new(), cached)]),
+                            Err(e) if !cached.is_empty() => {
+                                let _ = e;
+                                Ok(vec![(String::new(), cached)])
+                            }
+                            Err(e) => Err(e),
+                        }
+                    } else {
+                        Ok(vec![(String::new(), cached)])
+                    }
+                }
+                "ar-similar" if arg.starts_with("vk:") => {
+                    if let Some(vk) = net.vk() {
+                        match vk.related_artists(arg, 50) {
+                            Ok(list) if !list.is_empty() => Ok(vec![(String::new(), list)]),
+                            Ok(_) => Ok(vec![(String::new(), cached)]),
+                            Err(e) if !cached.is_empty() => {
+                                let _ = e;
+                                Ok(vec![(String::new(), cached)])
+                            }
+                            Err(e) => Err(e),
+                        }
+                    } else {
+                        Ok(vec![(String::new(), cached)])
+                    }
+                }
                 "ar-studio" => one(net.api.artist_albums(arg, "discography-albums")),
                 "ar-albums" => one(net.api.artist_albums(arg, "direct-albums")),
                 "ar-compilations" => one(net.api.artist_albums(arg, "also-albums")),

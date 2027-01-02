@@ -27,6 +27,32 @@ pub fn vk_playlist_link(uid: &str, kind: &str) -> String {
     }
 }
 
+/// Ссылка на страницу исполнителя VK.
+pub fn vk_artist_link(artist_id: &str) -> String {
+    let raw = artist_id
+        .strip_prefix("vk:artist:")
+        .or_else(|| artist_id.strip_prefix("vk:"))
+        .unwrap_or(artist_id);
+    format!("https://vk.com/artist/{raw}")
+}
+
+/// Ссылка на страницу альбома VK из `vk:{owner}_{id}[_{ak}]` или `vk:album:{owner}:{id}[:{ak}]`.
+pub fn vk_album_link(album_id: &str) -> String {
+    let (owner, id, ak) = if let Some(rest) = album_id.strip_prefix("vk:album:") {
+        let mut parts = rest.splitn(3, ':');
+        (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next())
+    } else {
+        let rest = album_id.strip_prefix("vk:").unwrap_or(album_id);
+        let mut parts = rest.splitn(3, '_');
+        (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next())
+    };
+    let owner = owner.strip_prefix("vk_").unwrap_or(owner);
+    match ak.filter(|s| !s.is_empty()) {
+        Some(k) => format!("https://vk.com/music/album/{owner}_{id}_{k}"),
+        None => format!("https://vk.com/music/album/{owner}_{id}"),
+    }
+}
+
 /// Экранирование спецсимволов HTML для безопасной подстановки в текст и атрибуты.
 pub fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -107,5 +133,16 @@ mod tests {
             vk_playlist_link("vk_-2000123", "77"),
             "https://vk.com/music/playlist/-2000123_77"
         );
+        assert_eq!(vk_artist_link("vk:4832764552647843647"), "https://vk.com/artist/4832764552647843647");
+        assert_eq!(vk_artist_link("vk:artist:12345"), "https://vk.com/artist/12345");
+        assert_eq!(
+            vk_album_link("vk:-2000111_222_secret"),
+            "https://vk.com/music/album/-2000111_222_secret"
+        );
+        assert_eq!(
+            vk_album_link("vk:album:-2000111:222:secret"),
+            "https://vk.com/music/album/-2000111_222_secret"
+        );
+        assert_eq!(vk_album_link("vk:-2000111_222"), "https://vk.com/music/album/-2000111_222");
     }
 }

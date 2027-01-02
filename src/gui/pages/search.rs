@@ -214,7 +214,7 @@ impl Ctx {
                 app.set_sr_albums(self.card_model("sr-albums", &albums, 186.0));
                 app.set_sr_playlists(self.card_model("sr-playlists", &pls, 186.0));
                 self.st.borrow_mut().results = s.tracks.clone();
-                if key.starts_with("vk:search:") && (!s.tracks.is_empty() || !s.playlists.is_empty()) {
+                if key.starts_with("vk:search:") && (!s.tracks.is_empty() || !s.artists.is_empty() || !s.playlists.is_empty()) {
                     let query = key.splitn(4, ':').nth(3).unwrap_or("").trim();
                     if query.chars().count() >= 2 {
                         let cover = s

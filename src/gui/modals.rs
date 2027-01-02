@@ -1136,27 +1136,55 @@ impl Ctx {
     pub(super) fn toggle_pin(self: &Rc<Self>, target: String) {
         if target.starts_with("vk:") {
             let pin = !self.is_pinned(&target);
+            let is_artist = target.starts_with("vk:artist:");
+            let is_album = target.starts_with("vk:album:");
             {
                 let mut st = self.st.borrow_mut();
                 if pin {
-                    let meta = st.list_shown.as_deref().and_then(|d| match d {
-                        Data::List(l) if st.list_key.as_deref() == Some(target.as_str()) => Some(Pin {
-                            title: l.title.clone(),
-                            subtitle: if target == "vk:likes" { "Мои аудиозаписи".into() } else { "Плейлист VK".into() },
-                            cover: l.covers.first().cloned(),
-                            round: false,
-                            target: target.clone(),
-                        }),
-                        _ => None,
-                    });
+                    let meta = if is_artist {
+                        st.artist_shown.as_deref().and_then(|d| match d {
+                            Data::Artist(a) if st.artist_key.as_deref() == Some(target.as_str()) => Some(Pin {
+                                title: a.name.clone(),
+                                subtitle: "Исполнитель VK".into(),
+                                cover: a.cover.clone(),
+                                round: true,
+                                target: target.clone(),
+                            }),
+                            _ => None,
+                        })
+                    } else {
+                        st.list_shown.as_deref().and_then(|d| match d {
+                            Data::List(l) if st.list_key.as_deref() == Some(target.as_str()) => Some(Pin {
+                                title: l.title.clone(),
+                                subtitle: if target == "vk:likes" {
+                                    "Мои аудиозаписи".into()
+                                } else if is_album {
+                                    "Альбом VK".into()
+                                } else {
+                                    "Плейлист VK".into()
+                                },
+                                cover: l.covers.first().cloned(),
+                                round: false,
+                                target: target.clone(),
+                            }),
+                            _ => None,
+                        })
+                    };
                     if let Some(item) = meta {
                         st.cfg.vk_pins.push(item);
                     } else {
+                        let fallback = if is_artist {
+                            "Исполнитель VK"
+                        } else if is_album {
+                            "Альбом VK"
+                        } else {
+                            "Плейлист VK"
+                        };
                         st.cfg.vk_pins.push(Pin {
-                            title: "Плейлист VK".into(),
-                            subtitle: "Плейлист VK".into(),
+                            title: fallback.into(),
+                            subtitle: fallback.into(),
                             cover: None,
-                            round: false,
+                            round: is_artist,
                             target: target.clone(),
                         });
                     }
@@ -1164,6 +1192,9 @@ impl Ctx {
                     st.cfg.vk_pins.retain(|p| p.target != target);
                 }
                 st.cfg.save();
+            }
+            if is_artist && self.st.borrow().artist_key.as_deref() == Some(target.as_str()) {
+                self.ui().global::<App>().set_ar_pinned(pin);
             }
             if self.list_target().as_deref() == Some(target.as_str()) {
                 self.ui().global::<App>().set_pinned(pin);

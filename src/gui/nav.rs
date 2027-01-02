@@ -107,11 +107,15 @@ impl Ctx {
             Page::Artist => {
                 if let Some(k) = key {
                     if self.st.borrow().artist_key.as_deref() != Some(k.as_str()) {
+                        let is_vk = k.starts_with("vk:");
                         self.images.cancel_pending();
                         let mut st = self.st.borrow_mut();
                         st.artist_key = Some(k);
                         st.artist_shown = None;
                         drop(st);
+                        app.set_ar_vk(is_vk);
+                        app.set_ar_liked(false);
+                        app.set_ar_pinned(false);
                         app.set_ar_name(SharedString::new());
                         app.set_ar_listeners(SharedString::new());
                         app.set_ar_cover(Image::default());
@@ -198,8 +202,28 @@ impl Ctx {
     }
 
 
+    pub(in crate::gui) fn album_page_key(album_id: &str) -> String {
+        if album_id.starts_with("vk:album:") {
+            return album_id.to_string();
+        }
+        if let Some(rest) = album_id.strip_prefix("vk:") {
+            let mut parts = rest.splitn(3, '_');
+            if let (Some(owner), Some(id)) = (parts.next(), parts.next()) {
+                return match parts.next().filter(|s| !s.is_empty()) {
+                    Some(ak) => format!("vk:album:{owner}:{id}:{ak}"),
+                    None => format!("vk:album:{owner}:{id}"),
+                };
+            }
+        }
+        format!("album:{album_id}")
+    }
+
     pub(super) fn open_pin(self: &Rc<Self>, i: usize) {
         let Some(pin) = self.st.borrow().pins.get(i).cloned() else { return };
+        if pin.target.starts_with("vk:artist:") {
+            self.navigate(Page::Artist, Some(pin.target.clone()), true);
+            return;
+        }
         if pin.target.starts_with("vk:") {
             self.navigate(Page::List, Some(pin.target.clone()), true);
             return;
@@ -219,31 +243,117 @@ impl Ctx {
 
 
     pub(super) fn open_artist(self: &Rc<Self>, a: &crate::api::Named) {
-        if !a.id.is_empty() && !a.id.starts_with("vk:") {
+        if let Some(raw) = a.id.strip_prefix("vk:") {
+            if !raw.is_empty() {
+                self.ui().global::<App>().set_fullscreen(false);
+                self.navigate(Page::Artist, Some(format!("vk:artist:{raw}")), true);
+                return;
+            }
+        } else if !a.id.is_empty() {
             self.ui().global::<App>().set_fullscreen(false);
             self.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
             return;
         }
-        self.open_yandex_artist_by_name(&a.name);
+        self.open_artist_by_name(&a.name, true);
     }
 
 
-    pub(super) fn open_yandex_artist_by_name(self: &Rc<Self>, name: &str) {
+    fn artist_name_candidates(query: &str) -> Vec<String> {
+        let mut candidates = vec![query.to_string()];
+        if let Some((first, _)) = query.split_once(',').or_else(|| query.split_once(" feat.")).or_else(|| query.split_once(" & ")) {
+            let f = first.trim();
+            if !f.is_empty() && !f.eq_ignore_ascii_case(query) {
+                candidates.push(f.to_string());
+            }
+        }
+        candidates
+    }
+
+    pub(super) fn find_artist_in_service(self: &Rc<Self>, name: &str, vk_target: bool) {
         let raw = name.trim();
         if raw.is_empty() {
             return;
         }
         let Some(net) = self.st.borrow().net.clone() else {
-            self.toast("Войдите в Яндекс Музыку для открытия профиля исполнителя");
+            self.toast(if vk_target { "Войдите в VK Музыку" } else { "Войдите в Яндекс Музыку" });
+            return;
+        };
+        let query = raw.to_string();
+        if vk_target {
+            let Some(vk) = net.vk() else {
+                self.toast("Войдите в VK Музыку");
+                return;
+            };
+            std::thread::spawn(move || {
+                for q in Self::artist_name_candidates(&query) {
+                    if let Ok(Some(raw_id)) = vk.search_artist_id(&q) {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            with_ctx(|c| {
+                                c.ui().global::<App>().set_fullscreen(false);
+                                c.navigate(Page::Artist, Some(format!("vk:artist:{raw_id}")), true);
+                            });
+                        });
+                        return;
+                    }
+                }
+                net.say(format!("Исполнитель «{query}» не найден в VK Музыке"));
+            });
+        } else {
+            if self.ui().global::<App>().get_logged_out() {
+                self.toast("Войдите в Яндекс Музыку");
+                return;
+            }
+            std::thread::spawn(move || {
+                for q in Self::artist_name_candidates(&query) {
+                    if let Ok(res) = net.api.search(&q, "artist") {
+                        if !res.artists.is_empty() {
+                            let q_low = q.to_lowercase();
+                            let picked = res
+                                .artists
+                                .iter()
+                                .find(|a| a.name.to_lowercase() == q_low)
+                                .unwrap_or(&res.artists[0]);
+                            let id = picked.id.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                with_ctx(|c| {
+                                    c.ui().global::<App>().set_fullscreen(false);
+                                    c.navigate(Page::Artist, Some(format!("artist:{id}")), true);
+                                });
+                            });
+                            return;
+                        }
+                    }
+                }
+                net.say(format!("Исполнитель «{query}» не найден в Яндекс Музыке"));
+            });
+        }
+    }
+
+    pub(super) fn open_artist_by_name(self: &Rc<Self>, name: &str, prefer_vk: bool) {
+        let raw = name.trim();
+        if raw.is_empty() {
+            return;
+        }
+        let Some(net) = self.st.borrow().net.clone() else {
+            self.toast("Войдите в аккаунт для открытия профиля исполнителя");
             return;
         };
         let query = raw.to_string();
         std::thread::spawn(move || {
-            let mut candidates = vec![query.clone()];
-            if let Some((first, _)) = query.split_once(',').or_else(|| query.split_once(" feat.")).or_else(|| query.split_once(" & ")) {
-                let f = first.trim();
-                if !f.is_empty() && !f.eq_ignore_ascii_case(&query) {
-                    candidates.push(f.to_string());
+            let candidates = Self::artist_name_candidates(&query);
+            if prefer_vk {
+                if let Some(vk) = net.vk() {
+                    for q in &candidates {
+                        if let Ok(Some(raw_id)) = vk.search_artist_id(q) {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                with_ctx(|c| {
+                                    c.ui().global::<App>().set_fullscreen(false);
+                                    c.navigate(Page::Artist, Some(format!("vk:artist:{raw_id}")), true);
+                                });
+                            });
+                            return;
+                        }
+                    }
                 }
             }
             let mut found_id: Option<String> = None;
@@ -271,12 +381,32 @@ impl Ctx {
                         });
                     });
                 }
-                None => net.say(format!("Исполнитель «{query}» не найден в Яндекс Музыке")),
+                None => net.say(format!("Исполнитель «{query}» не найден")),
             }
         });
     }
 
     pub(super) fn open_target(self: &Rc<Self>, target: &str, title: &str) {
+        if target.starts_with("vk:artist:") {
+            self.navigate(Page::Artist, Some(target.to_string()), true);
+            return;
+        }
+        if let Some(raw) = target.strip_prefix("artist:vk:") {
+            self.navigate(Page::Artist, Some(format!("vk:artist:{raw}")), true);
+            return;
+        }
+        if target.starts_with("vk:album:")
+            || target.starts_with("vk:playlist:")
+            || target.starts_with("vk:artist-tracks:")
+            || target == "vk:likes"
+        {
+            self.navigate(Page::List, Some(target.to_string()), true);
+            return;
+        }
+        if let Some(rest) = target.strip_prefix("album:vk:") {
+            self.navigate(Page::List, Some(Self::album_page_key(&format!("vk:{rest}"))), true);
+            return;
+        }
         let (kind, arg) = target.split_once(':').unwrap_or((target, ""));
         match kind {
             "album" | "playlist" | "new-episodes" => {
@@ -317,7 +447,11 @@ impl Ctx {
             "dislikes" => return self.navigate(Page::List, Some("dislikes".into()), true),
             "artist-tracks" => {
                 if let Some((id, _)) = self.current_artist() {
-                    self.navigate(Page::List, Some(format!("artist-tracks:{id}")), true);
+                    let key = match id.strip_prefix("vk:") {
+                        Some(raw) => format!("vk:artist-tracks:{raw}"),
+                        None => format!("artist-tracks:{id}"),
+                    };
+                    self.navigate(Page::List, Some(key), true);
                 }
                 return;
             }
@@ -454,4 +588,17 @@ impl Ctx {
         }
     }
 
+}
+
+#[cfg(test)]
+mod vk_nav_tests {
+    use super::Ctx;
+
+    #[test]
+    fn album_page_key_maps_vk_and_yandex_ids() {
+        assert_eq!(Ctx::album_page_key("12345"), "album:12345");
+        assert_eq!(Ctx::album_page_key("vk:-2000111_222_secret"), "vk:album:-2000111:222:secret");
+        assert_eq!(Ctx::album_page_key("vk:-2000111_222"), "vk:album:-2000111:222");
+        assert_eq!(Ctx::album_page_key("vk:album:-2000111:222:secret"), "vk:album:-2000111:222:secret");
+    }
 }

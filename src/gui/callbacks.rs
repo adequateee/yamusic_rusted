@@ -157,7 +157,13 @@ pub(super) fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(data) = c.list() else { return };
             let Data::List(l) = &*data else { return };
-            let artist = l.album.as_ref().and_then(|a| a.artist_list.get(i.max(0) as usize)).filter(|a| !a.id.is_empty()).cloned();
+            let is_vk = c.st.borrow().list_key.as_deref().is_some_and(|k| k.starts_with("vk:"));
+            let artist = l
+                .album
+                .as_ref()
+                .and_then(|a| a.artist_list.get(i.max(0) as usize))
+                .filter(|a| is_vk || !a.id.is_empty())
+                .cloned();
             if let Some(a) = artist {
                 c.open_artist(&a);
             }
@@ -179,8 +185,14 @@ pub(super) fn register_extra(app: &App) {
             let Some(t) = c.player.state().track else { return };
             if let Some(a) = t.album_id.clone() {
                 c.ui().global::<App>().set_fullscreen(false);
-                c.navigate(Page::List, Some(format!("album:{a}")), true);
+                c.navigate(Page::List, Some(Ctx::album_page_key(&a)), true);
                 c.open_track_card(t);
+            } else if crate::vk_api::is_vk_track(&t.id) {
+                if let Some(first) = t.artist_list.first().cloned() {
+                    c.open_artist(&first);
+                } else if !t.artists.trim().is_empty() {
+                    c.open_artist_by_name(&t.artists, true);
+                }
             }
         })
     });
@@ -416,6 +428,21 @@ pub(super) fn register_extra(app: &App) {
             }
             c.ui().global::<App>().set_ar_liked(liked);
             let Some(net) = c.st.borrow().net.clone() else { return };
+            if let Some(raw) = id.strip_prefix("vk:").map(str::to_string) {
+                let Some(vk) = net.vk() else {
+                    net.say("Войдите в VK Музыку");
+                    return;
+                };
+                std::thread::spawn(move || {
+                    let res = if liked { vk.follow_artist(&raw) } else { vk.unfollow_artist(&raw) };
+                    match res {
+                        Ok(()) if liked => net.say(format!("Подписка на {name} оформлена")),
+                        Ok(()) => net.say(format!("Вы отписались от {name}")),
+                        Err(e) => net.say(format!("Не удалось сохранить: {e}")),
+                    }
+                });
+                return;
+            }
             std::thread::spawn(move || {
                 match net.api.like_entity(&net.uid, "artists", &id, !liked) {
                     Ok(()) if liked => net.say(format!("{name} в коллекции")),
@@ -428,8 +455,21 @@ pub(super) fn register_extra(app: &App) {
     app.on_artist_pin(|| {
         with_ctx(|c| {
             if let Some((id, _)) = c.current_artist() {
-                c.toggle_pin(format!("artist:{id}"));
+                let target = match id.strip_prefix("vk:") {
+                    Some(raw) => format!("vk:artist:{raw}"),
+                    None => format!("artist:{id}"),
+                };
+                c.toggle_pin(target);
             }
+        })
+    });
+    app.on_artist_find_other(|| {
+        with_ctx(|c| {
+            let Some((id, name)) = c.current_artist() else { return };
+            if name.trim().is_empty() {
+                return;
+            }
+            c.find_artist_in_service(&name, !id.starts_with("vk:"));
         })
     });
     app.on_artist_familiar(|| {
@@ -592,7 +632,7 @@ pub(super) fn register_extra(app: &App) {
         with_ctx(|c| {
             let Some(t) = c.row_track(&block, i.max(0) as usize) else { return };
             if let Some(a) = t.album_id {
-                c.navigate(Page::List, Some(format!("album:{a}")), true);
+                c.navigate(Page::List, Some(Ctx::album_page_key(&a)), true);
             }
         })
     });

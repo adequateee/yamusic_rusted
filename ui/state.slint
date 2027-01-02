@@ -379,6 +379,7 @@ export global App {
 
     // Исполнитель
     in property <bool> ar-loading: true;
+    in property <bool> ar-vk;
     in property <string> ar-name;
     in property <string> ar-listeners;
     in property <image> ar-cover;
@@ -671,6 +672,7 @@ export global App {
     callback artist-play();
     callback artist-like();
     callback artist-pin();
+    callback artist-find-other();
     callback list-pin();
     callback list-like();
     callback open-list-menu(length, length);

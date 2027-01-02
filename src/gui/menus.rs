@@ -4,7 +4,7 @@ use super::*;
 use crate::api::Named;
 
 /// Исполнители трека, к которым можно перейти: у UGC-треков Яндекса id пустой, их пропускаем,
-/// а для VK-треков id всегда пустой и переход идёт через поиск исполнителя в Яндексе по имени.
+/// а для VK-треков без id разрешаем переход через поиск исполнителя по имени (сначала VK, потом Яндекс).
 fn menu_artists(t: &Track) -> Vec<&Named> {
     fn push<'a>(list: &'a [Named], allow_empty_id: bool, out: &mut Vec<&'a Named>) {
         for a in list {
@@ -82,7 +82,7 @@ impl Ctx {
             items.push(self.menu_entry("lyrics", "Показать текст песни", icons.get_m_lyrics(), false));
         }
         items.push(self.menu_entry("share", "Поделиться", icons.get_m_share(), true));
-        if !is_vk && t.album_id.is_some() {
+        if t.album_id.is_some() {
             items.push(self.menu_entry("album", "Перейти к альбому", icons.get_m_album(), false));
         }
         if !menu_artists(&t).is_empty() || (is_vk && !t.artists.is_empty()) {
@@ -142,7 +142,7 @@ impl Ctx {
         items.push(self.menu_entry("wave-audio-info", "Анализ аудио", icons.get_m_info(), false));
         items.push(MenuEntry { divider: true, ..self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true) });
         items.push(self.menu_entry("share", "Поделиться", icons.get_m_share(), true));
-        if !is_vk && t.album_id.is_some() {
+        if t.album_id.is_some() {
             items.push(self.menu_entry("album", "Перейти к альбому", icons.get_m_album(), false));
         }
         if !menu_artists(&t).is_empty() || (is_vk && !t.artists.is_empty()) {
@@ -247,16 +247,21 @@ impl Ctx {
     pub(super) fn open_artist_menu(self: &Rc<Self>, x: f32, y: f32) {
         let ui = self.ui();
         let icons = ui.global::<Icons>();
-        let disliked = self.current_artist().is_some_and(|(id, _)| self.st.borrow().disliked_artists.as_ref().is_some_and(|d| d.contains(&id)));
-        let items = vec![
-            self.menu_entry("artist-vibe", "Моя волна по исполнителю", icons.get_m_vibe(), false),
-            if disliked {
-                self.menu_entry("artist-dislike", "Убрать из «Не нравится»", icons.get_m_disliked(), false)
-            } else {
-                self.menu_entry("artist-dislike", "Не нравится", icons.get_m_dislike(), false)
-            },
-            self.menu_entry("artist-share", "Поделиться", icons.get_m_share(), false),
-        ];
+        let is_vk = self.current_artist().is_some_and(|(id, _)| id.starts_with("vk:"));
+        let items = if is_vk {
+            vec![self.menu_entry("artist-share", "Поделиться", icons.get_m_share(), false)]
+        } else {
+            let disliked = self.current_artist().is_some_and(|(id, _)| self.st.borrow().disliked_artists.as_ref().is_some_and(|d| d.contains(&id)));
+            vec![
+                self.menu_entry("artist-vibe", "Моя волна по исполнителю", icons.get_m_vibe(), false),
+                if disliked {
+                    self.menu_entry("artist-dislike", "Убрать из «Не нравится»", icons.get_m_disliked(), false)
+                } else {
+                    self.menu_entry("artist-dislike", "Не нравится", icons.get_m_dislike(), false)
+                },
+                self.menu_entry("artist-share", "Поделиться", icons.get_m_share(), false),
+            ]
+        };
         self.show_menu(items, x, y, false);
     }
 
@@ -490,7 +495,12 @@ impl Ctx {
                 }
                 "dislike" => self.toggle_artist_dislike(aid, name),
                 "share" => {
-                    sys::copy_text(&format!("https://music.yandex.ru/artist/{aid}"));
+                    let url = if aid.starts_with("vk:") {
+                        yamusic_core::api::links::vk_artist_link(&aid)
+                    } else {
+                        format!("https://music.yandex.ru/artist/{aid}")
+                    };
+                    sys::copy_text(&url);
                     self.toast("Ссылка скопирована");
                 }
                 _ => {}
@@ -647,14 +657,14 @@ impl Ctx {
             "album" => {
                 if let Some(a) = &t.album_id {
                     self.ui().global::<App>().set_fullscreen(false);
-                    self.navigate(Page::List, Some(format!("album:{a}")), true);
+                    self.navigate(Page::List, Some(Ctx::album_page_key(a)), true);
                 }
             }
             "artist" => {
                 if let Some(a) = menu_artists(&t).first() {
                     self.open_artist(a);
                 } else if crate::vk_api::is_vk_track(&t.id) && !t.artists.is_empty() {
-                    self.open_yandex_artist_by_name(&t.artists);
+                    self.open_artist_by_name(&t.artists, true);
                 }
             }
             "info" => self.open_track_about(t),
